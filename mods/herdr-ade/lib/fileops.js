@@ -9,6 +9,18 @@ export async function ensureFolder(path, on = null) {
   ok(await exec("mkdir", ["-p", path], { on }));
 }
 
+// True when `path` is an existing regular file on `on`'s machine. The path is
+// a positional argument, never part of the shell source (or a PowerShell
+// literal only), so filenames cannot run commands.
+export async function fileExists(path, on = null) {
+  if (localWindows(on)) {
+    const out = await powershell("param($p) if (Test-Path -LiteralPath $p -PathType Leaf) { 'true' } else { 'false' }", [path], { timeout: 5000 });
+    return out.trim() === "true";
+  }
+  const r = await exec("sh", ["-c", '[ -f "$1" ]', "herdr-ade", path], { on, timeout: 5000 });
+  return r.code === 0;
+}
+
 export async function createFile(path, on) {
   if (localWindows(on)) return powershell(`param($p)
     [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p))

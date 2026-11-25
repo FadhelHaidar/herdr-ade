@@ -2,6 +2,7 @@
   "id": "root",
   "type": "row",
   "titlebar": "none",
+  "link_handlers": ["herdr-ade"],
   "traffic_lights": [
     16,
     19

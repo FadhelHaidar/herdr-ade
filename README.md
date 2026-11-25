@@ -23,7 +23,7 @@ Run the check and launch commands printed by `sync.sh` in **Windows PowerShell**
 Get-ChildItem $env:HERDR_APP_HOME -Filter '*.error' -Recurse
 ```
 
-Use a throwaway Herdr space and Git repo: a detached app home isolates UI configuration, not the core's live spaces or terminals. Verify the layout and Files / Changes panels load, a WSL file opens read-only, and re-syncing a small edit reloads the dev window without errors. In a Windows-local space, check the three window controls, create and rename a throwaway file with spaces and an apostrophe, and open a changed image in the editor and diff. The Node tests run POSIX fixtures and mock the Windows host API; passing them does not replace the live smoke test.
+Use a throwaway Herdr space and Git repo: a detached app home isolates UI configuration, not the core's live spaces or terminals. Verify the layout and Files / Changes panels load, a WSL file opens read-only, and re-syncing a small edit reloads the dev window without errors. In a Windows-local space, check the three window controls, create and rename a throwaway file with spaces and an apostrophe, and open a changed image in the editor and diff. In a WSL terminal, Ctrl-click an existing `./path/to/file:12:3` link and verify it jumps to the right spot both when the file is closed and when its tab is already open. The Node tests run POSIX fixtures and mock the Herdr host API; passing them does not replace the live smoke test.
 
 For JS editor type hints, copy `herdr.d.ts` and `gpui-kit.d.ts` from your installed app home into `mods/herdr-ade/`. These version-specific declarations are ignored by Git and sync.
 

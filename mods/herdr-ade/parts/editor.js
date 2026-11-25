@@ -6,11 +6,11 @@
 // view); files on other machines open read-only (writeTextFile is local).
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { theme, settings, shared, focused, readTextFile, writeTextFile, appHome, run } from "herdr";
+import { theme, settings, shared, setShared, focused, readTextFile, writeTextFile, appHome, run } from "herdr";
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { fileKey, setDirty } from "../lib/editor.js";
+import { fileKey, setDirty, jumpPosition, lineColumnOffset, adoptEditorTab } from "../lib/editor.js";
 import { cacheImage, isImage, imageSize, fit } from "../lib/images.js";
 import { button } from "../lib/ui.js";
 
@@ -26,16 +26,18 @@ export class EditorPart {
   }
 
   init(p, cx) {
-    this.path = p.path; this.on = p.on ?? null; this.root = p.root ?? null;
+    this.path = p.path; this.on = p.on ?? null; this.root = p.root ?? null; this.space = p.space ?? null;
     this.key = fileKey(this.path, this.on); this.id = hash(this.key);
     this.kind = "loading"; // text | markdown | image | binary | missing | error
     this.mode = localStorage.getItem("mdMode") ?? "split";
     this.readonly = Boolean(this.on);
     this.state = null; this.saved = null; this.dirty = false; this.banner = null; this.request = null;
+    this.pendingJump = jumpPosition(p.line, p.column); this.jumpNonce = null; this.jumpScheduled = false;
     this.recovery = `${appHome()}/mods/herdr-ade/.cache/recovery/${this.id}.txt`; this.recovered = null;
     cx.spawn(async (cx) => { await this.load(cx); });
     cx.timer.every(3000, (cx) => this.poll(cx));
     cx.timer.every(1500, () => { this.keepRecovery(); });
+    if (this.space) adoptEditorTab(cx, { space: this.space, path: this.path, on: this.on });
   }
 
   async load(cx) {
@@ -136,6 +138,39 @@ export class EditorPart {
     return focused()?.tab ?? null;
   }
 
+  // A terminal link or a panel asks for a 1-based line/column. The editor has
+  // no scroll-to-line call, so the caret moves there and takes the keyboard;
+  // the caret's own reveal is what brings a long line into view.
+  takeJump(cx) {
+    const req = shared("herdr-ade.editorJump");
+    if (req && req.key === this.key && req.nonce !== this.jumpNonce
+      && (req.space == null || this.space == null || req.space === this.space)) {
+      this.jumpNonce = req.nonce;
+      this.pendingJump = jumpPosition(req.line, req.column) ?? this.pendingJump;
+    }
+    this.queueJump(cx);
+  }
+
+  queueJump(cx) {
+    if (!this.pendingJump || this.jumpScheduled) return;
+    this.jumpScheduled = true;
+    cx.timer.after(30, (cx) => {
+      this.jumpScheduled = false;
+      const target = this.pendingJump;
+      if (!target || !this.state) return; // the load's notify renders again
+      this.pendingJump = null;
+      if (this.kind === "text" || this.kind === "markdown") {
+        const offset = lineColumnOffset(this.state.value(), target.line, target.column);
+        if (offset !== null) {
+          this.state.set_selected_range({ start: offset, end: offset });
+          this.state.focus();
+        }
+      }
+      if (shared("herdr-ade.editorJump")?.nonce === this.jumpNonce) setShared("herdr-ade.editorJump", null);
+      cx.notify();
+    });
+  }
+
   // Close buttons on the tab strip ask the shown editor through shared state.
   handleRequest(cx) {
     const req = shared("herdr-ade.editorRequest");
@@ -197,6 +232,7 @@ export class EditorPart {
     const th = theme();
     shared("herdr-ade.locale");
     this.handleRequest(cx);
+    this.takeJump(cx);
     const rel = this.root && this.path.startsWith(this.root + "/") ? this.path.slice(this.root.length + 1) : this.path;
     const seg = (mode, label) => div().id(`m-${mode}`).h(24).px(9).flex().items_center().rounded(5).cursor_pointer().text_size(12)
       .bg(this.mode === mode ? th.background : th.raised).text_color(this.mode === mode ? th.foreground : th.dim)

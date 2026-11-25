@@ -1,9 +1,9 @@
 // Files open as tabs, beside the terminals, as in herdr-ade: each file is a Herdr
 // tab whose only pane is the `editor` part. Herdr keeps those tabs (and their
 // props) with the space, so open files come back after a restart.
-// shared "herdr-ade.editors": { [tabId]: { path, on } } maps tabs to files, and
-// shared "herdr-ade.dirty": { [fileKey]: true } marks unsaved ones.
-import { spaces, run, shared, setShared } from "herdr";
+// shared "herdr-ade.editors": { [tabId]: { path, on, space } } maps tabs to
+// files, and shared "herdr-ade.dirty": { [fileKey]: true } marks unsaved ones.
+import { spaces, panes, focused, run, shared, setShared } from "herdr";
 
 export const fileKey = (path, on) => `${on ?? ""}:${path}`;
 export const baseName = (path) => path.split(/[\\/]/).pop() || path;
@@ -35,19 +35,129 @@ export function pruneEditors() {
   if (Object.keys(kept).length !== Object.keys(all).length) setShared("herdr-ade.editors", kept);
 }
 
-// Shows a file: its tab if one is open in the space, else a new tab.
-export async function openFile(cx, { space, path, on = null, root }) {
-  const s = spaces().find((x) => x.id === space) ?? spaces().find((x) => x.active);
-  if (!s) return;
-  const mine = new Set(s.tabs.map((t) => t.id));
-  const open = Object.entries(editorTabs()).find(([id, e]) => mine.has(id) && e.path === path && (e.on ?? null) === (on ?? null));
-  if (open) return run("tab.select", { id: open[0] });
-  run("tab.new", { space: s.id, name: baseName(path), mod: "herdr-ade", props: { part: "editor", path, on, root } });
+// A 1-based line/column as terminal links and diagnostics carry them. A column
+// without a line means nothing; a line without one starts at column 1.
+export function jumpPosition(line, column) {
+  if (!Number.isInteger(line) || line < 1) return null;
+  return { line, column: Number.isInteger(column) && column >= 1 ? column : 1 };
+}
+
+// The UTF-16 caret offset for a 1-based line/column in `text`; EditorState
+// selections use these offsets. Past-the-end lines land at the text's end and
+// past-the-end columns stop before the line's newline.
+export function lineColumnOffset(text, line, column = 1) {
+  if (typeof text !== "string" || !Number.isInteger(line) || line < 1) return null;
+  let start = 0;
+  for (let i = 1; i < line; i++) {
+    const nl = text.indexOf("\n", start);
+    if (nl === -1) return text.length;
+    start = nl + 1;
+  }
+  let end = text.indexOf("\n", start);
+  if (end === -1) end = text.length;
+  if (end > start && text[end - 1] === "\r") end--;
+  const col = Number.isInteger(column) && column >= 1 ? column : 1;
+  return Math.min(start + col - 1, end);
+}
+
+function spaceFor(id, on) {
+  const local = spaces().filter((s) => (s.machine ?? null) === (on ?? null));
+  if (id != null) return local.find((s) => s.id === id) ?? null;
+  return local.find((s) => s.active) ?? local[0] ?? null;
+}
+
+function findEditorTab(space, path, on) {
+  const mine = new Set(space.tabs.map((t) => t.id));
+  const hit = Object.entries(editorTabs()).find(([id, e]) =>
+    mine.has(id) && e.path === path && (e.on ?? null) === (on ?? null) && (e.space ?? space.id) === space.id);
+  return hit?.[0] ?? null;
+}
+
+function recordEditorTab(tabId, { path, on = null, space = null }) {
+  const all = editorTabs(), old = all[tabId];
+  if (old && old.path === path && (old.on ?? null) === (on ?? null) && (old.space ?? null) === (space ?? null)) return;
+  setShared("herdr-ade.editors", { ...all, [tabId]: { path, on, ...(space ? { space } : {}) } });
+}
+
+let jumpSequence = 0;
+
+// Asks the editor of a file in a space to move its caret to a 1-based
+// line/column. The shown copy reads this in render.
+export function requestEditorJump({ space = null, path, on = null, line, column }) {
+  const target = jumpPosition(line, column);
+  if (!target) return null;
+  const request = {
+    key: fileKey(path, on), space, line: target.line, column: target.column,
+    nonce: `${Date.now()}:${++jumpSequence}`,
+  };
+  setShared("herdr-ade.editorJump", request);
+  return request;
+}
+
+// The one editor-open entry point for panels and terminal links: a source space
+// and machine, an absolute path on that machine, and optional 1-based
+// line/column. It needs no view context; a tab it creates claims itself when
+// its editor starts (see adoptEditorTab). Returns { tab, created, space }, with
+// `tab` null when Herdr has not listed the new tab yet.
+export function openEditor({ space = null, path, on = null, root = null, line = null, column = null }) {
+  if (typeof path !== "string" || !path) return null;
+  const targetSpace = spaceFor(space, on);
+  if (!targetSpace) return null;
+  const target = jumpPosition(line, column);
+  const tab = findEditorTab(targetSpace, path, on);
+  if (tab) {
+    run("tab.select", { id: tab });
+    if (target) requestEditorJump({ space: targetSpace.id, path, on, line: target.line, column: target.column });
+    return { tab, created: false, space: targetSpace.id };
+  }
+  const before = new Set(targetSpace.tabs.map((t) => t.id));
+  run("tab.new", {
+    space: targetSpace.id, name: baseName(path), mod: "herdr-ade",
+    props: { part: "editor", path, on, root, space: targetSpace.id, ...(target ?? {}) },
+  });
+  const created = spaces().find((s) => s.id === targetSpace.id)?.tabs.find((t) => !before.has(t.id));
+  if (created) recordEditorTab(created.id, { path, on, space: targetSpace.id });
+  // A new tab gets its jump in props; this covers the case where Herdr has not
+  // listed the tab yet, and the editor matches the request to its space.
+  else if (target) requestEditorJump({ space: targetSpace.id, path, on, line: target.line, column: target.column });
+  return { tab: created?.id ?? null, created: true, space: targetSpace.id };
+}
+
+// Shows a file: its tab if one is open in the space, else a new tab. The view
+// context lets it wait for the tab id so the tab strip can show the file at once.
+export async function openFile(cx, opts) {
+  const space = spaceFor(opts.space, opts.on);
+  if (!space) return null;
+  const before = new Set(space.tabs.map((t) => t.id));
+  const opened = openEditor({ ...opts, space: space.id });
+  if (!opened) return null;
+  if (opened.tab) return opened.tab;
   for (let i = 0; i < 40; i++) {
-    const tab = spaces().find((x) => x.id === s.id)?.tabs.find((t) => !mine.has(t.id));
-    if (tab) { setShared("herdr-ade.editors", { ...editorTabs(), [tab.id]: { path, on } }); return; }
+    const tab = spaces().find((x) => x.id === opened.space)?.tabs.find((t) => !before.has(t.id));
+    if (tab) { recordEditorTab(tab.id, { path: opts.path, on: opts.on ?? null, space: opened.space }); return tab.id; }
     await cx.sleep(50);
   }
+  return null;
+}
+
+// A tab opened without a view context (a terminal link) has no id yet, so its
+// editor claims the shown tab when it starts. The tab's name and its mod pane
+// keep it from claiming a terminal tab.
+export function adoptEditorTab(cx, { space = null, path, on = null }) {
+  if (!space || typeof path !== "string") return;
+  let tries = 20;
+  const attempt = () => {
+    const f = focused(), tab = f?.tab;
+    if (tab && (f.space ?? null) === space && !editorTabs()[tab]) {
+      const info = spaces().find((s) => s.id === space)?.tabs.find((t) => t.id === tab);
+      if (info?.name === baseName(path) && panes().some((p) => p.tab === tab && p.mod === "herdr-ade")) {
+        recordEditorTab(tab, { path, on, space });
+        return;
+      }
+    }
+    if (--tries > 0) cx.timer.after(100, attempt);
+  };
+  attempt();
 }
 
 // Asks the shown editor of a file to save, discard or close (it reads this in render).
