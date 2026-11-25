@@ -1,0 +1,33 @@
+# Herdr ADE
+
+Private development baseline for a Herdr layout and mod. Forked from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9). This baseline keeps 2code's layout and behavior, but uses its own mod, layouts, themes, keys, shared state, cache, and project config (`herdr-ade.json`). See [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) for inherited attribution. Confirm redistribution permission before publishing the fork.
+
+## Phase 0: detached Windows/WSL verification
+
+From the checkout in WSL (Bash and Python 3):
+
+```sh
+./scripts/sync.sh
+python3 -m unittest discover -s tests -v
+find mods/herdr-ade -name '*.js' -print0 | xargs -0 -n1 node --check
+```
+
+`sync.sh` defaults to the Windows user's `.config/herdr-app-dev` when it can find the Windows profile, or `~/.config/herdr-app-dev` on native Linux/macOS. On WSL it uses `USERPROFILE` or the standard Windows Herdr installation on `PATH`; set `HERDR_APP_HOME` to an explicit detached path if neither is available. It copies only ADE assets and adds missing `layout:herdr-ade` and `mod:herdr-ade` bindings, backing up existing keys before changing them. It doesn't copy recovery data or prune the target. `--main` ignores `HERDR_APP_HOME` and targets the existing primary config; don't use it during development.
+
+Run the check and launch commands printed by `sync.sh` in **Windows PowerShell**. Once the dev window opens, use the same shell and app home:
+
+```powershell
+& $app status
+& $app do layout.switch --name herdr-ade
+Get-ChildItem $env:HERDR_APP_HOME -Filter '*.error' -Recurse
+```
+
+Use a throwaway Herdr space and Git repo: a detached app home isolates UI configuration, not the core's live spaces or terminals. Verify the layout and Files / Changes panels load, a WSL file opens read-only, and re-syncing a small edit reloads the dev window without errors. The Windows runtime smoke test is the gate before implementing additional parts.
+
+For JS editor type hints, copy `herdr.d.ts` and `gpui-kit.d.ts` from your installed app home into `mods/herdr-ade/`. These version-specific declarations are ignored by Git and sync.
+
+## Pi handoff after the smoke test
+
+- Keep `main.js`, layout, keys, and deployment with the lead. Use one clean Git worktree per writer: **editor/transport** (`lib/editor.js`, `parts/editor.js`, remote save, `link.js`) and **Git/SCM** (status, cache, diffs, staging/commit). Review the merged changes independently before adding Search and Agents Fleet. Pi's configured `worker` and `reviewer` profiles are sufficient; no project-level model override is needed.
+- Files, Search, SCM, and terminal links should use one editor-open entry point. It needs the source space and machine, an absolute path on that machine, optional 1-based line/column, and an explicit target pane for split mode. A terminal link handler has no view context.
+- Keep remote editing read-only until the save protocol passes conflict, Unicode, path, and size-limit tests. Atomic rename isn't a compare-and-swap against a concurrent non-cooperating writer. Keep Auto-Save off by default. `Commit` is staged-only; any stage-all action must be explicit. The baseline keeps `Ctrl+Shift+G` for the diff; resolve the drawer shortcut before adding it.

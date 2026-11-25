@@ -1,0 +1,31 @@
+{
+  "layout:herdr-ade": {
+    "cmd-t": "herdr-ade.newTerminal",
+    "ctrl-shift-t": "herdr-ade.newTerminal",
+    "cmd-e": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "panel"
+      }
+    },
+    "ctrl-shift-e": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "panel"
+      }
+    },
+    "shift-enter": "send:\n",
+    "alt-left": "send:\u001bb",
+    "alt-right": "send:\u001bf",
+    "cmd-g": "herdr-ade.diff",
+    "ctrl-shift-g": "herdr-ade.diff",
+    "cmd-shift-e": "herdr-ade.focusSidebar",
+    "ctrl-shift-j": "herdr-ade.focusSidebar",
+    "cmd-k": "herdr-ade.find",
+    "ctrl-shift-k": "herdr-ade.find"
+  },
+  "mod:herdr-ade": {
+    "cmd-s": "herdr-ade.save",
+    "ctrl-s": "herdr-ade.save"
+  }
+}
