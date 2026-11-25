@@ -1,15 +1,12 @@
 // Git work shared by the Changes panel and the diff dialog: what changed,
 // a file's diff, commits, discard, push, history. Parts of the status and diff
 // reading come from Herdr's shipped `changes` mod (Apache-2.0, see ../NOTICE).
-import { exec, readTextFile, appHome } from "herdr";
-import * as fs from "fs/promises";
+import { exec, readTextFile } from "herdr";
 import { git, READ } from "./git.js";
 
 export const countLines = (text) => (text ? text.split("\n").length - Number(text.endsWith("\n")) : 0);
 // Text draws a tab as nothing: pad each to the next 4-column stop.
 const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
-const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
-export const isImage = (path) => IMAGE.test(path);
 
 // The working tree's changes: [{ path, from?, status: A|M|D|R|U, fresh, add, del, binary }].
 export async function readChanges(root, on, limit = 1000) {
@@ -169,49 +166,4 @@ export async function commitFiles(root, on, hash) {
     else { const path = parts[++i]; out.push({ path, status: code[0] === "A" ? "A" : code[0] === "D" ? "D" : "M", ...(stats[path] ?? { add: 0, del: 0 }) }); }
   }
   return out;
-}
-
-// For image diffs: writes the old (HEAD or a commit's parent) and new versions
-// into the mod's hidden cache and returns paths for image(). This computer only.
-export async function imageVersions(root, cacheDir, cacheRel, file, rev = "HEAD", next = null) {
-  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const ext = file.path.split(".").pop();
-  const before = `${cacheDir}/${id}-a.${ext}`, after = `${cacheDir}/${id}-b.${ext}`;
-  await exec("mkdir", ["-p", cacheDir]);
-  const out = {};
-  if (file.status !== "A") {
-    const r = await exec("sh", ["-c", 'git show "$1:$2" > "$3"', "x", rev, file.from ?? file.path, before], { cwd: root });
-    if (r.code === 0) out.before = `${cacheRel}/${id}-a.${ext}`;
-  }
-  if (file.status !== "D") {
-    const r = next
-      ? await exec("sh", ["-c", 'git show "$1:$2" > "$3"', "x", next, file.path, after], { cwd: root })
-      : await exec("cp", [`${root}/${file.path}`, after]);
-    if (r.code === 0) out.after = `${cacheRel}/${id}-b.${ext}`;
-  }
-  return out;
-}
-
-// An image's pixel size from its header (PNG, GIF, JPEG), or null.
-export async function imageSize(rel) {
-  let b;
-  try { b = await fs.readFile(`${appHome()}/${rel}`); } catch { return null; }
-  if (b.length > 24 && b[0] === 0x89 && b[1] === 0x50) return { w: (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0, h: (b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]) >>> 0 };
-  if (b.length > 10 && b[0] === 0x47 && b[1] === 0x49) return { w: b[6] | b[7] << 8, h: b[8] | b[9] << 8 };
-  if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
-    for (let i = 2; i + 9 < b.length;) {
-      if (b[i] !== 0xff) { i++; continue; }
-      const m = b[i + 1], len = b[i + 2] << 8 | b[i + 3];
-      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: b[i + 7] << 8 | b[i + 8], h: b[i + 5] << 8 | b[i + 6] };
-      i += 2 + len;
-    }
-  }
-  return null;
-}
-
-// Scales a size into a box, keeping its shape; unknown sizes get the box.
-export function fit(size, maxW, maxH) {
-  if (!size?.w || !size?.h) return { w: maxW, h: maxH };
-  const k = Math.min(1, maxW / size.w, maxH / size.h);
-  return { w: Math.max(1, Math.round(size.w * k)), h: Math.max(1, Math.round(size.h * k)) };
 }

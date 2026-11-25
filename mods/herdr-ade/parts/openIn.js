@@ -5,6 +5,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, theme, exec, window, closeOverlay } from "herdr";
 import { t } from "../lib/i18n.js";
+import { localWindows, powershell } from "../lib/powershell.js";
 import { icon } from "../lib/ui.js";
 
 const APPS = [
@@ -28,7 +29,9 @@ async function installed() {
       const r = await exec("sh", ["-c", 'test -d "/Applications/$1.app" || test -d "$HOME/Applications/$1.app"', "x", app.mac]).catch(() => null);
       if (r?.code === 0) out.push(app);
     } else if (!mac && app.cmd) {
-      const r = await exec("sh", ["-c", 'command -v "$1" >/dev/null', "x", app.cmd]).catch(() => null);
+      const r = await (localWindows()
+        ? exec("where.exe", ["/q", app.cmd])
+        : exec("sh", ["-c", 'command -v "$1" >/dev/null', "x", app.cmd])).catch(() => null);
       if (r?.code === 0) out.push(app);
     }
   }
@@ -37,7 +40,12 @@ async function installed() {
 
 async function open(app, path) {
   if (window()?.platform === "macos") return exec("open", ["-a", app.mac, ...(app.macArgs && app.args ? ["--args", ...app.args(path)] : [path])]);
-  return exec(app.cmd, app.args ? app.args(path) : [path]);
+  const args = app.args ? app.args(path) : [path];
+  if (localWindows()) return powershell(`param($cmd)
+    $app = (Get-Command -Name $cmd -CommandType Application | Select-Object -First 1).Source
+    & $app @args
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }`, [app.cmd, ...args]);
+  return exec(app.cmd, args);
 }
 
 export class OpenIn {

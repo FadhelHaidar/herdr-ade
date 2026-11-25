@@ -1,6 +1,6 @@
 # Herdr ADE
 
-Private development baseline for a Herdr layout and mod. Forked from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9). This baseline keeps 2code's layout and behavior, but uses its own mod, layouts, themes, keys, shared state, cache, and project config (`herdr-ade.json`). See [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) for inherited attribution. Confirm redistribution permission before publishing the fork.
+Private development baseline for a Herdr layout and mod. Forked from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9). It keeps 2code's layout geometry with its own mod, keys, shared state, cache, and project config (`herdr-ade.json`). See [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) for inherited attribution. Confirm redistribution permission before publishing the fork.
 
 ## Phase 0: detached Windows/WSL verification
 
@@ -9,6 +9,7 @@ From the checkout in WSL (Bash and Python 3):
 ```sh
 ./scripts/sync.sh
 python3 -m unittest discover -s tests -v
+node --test tests/*.test.mjs
 find mods/herdr-ade -name '*.js' -print0 | xargs -0 -n1 node --check
 ```
 
@@ -22,11 +23,11 @@ Run the check and launch commands printed by `sync.sh` in **Windows PowerShell**
 Get-ChildItem $env:HERDR_APP_HOME -Filter '*.error' -Recurse
 ```
 
-Use a throwaway Herdr space and Git repo: a detached app home isolates UI configuration, not the core's live spaces or terminals. Verify the layout and Files / Changes panels load, a WSL file opens read-only, and re-syncing a small edit reloads the dev window without errors. The Windows runtime smoke test is the gate before implementing additional parts.
+Use a throwaway Herdr space and Git repo: a detached app home isolates UI configuration, not the core's live spaces or terminals. Verify the layout and Files / Changes panels load, a WSL file opens read-only, and re-syncing a small edit reloads the dev window without errors. In a Windows-local space, check the three window controls, create and rename a throwaway file with spaces and an apostrophe, and open a changed image in the editor and diff. The Node tests run POSIX fixtures and mock the Windows host API; passing them does not replace the live smoke test.
 
 For JS editor type hints, copy `herdr.d.ts` and `gpui-kit.d.ts` from your installed app home into `mods/herdr-ade/`. These version-specific declarations are ignored by Git and sync.
 
-## Pi handoff after the smoke test
+## Pi implementation lanes
 
 - Keep `main.js`, layout, keys, and deployment with the lead. Use one clean Git worktree per writer: **editor/transport** (`lib/editor.js`, `parts/editor.js`, remote save, `link.js`) and **Git/SCM** (status, cache, diffs, staging/commit). Review the merged changes independently before adding Search and Agents Fleet. Pi's configured `worker` and `reviewer` profiles are sufficient; no project-level model override is needed.
 - Files, Search, SCM, and terminal links should use one editor-open entry point. It needs the source space and machine, an absolute path on that machine, optional 1-based line/column, and an explicit target pane for split mode. A terminal link handler has no view context.

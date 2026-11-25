@@ -6,12 +6,12 @@
 // view); files on other machines open read-only (writeTextFile is local).
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { theme, settings, shared, focused, readTextFile, writeTextFile, appHome, exec, run } from "herdr";
+import { theme, settings, shared, focused, readTextFile, writeTextFile, appHome, run } from "herdr";
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { fileKey, setDirty } from "../lib/editor.js";
-import { isImage, imageSize, fit } from "../lib/changes.js";
+import { cacheImage, isImage, imageSize, fit } from "../lib/images.js";
 import { button } from "../lib/ui.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", htm: "html", zsh: "bash", sh: "bash", yml: "yaml", py: "python", rb: "ruby", rs: "rust", md: "markdown", mdx: "markdown" };
@@ -42,9 +42,7 @@ export class EditorPart {
     try {
       if (isImage(this.path) && !this.on) {
         const ext = this.path.split(".").pop(), rel = `mods/herdr-ade/.cache/view/${this.id}.${ext}`;
-        await exec("mkdir", ["-p", `${appHome()}/mods/herdr-ade/.cache/view`]);
-        const r = await exec("cp", [this.path, `${appHome()}/${rel}`]);
-        if (r.code !== 0) throw new Error(r.stderr);
+        await cacheImage(this.path, rel);
         this.image = { rel, size: await imageSize(rel) };
         this.kind = "image";
         return;

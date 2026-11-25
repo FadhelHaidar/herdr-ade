@@ -1,7 +1,7 @@
 // The herdr-ade top bar: the side-panel switch (Files / Git with +/- stats), the
 // project (click: open its folder) and branch (click: switch branch) in the
 // middle, then the pull request, "Open in…" and the project's settings.
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { run, theme, layout, readTextFile, shared, openOverlay, exec, window, settings } from "herdr";
 import { savedProjects, projectName } from "../lib/projects.js";
@@ -116,6 +116,11 @@ export class Topbar {
     const ghost = (id, glyph, tip, click) => div().id(id).size(28).flex().items_center().justify_center().rounded(6)
       .bg(th.raised).text_color(th.muted).hover((s) => s.text_color(th.foreground)).on_mouse_down("left", stop).tooltip(tip)
       .on_click(click).child(icon(glyph, 15));
+    const windowButton = (action, glyph, fallback, tip) => div().id(`window-${action}`).size(26).flex_none()
+      .flex().items_center().justify_center().rounded(6).text_color(th.dim)
+      .hover((s) => s.bg(th.hover).text_color(th.foreground)).tooltip(tip)
+      .on_mouse_down("left", stop).on_click(() => run(`window.${action}`))
+      .child(w.platform === "windows" ? svg(`mods/tabs/win-${glyph}.svg`).size(16) : fallback);
     return h_flex().size_full().px(12).pl(lightsPad).gap(8).items_center().bg(th.background).border_b(1).border_color(th.border).text_size(13)
       // Hidden or folded to a rail: the way back is here.
       .when(Boolean(sidebar?.hidden) || narrow, (el) => el.child(div().id("sidebar-show").size(26).flex().items_center().justify_center().rounded(6)
@@ -143,6 +148,9 @@ export class Topbar {
       .child(ghost("project-settings", "settings", t("projectSettings"), () => {
         if (!repo) return run("app.settings");
         openOverlay({ mod: "herdr-ade", kind: "dialog", width: 640, height: 0.8, props: { part: "projectSettings", path: repo.main, machine: on, name } });
-      }));
+      }))
+      .when(w?.buttons, (el) => el.child(windowButton("minimize", "min", "−", t("minimizeWindow")))
+        .child(windowButton("maximize", w.maximized ? "restore" : "max", w.maximized ? "❐" : "□", t(w.maximized ? "restoreWindow" : "maximizeWindow")))
+        .child(windowButton("close", "close", icon("x", 13), t("closeWindow"))));
   }
 }

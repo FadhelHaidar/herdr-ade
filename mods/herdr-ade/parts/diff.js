@@ -4,10 +4,11 @@
 // lines, comment, collect them, copy them for an agent.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
-import { props, theme, settings, shared, setShared, appHome, openOverlay, closeOverlay } from "herdr";
+import { props, theme, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
 import { t } from "../lib/i18n.js";
 import { git, here } from "../lib/git.js";
-import { readChanges, fileDiff, commitFileDiff, unifiedRows, splitRows, commit, discard, ahead, push, history, commitFiles, isImage, imageVersions, imageSize, fit } from "../lib/changes.js";
+import { readChanges, fileDiff, commitFileDiff, unifiedRows, splitRows, commit, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
+import { isImage, imageVersions, imageSize, fit } from "../lib/images.js";
 import { icon } from "../lib/ui.js";
 import { badge, checkbox } from "./changes.js";
 
@@ -74,20 +75,23 @@ export class Diff {
     cx.notify();
     if (!f) return;
     try {
+      const commit = this.commit;
+      const images = {};
       if (isImage(f.path) && !this.on) {
-        const cacheRel = "mods/herdr-ade/.cache/diff", cacheDir = `${appHome()}/${cacheRel}`;
-        this.images = this.commit
-          ? await imageVersions(this.root, cacheDir, cacheRel, f, `${this.commit.hash}^`, this.commit.hash)
-          : await imageVersions(this.root, cacheDir, cacheRel, f, "HEAD");
-        for (const k of ["before", "after"]) if (this.images[k]) this.images[k] = { rel: this.images[k], ...fit(await imageSize(this.images[k]), 360, 220) };
+        const versions = commit
+          ? await imageVersions(this.root, f, `${commit.hash}^`, commit.hash)
+          : await imageVersions(this.root, f);
+        for (const [key, rel] of Object.entries(versions)) images[key] = { rel, ...fit(await imageSize(rel), 360, 220) };
       }
-      const d = this.commit ? await commitFileDiff(this.root, this.on, this.commit.hash, f) : await fileDiff(this.root, this.on, f, this.hasHead);
-      if (this.file !== f) return;
+      if (this.file !== f || this.commit !== commit) return;
+      const d = commit ? await commitFileDiff(this.root, this.on, commit.hash, f) : await fileDiff(this.root, this.on, f, this.hasHead);
+      if (this.file !== f || this.commit !== commit) return;
+      this.images = images.before || images.after ? images : null;
       if (d.lines) {
         this.rows = unifiedRows(d.lines).map((r, idx) => ({ ...r, idx }));
         this.split = splitRows(this.rows);
       } else this.note = t(d.note === "binary" ? "binaryChanged" : d.note === "unreadable" ? "fileUnreadable" : "noTextDiff");
-    } catch (e) { this.note = `${t("diffUnreadable")}: ${e?.message ?? e}`; }
+    } catch (e) { if (this.file === f) this.note = `${t("diffUnreadable")}: ${e?.message ?? e}`; }
     cx.notify();
   }
 

@@ -8,9 +8,32 @@ import { t } from "../lib/i18n.js";
 import { git, READ } from "../lib/git.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
+import { localWindows, powershell } from "../lib/powershell.js";
 import { icon } from "../lib/ui.js";
 
 const LIMIT = 200;
+
+async function nonRepoFiles(root, on) {
+  if (localWindows(on)) return powershell(String.raw`param($root)
+    $root = [IO.Path]::GetFullPath($root).TrimEnd([char]'\') + '\'
+    $dirs = [Collections.Generic.Stack[string]]::new()
+    $dirs.Push($root)
+    $count = 0
+    while ($dirs.Count -and $count -lt 20000) {
+      foreach ($item in (Get-ChildItem -LiteralPath ($dirs.Pop()) -Force -ErrorAction SilentlyContinue)) {
+        if ($item.PSIsContainer) {
+          if ($item.Name -notin '.git', 'node_modules' -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $dirs.Push($item.FullName) }
+        } else {
+          [Console]::Write($item.FullName.Substring($root.Length).Replace('\', '/'))
+          [Console]::Write([char]0)
+          if ((++$count) -ge 20000) { break }
+        }
+      }
+    }`, [root]);
+  const r = await exec("sh", ["-c", 'cd "$1" && find . -type f -not -path "*/.git/*" -not -path "*/node_modules/*" | head -20000 | sed "s|^\\./||" | tr "\\n" "\\0"', "x", root], { on });
+  if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
+  return r.stdout;
+}
 
 // Subsequence match: consecutive letters, word starts and the file name score
 // higher; shorter paths win ties. Null when the query isn't in the path.
@@ -39,13 +62,18 @@ export class Finder {
     this.input.focus();
     cx.timer.after(200, () => this.input.focus());
     cx.spawn(async (cx) => {
-      const top = await git(p.cwd, ["rev-parse", "--show-toplevel"], p.on);
-      this.root = top.ok ? top.out : p.cwd;
-      const r = top.ok
-        ? await exec("git", [...READ, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: this.root, on: p.on })
-        : await exec("sh", ["-c", 'cd "$1" && find . -type f -not -path "*/.git/*" -not -path "*/node_modules/*" | head -20000 | sed "s|^\\./||" | tr "\\n" "\\0"', "x", this.root], { on: p.on });
-      this.files = [...new Set(r.stdout.split("\0").filter(Boolean))];
-      cx.notify();
+      try {
+        const top = await git(p.cwd, ["rev-parse", "--show-toplevel"], p.on).catch(() => null);
+        this.root = top?.ok ? top.out : p.cwd;
+        let names;
+        if (top?.ok) {
+          const r = await exec("git", [...READ, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: this.root, on: p.on });
+          if (r.code !== 0) throw new Error(r.stderr || "Cannot list this repo");
+          names = r.stdout;
+        } else names = await nonRepoFiles(this.root, p.on);
+        this.files = [...new Set(names.split("\0").filter(Boolean))];
+      } catch (e) { this.files = []; this.error = String(e?.message ?? e); }
+      finally { cx.notify(); }
     });
   }
 
@@ -96,6 +124,6 @@ export class Finder {
             .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(th.dim).child(dir));
         }))
         .when(this.files === null, (el) => el.child(div().p(10).text_color(th.dim).child("…")))
-        .when(this.files !== null && !rows.length, (el) => el.child(div().p(10).text_color(th.dim).child(t("noMatches")))));
+        .when(this.files !== null && !rows.length, (el) => el.child(div().p(10).text_color(th.dim).child(this.error ?? t("noMatches")))));
   }
 }

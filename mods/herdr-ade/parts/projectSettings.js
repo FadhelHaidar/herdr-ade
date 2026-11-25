@@ -3,9 +3,10 @@
 // templates in ~/herdr-ade/herdr-ade.json. Fields herdr-ade doesn't know are kept.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { props, theme, readTextFile, writeTextFile, exec, window, closeOverlay } from "herdr";
+import { props, theme, readTextFile, writeTextFile, closeOverlay } from "herdr";
 import { t } from "../lib/i18n.js";
 import { globalConfigPath } from "../lib/config.js";
+import { ensureFolder, parentOf } from "../lib/fileops.js";
 import { button, icon } from "../lib/ui.js";
 
 const lines = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -20,12 +21,6 @@ async function load(path) {
   } catch (e) {
     return { text, data: {}, error: String(e?.message ?? e) };
   }
-}
-
-async function ensureFolder(path) {
-  const dir = path.replace(/[\\/][^\\/]*$/, "");
-  if (window()?.platform === "windows") await exec("powershell.exe", ["-NoProfile", "-Command", "New-Item -ItemType Directory -Force -Path $args[0] | Out-Null", dir]);
-  else await exec("mkdir", ["-p", dir]);
 }
 
 export class ProjectSettings {
@@ -78,7 +73,7 @@ export class ProjectSettings {
     if (text === f.text) return;
     // Don't create a herdr-ade.json that would say nothing.
     if (f.text === null && Object.values(data).every((v) => Array.isArray(v) && !v.length)) return;
-    if (f.text === null) await ensureFolder(f.path);
+    if (f.text === null) await ensureFolder(parentOf(f.path));
     await writeTextFile(f.path, text, f.text);
     f.text = text;
   }
