@@ -61,6 +61,16 @@ and text travel as argv and base64, so quotes, newlines and non-ASCII names neve
 reach the shell parser. Saves stop at 512 KiB (argv limits); image previews at
 5 MiB.
 
+## Reviews
+
+`plans/review-results.md` holds the per-commit review of this work: what each
+reviewer said, which findings were acted on, and which claim was refuted with
+evidence. The diffs they read are regenerated with:
+
+```sh
+for h in $(git rev-list --reverse HEAD); do git show --stat --patch "$h" > "plans/reviews/${h:0:7}.patch"; done
+```
+
 ## Limits worth knowing
 
 - No LSP: Herdr's editor highlights and folds, but has no completion or
