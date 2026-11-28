@@ -1,8 +1,15 @@
 # Herdr ADE
 
-Private development baseline for a Herdr layout and mod. Forked from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9). It keeps 2code's layout geometry with its own mod, keys, shared state, cache, and project config (`herdr-ade.json`). See [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) for inherited attribution. Confirm redistribution permission before publishing the fork.
+An Agent Development Environment for Herdr: agents' terminals in the middle,
+the checkout on the left, Git's index in a right drawer, and an editor that
+saves to whichever machine a file lives on. Forked from [2code at
+`3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9),
+with its own layout geometry, mod, keys, shared state, cache and project config
+(`herdr-ade.json`). See [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) for
+inherited attribution; confirm 2code's redistribution terms before publishing.
+[`RECIPE.md`](RECIPE.md) is the user-facing page; `plans/` holds the plan.
 
-## Phase 0: detached Windows/WSL verification
+## Development
 
 From the checkout in WSL (Bash and Python 3):
 
@@ -168,8 +175,18 @@ previous), `Ctrl+G` goes to `line` or `line:column`. Soft wrap and auto-save are
 toolbar toggles kept in `localStorage`; auto-save ships off and stops itself after
 a failed save.
 
-## Pi implementation lanes
+## Rules that keep it coherent
 
-- Keep `main.js`, layout, keys, and deployment with the lead. Use one clean Git worktree per writer: **editor/transport** (`lib/editor.js`, `parts/editor.js`, remote save, `link.js`) and **Git/SCM** (status, cache, diffs, staging/commit). Review the merged changes independently before adding Search and Agents Fleet. Pi's configured `worker` and `reviewer` profiles are sufficient; no project-level model override is needed.
-- Files, Search, SCM, and terminal links should use one editor-open entry point. It needs the source space and machine, an absolute path on that machine, optional 1-based line/column, and an explicit target pane for split mode. A terminal link handler has no view context.
-- The save protocol passes its conflict, Unicode, path and size-limit tests, so files on any machine are editable; keep it the only write path (`lib/remoteFs.js`) rather than adding a second one. Keep Auto-Save off by default. `Commit` is staged-only; any stage-all action must be explicit. The baseline keeps `Ctrl+Shift+G` for the diff; resolve the drawer shortcut before adding it.
+- One write path: `lib/remoteFs.js` saves here and on every other machine. Don't
+  add a second one; it is what keeps conflicts, Unicode, paths and the size limit
+  honest. Auto-Save ships off.
+- One editor-open entry point: `openFile`/`openEditor` (with `openInSplit` for a
+  pane). Files, Search, Source Control and terminal links all use it.
+- One scan: `lib/repoCache.js` owns `git status` and `--numstat`, at the agent-aware
+  pace. A new panel asks it instead of spawning git.
+- `Commit` is staged-only; stage-all stays an explicit button.
+- Shortcuts: `Ctrl+Shift+G` is the drawer, `Ctrl+Shift+D` the diff. Don't rebind
+  `Ctrl+G` in a terminal context (it is the diff there), and leave the terminals'
+  reserved keys alone.
+- The reviewer lane: one commit per phase, tests and `herdr-app check` before the
+  commit, then an independent review of the diff.
