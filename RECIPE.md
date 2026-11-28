@@ -1,0 +1,71 @@
+# Using Herdr ADE
+
+An Agent Development Environment for [Herdr](https://herdr.app): one window with
+your agents' terminals in the middle, the checkout on the left, Git's index on the
+right, and an editor that writes to whichever machine the file lives on.
+
+## Install
+
+From this checkout:
+
+```sh
+./scripts/sync.sh            # into ~/.config/herdr-app-dev (a second window)
+./scripts/sync.sh --main     # into your daily ~/.config/herdr-app
+```
+
+`sync.sh` copies `layouts/herdr-ade.json`, `themes/herdr-ade-*.json` and
+`mods/herdr-ade/`, and adds the `layout:herdr-ade` / `mod:herdr-ade` bindings to
+`keys.json` (backing it up first). Windows: launch with `HERDR_APP_HOME` set to
+the same folder; from WSL add `WSLENV=HERDR_APP_HOME` or the child process won't
+see it. Then switch with `Ctrl+Shift+L` → `herdr-ade`.
+
+`herdr-app check <app home>/mods/herdr-ade` reports what a bad edit broke before
+the window is restarted; `Ctrl+Alt+Shift+Escape` always brings back the `main`
+layout and sets a broken `keys.json` aside.
+
+## The window
+
+| Where | What |
+|---|---|
+| Left rail (44 px) | Files, Search, Agents, Changes; badges for changed files and blocked agents. Bottom: panel toggle, diff dialog, settings, right drawer. |
+| Left panel (250 px) | Files tree, project search (`rg`, falling back to `git grep`), the agent fleet, 2code's Changes view. |
+| Middle | Tab strip: terminals and editable file tabs. `Ctrl+Shift+O` splits the current file beside its terminal. |
+| Right drawer (360 px) | Source Control: Merge Conflicts, Staged Changes, Changes, a commit box for what is staged, and the branch's sync row. `Ctrl+Shift+G` toggles it. |
+
+## Keys
+
+| Key | Does |
+|---|---|
+| `Ctrl+S` | save (any machine; a stale file is a conflict, not a clobber) |
+| `Ctrl+F` / `Ctrl+G` | find in the file (Enter next, `Shift+Enter` previous) / go to `line[:column]` |
+| `Ctrl+Shift+O` | split the current file beside its terminal |
+| `Ctrl+Shift+K` | find file |
+| `Ctrl+Shift+F` | project search |
+| `Ctrl+Shift+A` | agents |
+| `Ctrl+Shift+G` | right drawer (Source Control) |
+| `Ctrl+Shift+D`, `Ctrl+G` | diff dialog (select lines → review comments → send to an agent) |
+| `Ctrl+Shift+L` | switch layout |
+
+macOS uses `Cmd` where `Ctrl` is written.
+
+## What it does on other machines
+
+A space can live on WSL, an SSH box, or a cloud VM. Files there are read with
+Herdr's own calls and written with one `exec`'d shell script: it checks the SHA-256
+of the text the editor loaded, writes a temp file beside the target and renames it,
+so a save lands whole or not at all, and an agent's edit becomes a conflict. Paths
+and text travel as argv and base64, so quotes, newlines and non-ASCII names never
+reach the shell parser. Saves stop at 512 KiB (argv limits); image previews at
+5 MiB.
+
+## Limits worth knowing
+
+- No LSP: Herdr's editor highlights and folds, but has no completion or
+  go-to-definition. Find in file, go to line, soft wrap, auto-save and the
+  terminal-link jump are the ergonomics on offer.
+- One scan per checkout: 2.5 s while an agent works, 10 s when none does, paused
+  while the window is away.
+- A historical image in a diff (`git show`) is read on this computer only; the
+  working-tree side works anywhere.
+- Attribution for the fork lives in `mods/herdr-ade/NOTICE`; confirm 2code's
+  redistribution terms before publishing.
