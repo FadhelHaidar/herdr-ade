@@ -51,12 +51,27 @@ test("peek, pin and stop exist where they make sense", () => {
   assert.ok(!ids.includes("agent-stop-wsl/t3"));
 });
 
-test("an empty fleet says so instead of drawing nothing", () => {
+test("an empty fleet says so and clears the navigation order", () => {
   roster = [];
+  order = null;
   const { part, cx } = panel();
   const found = walk(nodeOf, part.render(cx));
   const ids = found.map((entry) => entry.node.id).filter(Boolean);
   assert.deepEqual(ids.filter((id) => id.startsWith("agent-")), []);
   assert.ok(JSON.stringify(found.map((entry) => entry.node.children)).includes("No agents are running"));
+  assert.deepEqual(order, [], "Alt+Up/Down must not walk agents that exited");
   roster = fleet;
+});
+
+test("the order is only handed over when it changes", () => {
+  roster = fleet;
+  let calls = 0;
+  order = "untouched";
+  const { part, cx } = panel();
+  part.render(cx);
+  calls += 1;
+  const first = order;
+  part.render(cx);
+  assert.equal(order, first, "a second render with the same fleet sends nothing new");
+  assert.equal(calls, 1);
 });

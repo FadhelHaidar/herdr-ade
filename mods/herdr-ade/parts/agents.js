@@ -29,7 +29,7 @@ export class Agents {
 
   init() {
     this.note = null;
-    this.focus = null;
+    this.sentOrder = null;
   }
 
   focusAgent(address) {
@@ -88,8 +88,10 @@ export class Agents {
     const th = theme();
     shared("herdr-ade.locale");
     const list = agents(), groups = groupAgents(list);
-    // Alt+Up / Alt+Down follow what this panel shows.
-    if (list.length) setAgentOrder(agentOrder(list));
+    // Alt+Up / Alt+Down follow what this panel shows; an empty fleet clears the
+    // order, or navigation keeps walking addresses that are gone.
+    const order = agentOrder(list), key = order.join(",");
+    if (key !== this.sentOrder) { this.sentOrder = key; setAgentOrder(order); }
     const running = list.filter((agent) => agent.address).length;
     const attention = groups.find((group) => group.status === "blocked")?.agents.length ?? 0;
     const rows = groups.flatMap((group) => [this.groupHeader(group, th), ...group.agents.map((agent) => this.agentRow(agent, th))]);

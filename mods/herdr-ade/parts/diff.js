@@ -8,7 +8,7 @@ import { props, theme, settings, shared, setShared, openOverlay, closeOverlay } 
 import { t } from "../lib/i18n.js";
 import { git, here } from "../lib/git.js";
 import { fileDiff, commitFileDiff, unifiedRows, splitRows, commit, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
-import { readChangesCached } from "../lib/repoCache.js";
+import { readChangesCached, invalidate } from "../lib/repoCache.js";
 import { isImage, imageVersions, imageSize, fit } from "../lib/images.js";
 import { icon } from "../lib/ui.js";
 import { badge, checkbox } from "./changes.js";
@@ -80,7 +80,9 @@ export class Diff {
     try {
       const commit = this.commit;
       const images = {};
-      if (isImage(f.path) && !this.on) {
+      // A historical image needs `git show` piped to a local cache file, which
+      // only works on this computer; the working-tree side works anywhere.
+      if (isImage(f.path) && !(this.on && commit)) {
         const versions = commit
           ? await imageVersions(this.root, f, `${commit.hash}^`, commit.hash, this.on)
           : await imageVersions(this.root, f, "HEAD", null, this.on);
@@ -125,7 +127,11 @@ export class Diff {
     cx.spawn(async (cx) => {
       try { await work(); }
       catch (e) { this.error = t(failKey, { error: String(e?.message ?? e) }); }
-      finally { this.busy = false; await this.reload(cx); }
+      finally {
+        this.busy = false;
+        if (this.root) invalidate(this.root, this.on);
+        await this.reload(cx);
+      }
     });
     cx.notify();
   }

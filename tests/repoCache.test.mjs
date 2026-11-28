@@ -159,3 +159,20 @@ test("the Changes panel and the diff dialog share one scan too", posix, async (t
   assert.equal(calls.filter(([, args]) => args.includes("status")).length, 1);
   assert.equal(calls.filter(([, args]) => args.includes("--numstat")).length, 1);
 });
+
+test("a mutation drops the scan instead of waiting out the pace", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  const { calls } = useHost();
+  invalidate();
+
+  await readStatus(repo.root, null);
+  const scans = () => calls.filter(([, args]) => args.includes("status")).length;
+  assert.equal(scans(), 1);
+  // A commit or a stage lands: the panels ask again and must not get the old answer.
+  await writeFile(join(repo.root, "b.txt"), "two\n");
+  invalidate(repo.root, null);
+  const after = await readStatus(repo.root, null);
+  assert.equal(scans(), 2);
+  assert.deepEqual(after.untracked.map((f) => f.path).sort(), ["a.txt", "b.txt"]);
+});
