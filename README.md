@@ -84,6 +84,22 @@ checkout, 2.5 s while an agent is working, 10 s when none is, nothing while the
 window is inactive, and a fresh look the moment the last working agent stops.
 Panels keep their own render; they just stop spawning their own `git`.
 
+## Window: rail, panel, drawer
+
+The layout is the Orca shape: a 44 px **activity rail** down the left, the
+250 px left panel (stacked: Files, Search, Agents, Changes), the workspace in the
+middle, and a 360 px **drawer** on the right holding the Source Control panel.
+
+The rail's icons select a panel tab and bring the panel back if it was toggled
+away; badges show changed files (Sources Control) and blocked agents, refreshed
+on the same adaptive pace as the rest. Its bottom group toggles the left panel,
+opens the diff dialog, opens the app's settings and toggles the drawer.
+
+Keys: `Ctrl+Shift+G` toggles the drawer (that was the diff dialog; it moved to
+`Ctrl+Shift+D`, and `Ctrl+G` still opens it from a terminal). `Ctrl+Shift+A`
+Agents, `Ctrl+Shift+F` Search, `Ctrl+Shift+O` split the editor beside its
+terminal, `Ctrl+Shift+K` find file.
+
 ## Agents panel (`parts/agents.js`)
 
 An Agents tab lists every agent Herdr knows, grouped the way triage works:

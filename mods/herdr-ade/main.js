@@ -23,6 +23,7 @@ import { Changes } from "./parts/changes.js";
 import { Scm } from "./parts/scm.js";
 import { Search } from "./parts/search.js";
 import { Agents } from "./parts/agents.js";
+import { ActivityBar } from "./parts/activityBar.js";
 
 const PARTS = {
   header: SidebarHeader,
@@ -50,6 +51,7 @@ const PARTS = {
   scm: Scm,
   search: Search,
   agents: Agents,
+  activityBar: ActivityBar,
 };
 
 class Missing {

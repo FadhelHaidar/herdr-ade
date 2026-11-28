@@ -18,7 +18,12 @@
     "alt-left": "send:\u001bb",
     "alt-right": "send:\u001bf",
     "cmd-g": "herdr-ade.diff",
-    "ctrl-shift-g": "herdr-ade.diff",
+    "ctrl-shift-g": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "drawer"
+      }
+    },
     "cmd-shift-e": "herdr-ade.focusSidebar",
     "ctrl-shift-j": "herdr-ade.focusSidebar",
     "cmd-k": "herdr-ade.find",
@@ -26,7 +31,15 @@
     "ctrl-shift-f": "herdr-ade.search",
     "cmd-shift-f": "herdr-ade.search",
     "ctrl-shift-a": "herdr-ade.agents",
-    "cmd-shift-a": "herdr-ade.agents"
+    "cmd-shift-a": "herdr-ade.agents",
+    "cmd-shift-g": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "drawer"
+      }
+    },
+    "ctrl-shift-d": "herdr-ade.diff",
+    "cmd-shift-d": "herdr-ade.diff"
   },
   "mod:herdr-ade": {
     "cmd-s": "herdr-ade.save",

@@ -26,6 +26,28 @@
   },
   "children": [
     {
+      "id": "activity",
+      "type": "column",
+      "size": {
+        "px": 44
+      },
+      "min": 44,
+      "max": 44,
+      "background": "chrome",
+      "children": [
+        {
+          "id": "activity-body",
+          "type": "block",
+          "content": {
+            "mod": "herdr-ade",
+            "props": {
+              "part": "activityBar"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "sidebar",
       "type": "column",
       "size": {
@@ -109,16 +131,6 @@
                   }
                 },
                 {
-                  "id": "scm",
-                  "type": "block",
-                  "content": {
-                    "mod": "herdr-ade",
-                    "props": {
-                      "part": "scm"
-                    }
-                  }
-                },
-                {
                   "id": "search",
                   "type": "block",
                   "content": {
@@ -192,6 +204,28 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    {
+      "id": "drawer",
+      "type": "column",
+      "size": {
+        "px": 360
+      },
+      "min": 260,
+      "max": 620,
+      "background": "chrome",
+      "children": [
+        {
+          "id": "drawer-body",
+          "type": "block",
+          "content": {
+            "mod": "herdr-ade",
+            "props": {
+              "part": "scm"
+            }
+          }
         }
       ]
     }
