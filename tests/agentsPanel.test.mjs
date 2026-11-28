@@ -1,0 +1,62 @@
+// The agents panel's shape: grouped sections, one row per agent, and the order
+// handed to Herdr so Alt+Up / Alt+Down match what the panel shows.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const harness = await import("./panelHarness.mjs");
+const fleet = [
+  { address: "wsl/t1", status: "working", tab_name: "api", app: "pi", space_name: "herdr-ade", focused: true },
+  { address: "wsl/t2", status: "blocked", tab_name: "review", app: "claude-code", space_name: "other" },
+  { address: "wsl/t3", status: "idle", tab_name: "shell", app: null, program: { name: "codex" }, space_name: "herdr-ade", pinned: true },
+];
+let order = null, roster = fleet;
+const { Agents, nodeOf } = await harness.loadPanel("../mods/herdr-ade/parts/agents.js", {
+  agents: () => roster,
+  setAgentOrder: (addresses) => { order = addresses; return null; },
+});
+const { context, walk } = harness;
+
+function panel() {
+  const cx = context();
+  const part = new Agents();
+  part.init({}, cx);
+  return { part, cx };
+}
+
+test("every agent gets a row, grouped with the blocked one first", () => {
+  const { part, cx } = panel();
+  const found = walk(nodeOf, part.render(cx));
+  const ids = found.map((entry) => entry.node.id).filter(Boolean);
+  assert.deepEqual(ids.filter((id) => id.startsWith("agent-") && !id.includes("peek") && !id.includes("pin") && !id.includes("stop")),
+    ["agent-wsl/t2", "agent-wsl/t1", "agent-wsl/t3"]);
+  // Rows sit under the list, not loose in the panel.
+  const list = found.find((entry) => entry.node.id === "agents-list");
+  for (const id of ["agent-wsl/t2", "agent-wsl/t1", "agent-wsl/t3"]) {
+    assert.ok(found.find((entry) => entry.node.id === id).depth > list.depth);
+  }
+});
+
+test("the panel tells Herdr the order it shows", () => {
+  const { part, cx } = panel();
+  part.render(cx);
+  assert.deepEqual(order, ["wsl/t2", "wsl/t1", "wsl/t3"]);
+});
+
+test("peek, pin and stop exist where they make sense", () => {
+  const { part, cx } = panel();
+  const ids = walk(nodeOf, part.render(cx)).map((entry) => entry.node.id).filter(Boolean);
+  assert.ok(ids.includes("agent-peek-wsl/t1") && ids.includes("agent-pin-wsl/t1"));
+  // Blocked and working agents can be interrupted; an idle one has nothing to stop.
+  assert.ok(ids.includes("agent-stop-wsl/t2") && ids.includes("agent-stop-wsl/t1"));
+  assert.ok(!ids.includes("agent-stop-wsl/t3"));
+});
+
+test("an empty fleet says so instead of drawing nothing", () => {
+  roster = [];
+  const { part, cx } = panel();
+  const found = walk(nodeOf, part.render(cx));
+  const ids = found.map((entry) => entry.node.id).filter(Boolean);
+  assert.deepEqual(ids.filter((id) => id.startsWith("agent-")), []);
+  assert.ok(JSON.stringify(found.map((entry) => entry.node.children)).includes("No agents are running"));
+  roster = fleet;
+});

@@ -84,6 +84,20 @@ checkout, 2.5 s while an agent is working, 10 s when none is, nothing while the
 window is inactive, and a fresh look the moment the last working agent stops.
 Panels keep their own render; they just stop spawning their own `git`.
 
+## Agents panel (`parts/agents.js`)
+
+An Agents tab lists every agent Herdr knows, grouped the way triage works:
+**Needs you** (blocked), **Working**, **Done** (finished while you were away),
+then **Idle**, with the blocked count in the header. A row focuses its agent;
+the side buttons peek at it without leaving the tab, pin or unpin it, and
+interrupt a working or blocked one (`hc interrupt`, the same stop key a person
+would press). The panel hands its own order to `setAgentOrder`, so `Alt+Up` /
+`Alt+Down` walk the list exactly as shown. `Ctrl+Shift+A` brings the tab forward.
+
+`lib/agents.js` holds the pure parts: `groupAgents` (unknown statuses count as
+idle, agents without an address never appear), `agentOrder`, and `pickAgent`,
+which the review dialog uses to decide who receives comments.
+
 ## Project search (`parts/search.js`)
 
 A Search tab next to Files and Source Control. Typing waits 250 ms, then

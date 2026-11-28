@@ -24,7 +24,9 @@
     "cmd-k": "herdr-ade.find",
     "ctrl-shift-k": "herdr-ade.find",
     "ctrl-shift-f": "herdr-ade.search",
-    "cmd-shift-f": "herdr-ade.search"
+    "cmd-shift-f": "herdr-ade.search",
+    "ctrl-shift-a": "herdr-ade.agents",
+    "cmd-shift-a": "herdr-ade.agents"
   },
   "mod:herdr-ade": {
     "cmd-s": "herdr-ade.save",

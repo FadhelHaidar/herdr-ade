@@ -22,6 +22,7 @@ import { Files } from "./parts/files.js";
 import { Changes } from "./parts/changes.js";
 import { Scm } from "./parts/scm.js";
 import { Search } from "./parts/search.js";
+import { Agents } from "./parts/agents.js";
 
 const PARTS = {
   header: SidebarHeader,
@@ -48,6 +49,7 @@ const PARTS = {
   changes: Changes,
   scm: Scm,
   search: Search,
+  agents: Agents,
 };
 
 class Missing {

@@ -129,6 +129,16 @@
                   }
                 },
                 {
+                  "id": "agents",
+                  "type": "block",
+                  "content": {
+                    "mod": "herdr-ade",
+                    "props": {
+                      "part": "agents"
+                    }
+                  }
+                },
+                {
                   "id": "changes",
                   "type": "block",
                   "content": {
