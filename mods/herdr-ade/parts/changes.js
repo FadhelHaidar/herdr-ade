@@ -7,8 +7,8 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, watchFolder, theme, settings, shared, openOverlay } from "herdr";
 import { t, locale } from "../lib/i18n.js";
-import { readChanges, fileDiff, unifiedRows, commit, discard, ahead, push } from "../lib/changes.js";
-import { poll } from "../lib/repoCache.js";
+import { fileDiff, unifiedRows, commit, discard, ahead, push } from "../lib/changes.js";
+import { poll, readChangesCached } from "../lib/repoCache.js";
 import { ICON, icon } from "../lib/ui.js";
 
 function location() {
@@ -95,7 +95,7 @@ export class Changes {
         if (key() !== context) return;
         if (top.code !== 0) { this.root = null; this.files = []; this.rows = []; this.open = null; this.error = t("notGit"); return; }
         const root = top.stdout.trim();
-        const { files, hasHead, limited } = await readChanges(root, on);
+        const { files, hasHead, limited } = await readChangesCached(root, on);
         const a = await ahead(root, on);
         if (key() !== context) return;
         this.root = root; this.on = on; this.hasHead = hasHead; this.files = files; this.limited = limited; this.error = null; this.ahead = a;

@@ -20,7 +20,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
-  readStatus, readDiffStat, statusInterval, agentWorking, paused, invalidate, poll,
+  readStatus, readDiffStat, readChangesCached, statusInterval, agentWorking, paused, invalidate, poll,
   FAST_MS, SLOW_MS,
 } = await import("../mods/herdr-ade/lib/repoCache.js");
 hook.deregister();
@@ -140,4 +140,22 @@ test("a paused window skips the tick and keeps the schedule", () => {
   scheduled.shift().fn(cx);
   assert.deepEqual(ran, [1]);
   assert.equal(scheduled.length, 1);
+});
+
+test("the Changes panel and the diff dialog share one scan too", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "first");
+  await writeFile(join(repo.root, "a.txt"), "one\ntwo\n");
+  const { calls } = useHost();
+  invalidate();
+
+  // Both ask at once: the second waits for the first scan instead of starting one.
+  const [a, b] = await Promise.all([readChangesCached(repo.root, null), readChangesCached(repo.root, null)]);
+  assert.deepEqual(a.files.map((f) => f.path), ["a.txt"]);
+  assert.equal(a.files[0].add, 1);
+  assert.deepEqual(b, a);
+  assert.equal(calls.filter(([, args]) => args.includes("status")).length, 1);
+  assert.equal(calls.filter(([, args]) => args.includes("--numstat")).length, 1);
 });

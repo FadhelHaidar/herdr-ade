@@ -10,6 +10,7 @@
 import { agents, exec, readTextFile, window } from "herdr";
 import { READ } from "./git.js";
 import { readScmStatus } from "./scmStatus.js";
+import { readChanges } from "./changes.js";
 
 export const FAST_MS = 2500;
 export const SLOW_MS = 10_000;
@@ -95,6 +96,14 @@ async function scanDiffStat(root, on) {
 /** Added and deleted line counts for the top bar's `+n -n` chip. */
 export function readDiffStat(root, on = null) {
   return cached(keyOf(root, on), "stat", () => scanDiffStat(root, on), statusInterval());
+}
+
+/**
+ * The Changes panel's and the diff dialog's view: every changed path with its
+ * added and deleted line counts, on the same scan and the same pace.
+ */
+export function readChangesCached(root, on = null) {
+  return cached(keyOf(root, on), "changes", () => readChanges(root, on), statusInterval());
 }
 
 /** Drops one checkout's cache, or every checkout's when `root` is left out. */

@@ -7,7 +7,8 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, 
 import { props, theme, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
 import { t } from "../lib/i18n.js";
 import { git, here } from "../lib/git.js";
-import { readChanges, fileDiff, commitFileDiff, unifiedRows, splitRows, commit, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
+import { fileDiff, commitFileDiff, unifiedRows, splitRows, commit, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
+import { readChangesCached } from "../lib/repoCache.js";
 import { isImage, imageVersions, imageSize, fit } from "../lib/images.js";
 import { icon } from "../lib/ui.js";
 import { badge, checkbox } from "./changes.js";
@@ -55,7 +56,7 @@ export class Diff {
 
   async reload(cx) {
     try {
-      const { files, hasHead } = await readChanges(this.root, this.on);
+      const { files, hasHead } = await readChangesCached(this.root, this.on);
       this.files = files; this.hasHead = hasHead;
       for (const path of [...this.excluded]) if (!files.some((f) => f.path === path)) this.excluded.delete(path);
       this.ahead = await ahead(this.root, this.on);
