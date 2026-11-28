@@ -10,6 +10,7 @@ import { READ } from "../lib/git.js";
 import { icon } from "../lib/ui.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
+import { poll } from "../lib/repoCache.js";
 
 function location() {
   const space = spaces().find((s) => s.active), f = focused();
@@ -50,7 +51,7 @@ export class Files {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set();
     this.refresh(cx);
-    cx.timer.every(10000, (cx) => this.refresh(cx));
+    poll(cx, (cx) => this.refresh(cx));
   }
 
   watch(root, cx) {

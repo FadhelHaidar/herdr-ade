@@ -8,6 +8,7 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, 
 import { spaces, panes, focused, exec, watchFolder, theme, settings, shared, openOverlay } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { readChanges, fileDiff, unifiedRows, commit, discard, ahead, push } from "../lib/changes.js";
+import { poll } from "../lib/repoCache.js";
 import { ICON, icon } from "../lib/ui.js";
 
 function location() {
@@ -41,7 +42,7 @@ export class Changes {
     this.files = []; this.rows = []; this.diffWidth = 0; this.excluded = new Set(); this.ahead = { count: 0, upstream: null };
     this.makeInputs();
     this.refresh(cx);
-    cx.timer.every(10000, (cx) => this.refresh(cx));
+    poll(cx, (cx) => this.refresh(cx));
   }
 
   // Placeholders are fixed when an input is made, so the inputs are made again

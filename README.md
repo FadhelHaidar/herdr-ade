@@ -68,6 +68,26 @@ returns `""`) and `createHash().update()` ignores byte arrays, so `remoteFs.js`
 encodes UTF-8 and base64 itself and hashes through a string. Both were checked
 inside the real runtime with `herdr-app check`, byte for byte against Node.
 
+## Git
+
+`lib/scmStatus.js` reads both sides of every changed path (index `X`, working
+tree `Y`, untracked, unmerged). `lib/scm.js` is the write side: stage one file or
+all, unstage, `commitStaged` (no pathspec and no `add`, so it commits the index
+and an empty index is an error rather than a commit of everything), index and
+working-tree diffs, `aheadBehind`, fetch/pull/push, branches, and `sendToAgent`
+(`hc send`) for review notes. Every path goes after `--`, so a filename is never
+read as a revision or an option.
+
+`lib/repoCache.js` is the one scan behind the top bar, the Explorer and the
+Source Control panels: one in-flight `git status` and one `--numstat` per
+checkout, 2.5 s while an agent is working, 10 s when none is, nothing while the
+window is inactive, and a fresh look the moment the last working agent stops.
+Panels keep their own render; they just stop spawning their own `git`.
+
+Still 2code's panel for now: the Changes pane's checkbox staging and
+path-limited commit. The new Source Control panel (staged / unstaged sections,
+sync row, review-to-agent) is next, on top of `scmStatus` + `scm` + `repoCache`.
+
 Editor keys: `Ctrl+S` saves, `Ctrl+F` finds in the file (Enter next, `Shift+Enter`
 previous), `Ctrl+G` goes to `line` or `line:column`. Soft wrap and auto-save are
 toolbar toggles kept in `localStorage`; auto-save ships off and stops itself after

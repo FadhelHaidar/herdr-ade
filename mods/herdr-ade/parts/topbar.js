@@ -3,10 +3,11 @@
 // middle, then the pull request, "Open in…" and the project's settings.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { run, theme, layout, readTextFile, shared, openOverlay, exec, window, settings } from "herdr";
+import { run, theme, layout, shared, openOverlay, exec, window, settings } from "herdr";
 import { savedProjects, projectName } from "../lib/projects.js";
 import { t } from "../lib/i18n.js";
-import { git, repoOf, here, READ } from "../lib/git.js";
+import { repoOf, here } from "../lib/git.js";
+import { readDiffStat, poll } from "../lib/repoCache.js";
 import { reveal } from "../lib/os.js";
 import { icon, stop, find } from "../lib/ui.js";
 
@@ -18,7 +19,7 @@ export class Topbar {
     this.repo = null;
     this.prs = {}; // "root:branch" -> { pr, at }
     this.refresh(cx);
-    cx.timer.every(3000, (cx) => this.refresh(cx));
+    poll(cx, (cx) => this.refresh(cx));
   }
 
   // What the bar describes: the focused folder on its machine.
@@ -35,22 +36,13 @@ export class Topbar {
     cx.spawn(async (cx) => {
       try {
         const repo = await repoOf(cwd, on);
-        let add = 0, del = 0;
+        let stats = { add: 0, del: 0 };
         if (repo) {
-          const head = await git(repo.top, ["rev-parse", "--verify", "HEAD"], on);
-          const num = await git(repo.top, [...READ, "diff", ...(head.ok ? ["HEAD"] : ["--cached"]), "--numstat"], on);
-          for (const line of num.out.split("\n")) {
-            const [a, d] = line.split("\t");
-            add += Number(a) || 0; del += Number(d) || 0;
-          }
-          const fresh = await git(repo.top, [...READ, "ls-files", "--others", "--exclude-standard"], on);
-          for (const path of fresh.out.split("\n").filter(Boolean).slice(0, 50)) {
-            const text = await readTextFile(`${repo.top}/${path}`, { on }).catch(() => null);
-            if (text && !text.includes("\0")) add += text.split("\n").length - Number(text.endsWith("\n"));
-          }
+          // Shared with the Changes panel and the Explorer: one scan, not four.
+          stats = await readDiffStat(repo.top, on).catch(() => stats);
           await this.pullRequest(repo.top, branch, on);
         }
-        this.repo = repo; this.stats = { add, del }; this.key = key;
+        this.repo = repo; this.stats = stats; this.key = key;
       } catch {}
       finally { this.busy = false; cx.notify(); }
     });

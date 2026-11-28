@@ -70,7 +70,7 @@ export async function commitFileDiff(root, on, hash, file) {
   return hunks(r.stdout, file.binary);
 }
 
-function hunks(text, binary) {
+export function hunks(text, binary) {
   const all = text.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
   if (first < 0) return { note: binary || /^Binary files /m.test(text) ? "binary" : "empty" };
   return { lines: all.slice(first, first + 3000).map((l) => (l.length > 4000 ? l.slice(0, 4000) + "…" : l)) };

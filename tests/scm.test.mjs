@@ -1,0 +1,250 @@
+// Source Control's write side, exercised against real checkouts: staging,
+// unstaging, committing the index only, index vs working-tree diffs, the
+// upstream gap, fetch/pull/push over a real bare remote, and branches.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const mock = "data:text/javascript," + encodeURIComponent(`
+  export const exec = (...args) => globalThis.adeScmHost.exec(...args);
+  export const hc = (...args) => globalThis.adeScmHost.hc(...args);
+  export const readTextFile = (...args) => globalThis.adeScmHost.readTextFile(...args);
+  export const spaces = () => [];
+  export const panes = () => [];
+  export const focused = () => null;
+`);
+const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
+const {
+  stage, stageAll, unstage, unstageAll, commitStaged, fileDiff,
+  aheadBehind, fetch, pull, push, createBranch, deleteBranch, sendToAgent,
+} = await import("../mods/herdr-ade/lib/scm.js");
+hook.deregister();
+
+const run = (cmd, args, { cwd, timeout } = {}) => new Promise((resolve, reject) => {
+  execFile(cmd, args, { cwd, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (error, stdout, stderr) => {
+    if (error && typeof error.code !== "number") reject(error);
+    else resolve({ code: error?.code ?? 0, stdout, stderr });
+  });
+});
+
+function useHost({ hc = async () => ({ code: 0, stdout: "", stderr: "" }) } = {}) {
+  const calls = { exec: [], hc: [] };
+  globalThis.adeScmHost = {
+    exec: (cmd, args, opts = {}) => { calls.exec.push([cmd, args, opts]); return run(cmd, args, opts); },
+    hc: (args) => { calls.hc.push(args); return hc(args); },
+    readTextFile: async (path) => readFile(path, "utf8").catch(() => null),
+  };
+  return calls;
+}
+
+const posix = process.platform === "win32" ? { skip: "requires a POSIX Git fixture" } : {};
+
+async function repository(t) {
+  const root = await mkdtemp(join(tmpdir(), "ade scm write "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => run("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd: root });
+  const ok = async (...args) => {
+    const r = await git(...args);
+    assert.equal(r.code, 0, r.stderr || r.stdout);
+    return r;
+  };
+  await ok("init", "-q", "-b", "main");
+  for (const [key, value] of [["user.name", "Fixture"], ["user.email", "test@example.invalid"], ["commit.gpgsign", "false"], ["core.hooksPath", "/dev/null"]]) {
+    await ok("config", key, value);
+  }
+  const write = async (name, text) => { await writeFile(join(root, name), text); };
+  const status = async () => (await ok("status", "--porcelain=v1")).stdout.replace(/\n$/, "").split("\n").filter(Boolean);
+  return { root, git, ok, write, status };
+}
+
+test("staging one file leaves the other in the working tree", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n"); await repo.write("b.txt", "b1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.write("a.txt", "a2\n"); await repo.write("b.txt", "b2\n");
+  useHost();
+
+  await stage(repo.root, null, ["a.txt"]);
+  assert.deepEqual(await repo.status(), ["M  a.txt", " M b.txt"]);
+  await stageAll(repo.root, null);
+  assert.deepEqual(await repo.status(), ["M  a.txt", "M  b.txt"]);
+});
+
+test("unstaging keeps the working-tree change", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.write("a.txt", "a2\n");
+  await repo.ok("add", "-A");
+  useHost();
+
+  await unstage(repo.root, null, ["a.txt"]);
+  assert.deepEqual(await repo.status(), [" M a.txt"]);
+  assert.equal(await readFile(join(repo.root, "a.txt"), "utf8"), "a2\n");
+  await repo.ok("add", "-A");
+  await unstageAll(repo.root, null);
+  assert.deepEqual(await repo.status(), [" M a.txt"]);
+});
+
+test("unstaging works before the first commit", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n");
+  await repo.ok("add", "-A");
+  useHost();
+
+  await unstage(repo.root, null, ["a.txt"], false);
+  assert.deepEqual(await repo.status(), ["?? a.txt"]);
+  await stage(repo.root, null, ["a.txt"]);
+  await unstageAll(repo.root, null, false);
+  assert.deepEqual(await repo.status(), ["?? a.txt"]);
+  assert.equal(await readFile(join(repo.root, "a.txt"), "utf8"), "a1\n");
+});
+
+test("a commit takes the index only, with its body", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n"); await repo.write("b.txt", "b1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.write("a.txt", "a2\n"); await repo.write("b.txt", "b2\n");
+  useHost();
+
+  await stage(repo.root, null, ["a.txt"]);
+  await commitStaged(repo.root, null, { summary: "second", body: "why\nand how" });
+  const log = await repo.ok("log", "-1", "--format=%s%x1f%b");
+  assert.equal(log.stdout, "second\x1fwhy\nand how\n\n");
+  assert.deepEqual(await repo.ok("show", "--format=", "--name-only", "HEAD").then((r) => r.stdout.trim().split("\n")), ["a.txt"]);
+  assert.deepEqual(await repo.status(), [" M b.txt"]);
+});
+
+test("a commit needs a summary and a staged change", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  useHost();
+
+  await assert.rejects(commitStaged(repo.root, null, { summary: "   " }), /summary/);
+  await repo.write("a.txt", "a2\n");
+  await assert.rejects(commitStaged(repo.root, null, { summary: "empty index" }), (error) => {
+    assert.ok(/nothing added to commit|no changes added/i.test(error.message), error.message);
+    return true;
+  });
+  // …and the working-tree change is still there, uncommitted.
+  assert.deepEqual(await repo.status(), [" M a.txt"]);
+});
+
+test("amend replaces the last commit instead of adding one", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.write("a.txt", "a2\n");
+  await repo.ok("add", "-A");
+  useHost();
+
+  await commitStaged(repo.root, null, { summary: "first, reworded", amend: true });
+  assert.equal((await repo.ok("rev-list", "--count", "HEAD")).stdout.trim(), "1");
+  assert.equal((await repo.ok("log", "-1", "--format=%s")).stdout.trim(), "first, reworded");
+  assert.deepEqual(await repo.status(), []);
+});
+
+test("the index diff and the working-tree diff are different pictures", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "one\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.write("a.txt", "one\nstaged\n");
+  await repo.ok("add", "-A");
+  await repo.write("a.txt", "one\nstaged\nworktree\n");
+  useHost();
+
+  const staged = await fileDiff(repo.root, null, { path: "a.txt", status: "M" }, { staged: true });
+  const worktree = await fileDiff(repo.root, null, { path: "a.txt", status: "M" });
+  assert.ok(staged.lines.some((l) => l === "+staged"), staged.lines.join("\n"));
+  assert.ok(!staged.lines.some((l) => l.includes("worktree")), staged.lines.join("\n"));
+  assert.deepEqual(worktree.lines.filter((l) => l.startsWith("+")), ["+worktree"]);
+});
+
+test("an untracked file is shown as the lines it adds", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("new.txt", "one\ntwo\n");
+  useHost();
+  const diff = await fileDiff(repo.root, null, { path: "new.txt", status: "?" });
+  assert.equal(diff.lines[0], "@@ -0,0 +1,2 @@");
+  assert.deepEqual(diff.lines.slice(1), ["+one", "+two"]);
+});
+
+test("ahead and behind follow the upstream over a real remote", { skip: process.platform === "win32" ? "requires a POSIX Git fixture" : false }, async (t) => {
+  const repo = await repository(t);
+  const remote = join(repo.root, "remote.git");
+  const elsewhere = join(repo.root, "elsewhere");
+  await mkdir(remote);
+  await run("git", ["-c", "core.hooksPath=/dev/null", "init", "-q", "--bare", "-b", "main"], { cwd: remote });
+  await repo.write("a.txt", "a1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.ok("remote", "add", "origin", remote);
+  useHost();
+
+  await push(repo.root, null);
+  assert.deepEqual(await aheadBehind(repo.root, null), { upstream: "origin/main", ahead: 0, behind: 0 });
+
+  await repo.write("a.txt", "a2\n");
+  await repo.ok("commit", "-qam", "second");
+  assert.deepEqual(await aheadBehind(repo.root, null), { upstream: "origin/main", ahead: 1, behind: 0 });
+
+  const cloned = await run("git", ["clone", "-q", remote, elsewhere], { cwd: repo.root });
+  assert.equal(cloned.code, 0, cloned.stderr);
+  await writeFile(join(elsewhere, "a.txt"), "theirs\n");
+  const theirs = await run("git", ["-c", "user.name=B", "-c", "user.email=b@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qam", "theirs"], { cwd: elsewhere });
+  assert.equal(theirs.code, 0, theirs.stderr);
+  const pushed = await run("git", ["push", "-q", "origin", "main"], { cwd: elsewhere });
+  assert.equal(pushed.code, 0, pushed.stderr);
+  await fetch(repo.root, null);
+  assert.deepEqual(await aheadBehind(repo.root, null), { upstream: "origin/main", ahead: 1, behind: 1 });
+  // Diverged: a plain pull refuses rather than guessing merge or rebase.
+  await assert.rejects(pull(repo.root, null), /divergent|reconcile/i);
+
+  // Behind only: pull fast-forwards.
+  await repo.ok("reset", "--hard", "-q", "origin/main");
+  await writeFile(join(elsewhere, "a.txt"), "third\n");
+  const third = await run("git", ["-c", "user.name=B", "-c", "user.email=b@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qam", "third"], { cwd: elsewhere });
+  assert.equal(third.code, 0, third.stderr);
+  assert.equal((await run("git", ["push", "-q", "origin", "main"], { cwd: elsewhere })).code, 0);
+  await fetch(repo.root, null);
+  assert.deepEqual(await aheadBehind(repo.root, null), { upstream: "origin/main", ahead: 0, behind: 1 });
+  await pull(repo.root, null);
+  assert.equal(await readFile(join(repo.root, "a.txt"), "utf8"), "third\n");
+  assert.deepEqual(await aheadBehind(repo.root, null), { upstream: "origin/main", ahead: 0, behind: 0 });
+});
+
+test("a branch with no upstream reports zeroes", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  useHost();
+  assert.deepEqual(await aheadBehind(repo.root, null), { upstream: null, ahead: 0, behind: 0 });
+});
+
+test("branches are created from here and deleted when merged", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  useHost();
+
+  await createBranch(repo.root, null, "feature/one");
+  assert.equal((await repo.ok("rev-parse", "--abbrev-ref", "HEAD")).stdout.trim(), "feature/one");
+  await assert.rejects(createBranch(repo.root, null, "  "), /name/);
+  await repo.ok("switch", "-q", "main");
+  await deleteBranch(repo.root, null, "feature/one");
+  assert.ok(!(await repo.ok("branch", "--format=%(refname:short)")).stdout.includes("feature/one"));
+});
+
+test("review notes go to the agent's own terminal", async () => {
+  const calls = useHost({ hc: async () => ({ code: 0, stdout: "", stderr: "" }) });
+  await sendToAgent("wsl/t7", "src/a.ts:12: this leaks the timer");
+  assert.deepEqual(calls.hc, [["send", "wsl/t7", "src/a.ts:12: this leaks the timer"]]);
+
+  useHost({ hc: async () => ({ code: 1, stdout: "", stderr: "no such terminal" }) });
+  await assert.rejects(sendToAgent("wsl/t7", "x"), /no such terminal/);
+  await assert.rejects(sendToAgent("", "x"), /no agent/);
+});

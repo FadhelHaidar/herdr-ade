@@ -14,6 +14,7 @@ import { fileIcon } from "../lib/fileIcons.js";
 import { fileKey, setDirty, jumpPosition, lineColumnOffset, findMatches, adoptEditorTab } from "../lib/editor.js";
 import { cacheImage, isImage, imageSize, fit } from "../lib/images.js";
 import { readText, saveText } from "../lib/remoteFs.js";
+import { paused } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", htm: "html", zsh: "bash", sh: "bash", yml: "yaml", py: "python", rb: "ruby", rs: "rust", md: "markdown", mdx: "markdown" };
@@ -158,9 +159,10 @@ export class EditorPart {
     return { kind: "save", text: String(e?.message ?? e) };
   }
 
-  // Changed on disk: take it when nothing's unsaved, else ask.
+  // Changed on disk: take it when nothing's unsaved, else ask. Nothing to check
+  // while the window is away, and on another machine each check is a round trip.
   poll(cx) {
-    if (!this.state || this.polling || this.saving) return;
+    if (!this.state || this.polling || this.saving || paused()) return;
     this.polling = true;
     cx.spawn(async (cx) => {
       try {

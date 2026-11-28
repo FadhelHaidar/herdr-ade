@@ -1,0 +1,143 @@
+// The shared scan cache: one `git status` for every panel, a scan at a time,
+// faster while an agent works, nothing while the window is away, and a fresh
+// look the moment the last agent stops.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const mock = "data:text/javascript," + encodeURIComponent(`
+  export const exec = (...args) => globalThis.adeCacheHost.exec(...args);
+  export const readTextFile = (...args) => globalThis.adeCacheHost.readTextFile(...args);
+  export const agents = () => globalThis.adeCacheHost.agents();
+  export const window = () => globalThis.adeCacheHost.window();
+  export const spaces = () => [];
+  export const panes = () => [];
+  export const focused = () => null;
+`);
+const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
+const {
+  readStatus, readDiffStat, statusInterval, agentWorking, paused, invalidate, poll,
+  FAST_MS, SLOW_MS,
+} = await import("../mods/herdr-ade/lib/repoCache.js");
+hook.deregister();
+
+const run = (cmd, args, { cwd } = {}) => new Promise((resolve, reject) => {
+  execFile(cmd, args, { cwd }, (error, stdout, stderr) => {
+    if (error && typeof error.code !== "number") reject(error);
+    else resolve({ code: error?.code ?? 0, stdout, stderr });
+  });
+});
+
+function useHost({ status = "working", active = true } = {}) {
+  const calls = [];
+  const host = {
+    status, active,
+    agents: () => [{ address: "wsl/t1", status: host.status }],
+    window: () => ({ platform: "linux", active: host.active }),
+    exec: (cmd, args, opts = {}) => { calls.push([cmd, args, opts]); return run(cmd, args, opts); },
+    readTextFile: async (path) => globalThis.adeCacheHost.fs(path),
+    fs: async () => null,
+  };
+  globalThis.adeCacheHost = host;
+  return { calls, host };
+}
+
+const posix = process.platform === "win32" ? { skip: "requires a POSIX Git fixture" } : {};
+
+async function repository(t) {
+  const root = await mkdtemp(join(tmpdir(), "ade cache "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => run("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd: root });
+  const ok = async (...args) => { const r = await git(...args); assert.equal(r.code, 0, r.stderr || r.stdout); return r; };
+  await ok("init", "-q", "-b", "main");
+  await ok("config", "user.name", "Fixture");
+  await ok("config", "user.email", "test@example.invalid");
+  return { root, ok };
+}
+
+test("the pace follows the agents", () => {
+  const { host } = useHost({ status: "working" });
+  invalidate();
+  assert.equal(agentWorking(), true);
+  assert.equal(statusInterval(), FAST_MS);
+  host.status = "idle";
+  assert.equal(agentWorking(), false);
+  assert.equal(statusInterval(), SLOW_MS);
+});
+
+test("an inactive window pauses the panels", () => {
+  const { host } = useHost();
+  assert.equal(paused(), false);
+  host.active = false;
+  assert.equal(paused(), true);
+});
+
+test("panels asking together share one scan", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  const { calls } = useHost();
+  invalidate();
+
+  const [a, b] = await Promise.all([readStatus(repo.root, null), readStatus(repo.root, null)]);
+  assert.deepEqual(a, b);
+  const statusCalls = calls.filter(([, args]) => args.includes("status"));
+  assert.equal(statusCalls.length, 1, "one git status for two panels");
+
+  await readStatus(repo.root, null);
+  assert.equal(calls.filter(([, args]) => args.includes("status")).length, 1, "still cached");
+});
+
+test("a finished agent makes the next read look again", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  const { calls, host } = useHost({ status: "working" });
+  invalidate();
+
+  const before = await readStatus(repo.root, null);
+  assert.deepEqual(before.untracked.map((f) => f.path), ["a.txt"]);
+  const scans = calls.filter(([, args]) => args.includes("status")).length;
+
+  // The agent writes, then stops: the cache drops, and the next read sees the file.
+  await writeFile(join(repo.root, "b.txt"), "two\n");
+  host.status = "done";
+  assert.equal(statusInterval(), SLOW_MS);
+  const after = await readStatus(repo.root, null);
+  assert.equal(calls.filter(([, args]) => args.includes("status")).length, scans + 1);
+  assert.deepEqual(after.untracked.map((f) => f.path).sort(), ["a.txt", "b.txt"]);
+});
+
+test("the top bar's numbers come from one scan", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "tracked.txt"), "one\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "first");
+  await writeFile(join(repo.root, "tracked.txt"), "one\ntwo\n");
+  await writeFile(join(repo.root, "new.txt"), "a\nb\n");
+  const { calls, host } = useHost();
+  host.fs = async (path) => (path.endsWith("new.txt") ? "a\nb\n" : null);
+  invalidate();
+
+  const stat = await readDiffStat(repo.root, null);
+  assert.deepEqual(stat, { add: 3, del: 0 });
+  await readDiffStat(repo.root, null);
+  assert.equal(calls.filter(([, args]) => args.includes("--numstat")).length, 1);
+});
+
+test("a paused window skips the tick and keeps the schedule", () => {
+  const { host } = useHost({ status: "idle", active: false });
+  const scheduled = [], ran = [];
+  const cx = { timer: { after: (ms, fn) => { scheduled.push({ ms, fn }); } } };
+  poll(cx, () => { ran.push(1); });
+  assert.equal(scheduled[0].ms, SLOW_MS);
+  scheduled.shift().fn(cx);
+  assert.deepEqual(ran, [], "no work while the window is away");
+  assert.equal(scheduled.length, 1, "still scheduled for later");
+  host.active = true;
+  scheduled.shift().fn(cx);
+  assert.deepEqual(ran, [1]);
+  assert.equal(scheduled.length, 1);
+});
