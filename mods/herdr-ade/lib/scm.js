@@ -73,6 +73,18 @@ export async function fileDiff(root, on, file, { staged = false } = {}) {
   return hunks(r.stdout, Boolean(file.binary));
 }
 
+/**
+ * Throws away a path's working-tree changes only: an untracked file is deleted,
+ * a tracked one goes back to what the index holds, so anything already staged
+ * stays staged (the Changes row discards work, not the index).
+ */
+export async function discardWorktree(root, on, file) {
+  const paths = file.from ? [file.from, file.path] : [file.path];
+  ok(await run(root, on, file.status === "?"
+    ? ["clean", "-f", "-q", "--", ...paths]
+    : ["restore", "--worktree", "--", ...paths]));
+}
+
 /** How far the branch is from its upstream; all zeroes when it has none. */
 export async function aheadBehind(root, on) {
   const up = await run(root, on, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);

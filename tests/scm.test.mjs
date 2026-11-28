@@ -19,7 +19,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
-  stage, stageAll, unstage, unstageAll, commitStaged, fileDiff,
+  stage, stageAll, unstage, unstageAll, commitStaged, fileDiff, discardWorktree,
   aheadBehind, fetch, pull, push, createBranch, deleteBranch, sendToAgent,
 } = await import("../mods/herdr-ade/lib/scm.js");
 hook.deregister();
@@ -237,6 +237,25 @@ test("branches are created from here and deleted when merged", posix, async (t) 
   await repo.ok("switch", "-q", "main");
   await deleteBranch(repo.root, null, "feature/one");
   assert.ok(!(await repo.ok("branch", "--format=%(refname:short)")).stdout.includes("feature/one"));
+});
+
+test("discarding a row keeps what is already staged", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "one\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.write("a.txt", "one\nstaged\n");
+  await repo.ok("add", "-A");
+  await repo.write("a.txt", "one\nstaged\nworktree\n");
+  await repo.write("scratch.txt", "throwaway\n");
+  useHost();
+
+  await discardWorktree(repo.root, null, { path: "a.txt", status: "M" });
+  assert.equal(await readFile(join(repo.root, "a.txt"), "utf8"), "one\nstaged\n");
+  assert.deepEqual(await repo.status(), ["M  a.txt", "?? scratch.txt"]);
+
+  await discardWorktree(repo.root, null, { path: "scratch.txt", status: "?" });
+  assert.deepEqual(await repo.status(), ["M  a.txt"]);
+  assert.equal(await readFile(join(repo.root, "scratch.txt"), "utf8").catch(() => null), null);
 });
 
 test("review notes go to the agent's own terminal", async () => {

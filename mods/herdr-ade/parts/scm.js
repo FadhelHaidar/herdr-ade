@@ -1,0 +1,282 @@
+// The Source Control panel: the index the way VS Code draws it — staged and
+// working-tree sections, a commit box that commits what is staged, and the
+// branch's sync row (behind/ahead with Fetch, Pull, Push). Row actions open the
+// file, open the big diff at that file, stage, unstage, and discard working-tree
+// changes after a second click.
+//
+// The Changes panel beside it keeps 2code's shape (checkboxes, an inline diff
+// preview, everything against HEAD); this one is the index and the sync.
+import { div } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar } from "gpui-base";
+import { theme, shared, openOverlay } from "herdr";
+import { t, locale } from "../lib/i18n.js";
+import { readStatus, invalidate, poll } from "../lib/repoCache.js";
+import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, aheadBehind, fetch, pull, push } from "../lib/scm.js";
+import { here, repoOf } from "../lib/git.js";
+import { openFile } from "../lib/editor.js";
+import { icon } from "../lib/ui.js";
+import { badge } from "./changes.js";
+
+// The folder on its machine, like the top bar's key: a space object's own
+// timestamps change constantly, so JSON.stringify(here()) never settles.
+const contextKey = () => {
+  const { cwd, on } = here();
+  return `${on ?? ""}:${cwd ?? ""}`;
+};
+const pathsOf = (entry) => (entry.from ? [entry.from, entry.path] : [entry.path]);
+
+// A small square button for a row or a group header.
+function glyph(id, th, name, label, onClick) {
+  return div().id(id).size(20).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer()
+    .text_color(th.dim).hover((s) => s.bg(th.raised).text_color(th.foreground)).tooltip(label)
+    .on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx); })
+    .child(icon(name, 12));
+}
+
+// A text chip: the sync row and the commit row.
+function chip(id, th, label, onClick, { primary = false, active = false, disabled = false } = {}) {
+  const el = div().id(id).h(24).px(9).flex_none().flex().items_center().justify_center().rounded(5).text_size(11.5)
+    .border_1().border_color(primary ? th.solid : th.input)
+    .bg(primary ? (disabled ? th.raised : th.solid) : active ? th.raised : th.background)
+    .text_color(primary ? (disabled ? th.dim : th.solid_foreground) : disabled ? th.dim : th.foreground)
+    .child(label);
+  if (disabled || !onClick) return el;
+  return el.cursor_pointer().hover((s) => s.opacity(0.85)).on_click(onClick);
+}
+
+export class Scm {
+  init(_props, cx) {
+    this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
+    this.hasHead = true; this.limited = false; this.sync = { upstream: null, ahead: 0, behind: 0 };
+    this.amend = false; this.busy = false; this.loading = false;
+    this.note = null; this.error = null; this.confirm = null; this.hoverRow = null;
+    this.root = null; this.on = null; this.context = null; this.focus = null;
+    this.makeInputs();
+    this.refresh(cx);
+    poll(cx, (cx) => this.refresh(cx));
+  }
+
+  // Placeholders are fixed when an input is made, so they are made again (with
+  // what is typed) once the language is known or changes.
+  makeInputs() {
+    const summary = this.summaryState?.value() ?? "", body = this.bodyState?.value() ?? "";
+    this.summaryState?.release(); this.bodyState?.release();
+    this.inputLocale = locale();
+    this.summaryState = InputState.new({ placeholder: t("summaryPlaceholder"), value: summary });
+    this.summaryState.on("change", (_e, cx) => this.typed(cx));
+    this.summaryState.on("submit", (_e, cx) => this.commit(cx));
+    this.summaryState.on("focus", (_e, cx) => { this.focus = "summary"; cx.notify(); });
+    this.summaryState.on("blur", (_e, cx) => { if (this.focus === "summary") this.focus = null; cx.notify(); });
+    this.bodyState = TextareaState.new({ placeholder: t("descriptionPlaceholder"), value: body, rows: 3 });
+    this.bodyState.on("focus", (_e, cx) => { this.focus = "body"; cx.notify(); });
+    this.bodyState.on("blur", (_e, cx) => { if (this.focus === "body") this.focus = null; cx.notify(); });
+  }
+
+  typed(cx) {
+    const had = Boolean(this.summary?.trim());
+    this.summary = this.summaryState.value();
+    if (had !== Boolean(this.summary.trim())) cx.notify();
+  }
+
+  // Both sides of every change from the shared scan, with the branch's distance.
+  refresh(cx) {
+    if (this.busy || this.loading) return;
+    const { cwd, on } = here(), context = contextKey();
+    if (context !== this.context) {
+      this.context = context; this.root = null; this.on = on;
+      this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
+      this.error = null; this.note = null; this.confirm = null;
+      this.sync = { upstream: null, ahead: 0, behind: 0 };
+    }
+    if (!cwd) return;
+    this.loading = true;
+    cx.spawn(async (cx) => {
+      try {
+        const repo = await repoOf(cwd, on).catch(() => null);
+        if (contextKey() !== context) return;
+        if (!repo) { this.root = null; this.error = t("notGit"); return; }
+        this.root = repo.top; this.on = on;
+        const [status, sync] = await Promise.all([
+          readStatus(repo.top, on),
+          aheadBehind(repo.top, on).catch(() => ({ upstream: null, ahead: 0, behind: 0 })),
+        ]);
+        if (contextKey() !== context) return;
+        this.staged = status.staged; this.unstaged = status.unstaged;
+        this.untracked = status.untracked; this.conflicts = status.conflicts;
+        this.hasHead = status.hasHead; this.limited = status.limited;
+        this.sync = sync; this.error = null;
+      } catch (e) { if (contextKey() === context) this.error = String(e?.message ?? e); }
+      finally { this.loading = false; cx.notify(); }
+    });
+  }
+
+  // One action at a time; whatever it changed is re-read (the cache is dropped)
+  // and its failure is shown where the buttons are, not in a toast that leaves.
+  act(cx, work) {
+    const context = contextKey();
+    this.busy = true; this.note = null; cx.notify();
+    cx.spawn(async (cx) => {
+      try { await work(); }
+      catch (e) { if (contextKey() === context) this.note = String(e?.message ?? e); }
+      finally {
+        this.busy = false; this.loading = false;
+        if (this.root) invalidate(this.root, this.on);
+        this.refresh(cx);
+        cx.notify();
+      }
+    });
+  }
+
+  openPath(entry, cx) {
+    if (!this.root) return;
+    openFile(cx, { space: here().space?.id, path: `${this.root}/${entry.path}`, on: this.on, root: this.root });
+  }
+
+  openDiff(entry) {
+    openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", tab: "changes", file: entry.path } });
+  }
+
+  stageEntry(entry, cx) { const root = this.root, on = this.on; this.act(cx, () => stage(root, on, pathsOf(entry))); }
+  unstageEntry(entry, cx) { const root = this.root, on = this.on, hasHead = this.hasHead; this.act(cx, () => unstage(root, on, pathsOf(entry), hasHead)); }
+  stageEverything(cx) { const root = this.root, on = this.on; this.act(cx, () => stageAll(root, on)); }
+  unstageEverything(cx) { const root = this.root, on = this.on, hasHead = this.hasHead; this.act(cx, () => unstageAll(root, on, hasHead)); }
+  syncAction(kind, cx) {
+    const root = this.root, on = this.on, upstream = this.sync.upstream;
+    this.act(cx, async () => {
+      try {
+        if (kind === "fetch") await fetch(root, on);
+        else if (kind === "pull") await pull(root, on);
+        else await push(root, on, upstream);
+      } catch (e) { throw new Error(t("syncFailed", { error: String(e?.message ?? e) })); }
+    });
+  }
+
+  // Discarding asks once: the first click arms the row's button, the second discards.
+  discardEntry(entry, cx) {
+    const key = `worktree:${entry.path}`;
+    if (this.confirm !== key) { this.confirm = key; cx.notify(); return; }
+    this.confirm = null;
+    const root = this.root, on = this.on;
+    this.act(cx, async () => {
+      try { await discardWorktree(root, on, entry); }
+      catch (e) { throw new Error(t("discardFailed", { error: String(e?.message ?? e) })); }
+    });
+  }
+
+  commit(cx, andPush = false) {
+    const summary = this.summaryState.value().trim();
+    if (!summary || !this.staged.length || this.busy || this.loading || !this.root) return;
+    const body = this.bodyState.value().trim(), amend = this.amend;
+    const root = this.root, on = this.on, upstream = this.sync.upstream;
+    this.act(cx, async () => {
+      try { await commitStaged(root, on, { summary, body, amend }); }
+      catch (e) { throw new Error(t("commitFailed", { error: String(e?.message ?? e) })); }
+      this.summaryState.set_value(""); this.bodyState.set_value(""); this.amend = false;
+      if (andPush) {
+        try { await push(root, on, upstream); }
+        catch (e) { throw new Error(t("pushFailed", { error: String(e?.message ?? e) })); }
+      }
+    });
+  }
+
+  groupHeader(group, th) {
+    const staged = group.section === "staged";
+    return h_flex().h(26).flex_none().px(10).gap(6).items_center()
+      .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(th.dim)
+        .child(`${group.title} · ${group.entries.length}`))
+      .when(group.section !== "conflict", (el) => el.child(glyph(`scm-all-${group.section}`, th, staged ? "undo" : "plus",
+        staged ? t("unstageAllFiles") : t("stageAllFiles"),
+        (_e, cx) => (staged ? this.unstageEverything(cx) : this.stageEverything(cx)))));
+  }
+
+  entryRow(entry, section, th) {
+    const parts = entry.path.split("/"), name = parts.pop() || entry.path, dir = parts.join("/");
+    const rowKey = `${section}:${entry.path}`, arming = this.confirm === rowKey, hovered = this.hoverRow === rowKey;
+    const status = section === "conflict" ? "!" : section === "worktree" && entry.status === "?" ? "U" : entry.status;
+    const discard = h_flex().id(`scm-discard-${rowKey}`).h(20).px(arming ? 5 : 0).flex_none().items_center().justify_center().rounded(4)
+      .when(hovered || arming, (el) => el.cursor_pointer().text_color(arming ? th.ansi1 : th.dim)
+        .when(arming, (x) => x.bg(th.ansi1 + "14"))
+        .hover((s) => s.text_color(th.ansi1)).tooltip(t("discardChanges"))
+        .on_click((e, cx) => { cx.stop_propagation(); this.discardEntry(entry, cx); }))
+      .when(arming, (el) => el.text_size(11).child(t("discardConfirm")))
+      .when(!arming, (el) => el.child(icon("undo", 12)));
+    const row = h_flex().id(`scm-row-${rowKey}`).h(28).flex_none().mx(4).px(6).gap(6).items_center().rounded(4).cursor_pointer()
+      .hover((s) => s.bg(th.hover))
+      .on_click((_e, cx) => this.openPath(entry, cx))
+      .on_hover((h, cx) => {
+        if (h) this.hoverRow = rowKey;
+        else if (this.hoverRow === rowKey) { this.hoverRow = null; if (this.confirm === rowKey) this.confirm = null; }
+        cx.notify();
+      })
+      .child(badge(status, th))
+      .child(div().flex_none().max_w(150).truncate().text_color(th.foreground).child(name))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(entry.from ? `← ${entry.from}` : dir));
+    row.child(glyph(`scm-diff-${rowKey}`, th, "maximize", t("viewDiffRow"), () => this.openDiff(entry)));
+    if (section === "conflict") return row;
+    if (section === "staged") return row.child(glyph(`scm-unstage-${rowKey}`, th, "undo", t("unstageFile"), (_e, cx) => this.unstageEntry(entry, cx)));
+    return row
+      .child(glyph(`scm-stage-${rowKey}`, th, "plus", t("stageFile"), (_e, cx) => this.stageEntry(entry, cx)))
+      .child(discard);
+  }
+
+  field(id, focused, child) {
+    const th = theme();
+    return div().id(id).w_full().px(10).rounded(6).border_1().border_color(focused ? th.accent : th.input).bg(th.background).cursor_text()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(child);
+  }
+
+  render(cx) {
+    if (this.context !== null && contextKey() !== this.context) this.refresh(cx);
+    const th = theme();
+    shared("herdr-ade.locale");
+    if (locale() !== this.inputLocale) this.makeInputs();
+    const staged = this.staged.length, working = this.unstaged.length + this.untracked.length;
+    const enabled = Boolean(this.summaryState?.value().trim() && staged && this.root && !this.busy && !this.loading);
+    const since = this.sync.upstream ? `${this.sync.upstream}  ↓${this.sync.behind} ↑${this.sync.ahead}` : t("noUpstream");
+    const groups = [];
+    if (this.conflicts.length) groups.push({ title: t("mergeConflicts"), entries: this.conflicts, section: "conflict" });
+    if (this.staged.length) groups.push({ title: t("stagedChanges"), entries: this.staged, section: "staged" });
+    if (working) groups.push({ title: t("unstagedChanges"), entries: [...this.unstaged, ...this.untracked], section: "worktree" });
+    const rows = groups.flatMap((group) => [this.groupHeader(group, th), ...group.entries.map((entry) => this.entryRow(entry, group.section, th))]);
+
+    const header = h_flex().h(36).flex_none().px(10).gap(8).items_center().border_b(1).border_color(th.border)
+      .child(icon("git-commit", 14).text_color(th.muted))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(th.muted).child(t("sourceControl")))
+      .child(div().text_size(11).text_color(th.dim).child(`${staged}/${staged + working}`))
+      .child(glyph("scm-open-diff", th, "maximize", t("viewDiffRow"), () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", tab: "changes" } })));
+
+    const syncRow = h_flex().h(30).flex_none().px(10).gap(6).items_center().border_b(1).border_color(th.border)
+      .child(icon("git-branch", 12).text_color(th.dim))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(th.muted).child(since))
+      .child(chip("scm-fetch", th, t("fetch"), (_e, cx) => this.syncAction("fetch", cx), { disabled: !this.root || this.busy }))
+      .child(chip("scm-pull", th, t("pull"), (_e, cx) => this.syncAction("pull", cx), { disabled: !this.root || this.busy }))
+      .child(chip("scm-push", th, t("push"), (_e, cx) => this.syncAction("push", cx), { disabled: !this.root || this.busy }));
+
+    const empty = div().p(10).text_size(12).text_color(th.dim)
+      .child(this.error ?? (!this.root ? (this.loading ? t("changesLoading") : t("noFolder")) : t("noChanges")));
+    const list = div().flex_1().min_h(0).relative()
+      .child(v_flex().id("scm-list").absolute().inset_0().overflow_y_scroll().py(2).children(rows)
+        .when(!rows.length, (el) => el.child(empty)))
+      .child(Scrollbar.vertical("scm-list").absolute().inset_0());
+
+    const commitBox = v_flex().flex_none().p(10).gap(6).border_t(1).border_color(th.border)
+      .child(h_flex().items_center().gap(6)
+        .child(div().flex_1().text_size(11).font_semibold().text_color(th.dim).child(t("commitSection").toUpperCase()))
+        .child(div().text_size(11).text_color(staged ? th.foreground : th.dim).child(staged ? String(staged) : t("noStaged"))))
+      .child(this.field("scm-summary", this.focus === "summary", Input.new(this.summaryState).h(28).text_size(12).text_color(th.foreground)))
+      .child(this.field("scm-body", this.focus === "body", Textarea.new(this.bodyState).py(6).text_size(12).text_color(th.foreground)))
+      .child(h_flex().gap(6).items_center()
+        .child(chip("scm-amend", th, t("amend"), (_e, cx) => { this.amend = !this.amend; cx.notify(); }, { active: this.amend }))
+        .child(div().flex_1())
+        .child(chip("scm-commit-push", th, t("commitAndPush"), enabled ? (_e, cx) => this.commit(cx, true) : null, { disabled: !enabled }))
+        .child(chip("scm-commit", th, this.busy ? t("committing") : t("commit"), enabled ? (_e, cx) => this.commit(cx) : null, { primary: true, disabled: !enabled })));
+
+    return v_flex().id("scm").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
+      .child(header)
+      .child(syncRow)
+      .child(list)
+      .when(this.limited, (el) => el.child(div().px(12).py(4).text_size(11).text_color(th.dim).child(t("changesLimited"))))
+      .child(commitBox)
+      .when(Boolean(this.note), (el) => el.child(div().px(12).py(6).text_size(11).text_color(th.ansi1).child(this.note)));
+  }
+}

@@ -20,6 +20,7 @@ import { FileMenu, FilePrompt, FileDelete, Unsaved } from "./parts/fileMenu.js";
 import { Finder } from "./parts/finder.js";
 import { Files } from "./parts/files.js";
 import { Changes } from "./parts/changes.js";
+import { Scm } from "./parts/scm.js";
 
 const PARTS = {
   header: SidebarHeader,
@@ -44,6 +45,7 @@ const PARTS = {
   finder: Finder,
   files: Files,
   changes: Changes,
+  scm: Scm,
 };
 
 class Missing {

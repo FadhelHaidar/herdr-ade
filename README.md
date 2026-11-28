@@ -84,9 +84,29 @@ checkout, 2.5 s while an agent is working, 10 s when none is, nothing while the
 window is inactive, and a fresh look the moment the last working agent stops.
 Panels keep their own render; they just stop spawning their own `git`.
 
-Still 2code's panel for now: the Changes pane's checkbox staging and
-path-limited commit. The new Source Control panel (staged / unstaged sections,
-sync row, review-to-agent) is next, on top of `scmStatus` + `scm` + `repoCache`.
+## Source Control panel (`parts/scm.js`)
+
+The left stack has three tabs: Files, `scm` (this panel) and `changes` (2code's
+panel, which keeps its inline diff preview and the combined-against-`HEAD` view).
+
+- Sections in Git's order: Merge Conflicts, Staged Changes, Changes (working tree
+  plus untracked, marked `U`). Rows open the file; the ⌗ button opens the big diff
+  dialog at that file; staged rows offer unstage, working-tree rows offer stage
+  and discard (a second click arms it), conflict rows offer neither.
+- The commit box commits **what is staged**: no summary means no commit, and
+  `Commit & Push` pushes after it. `Amend` rewrites the last commit instead of
+  adding one. `Stage all` / `Unstage all` sit in the group headers.
+- The sync row shows the upstream and `↓behind ↑ahead` with Fetch, Pull and Push.
+  A diverged branch makes a plain `git pull` refuse (Git's own rule) and the
+  message appears under the box — resolve it in a terminal.
+- `discardWorktree` throws away working-tree changes only: an untracked file is
+  deleted, a tracked one goes back to the index, so anything staged stays staged.
+
+`tests/scmPanel.test.mjs` renders the panel against a stand-in `gpui-kit` and
+asserts its shape (four siblings under the root, the summary inside the commit
+box, one row per side). It exists because a builder chain can lose a closing
+paren, still parse, and quietly nest the commit box inside the header — which is
+what happened once.
 
 Editor keys: `Ctrl+S` saves, `Ctrl+F` finds in the file (Enter next, `Shift+Enter`
 previous), `Ctrl+G` goes to `line` or `line:column`. Soft wrap and auto-save are
