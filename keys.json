@@ -22,7 +22,9 @@
     "cmd-shift-e": "herdr-ade.focusSidebar",
     "ctrl-shift-j": "herdr-ade.focusSidebar",
     "cmd-k": "herdr-ade.find",
-    "ctrl-shift-k": "herdr-ade.find"
+    "ctrl-shift-k": "herdr-ade.find",
+    "ctrl-shift-f": "herdr-ade.search",
+    "cmd-shift-f": "herdr-ade.search"
   },
   "mod:herdr-ade": {
     "cmd-s": "herdr-ade.save",

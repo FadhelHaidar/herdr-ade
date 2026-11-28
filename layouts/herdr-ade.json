@@ -119,6 +119,16 @@
                   }
                 },
                 {
+                  "id": "search",
+                  "type": "block",
+                  "content": {
+                    "mod": "herdr-ade",
+                    "props": {
+                      "part": "search"
+                    }
+                  }
+                },
+                {
                   "id": "changes",
                   "type": "block",
                   "content": {

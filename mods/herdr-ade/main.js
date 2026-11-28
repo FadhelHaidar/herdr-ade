@@ -21,6 +21,7 @@ import { Finder } from "./parts/finder.js";
 import { Files } from "./parts/files.js";
 import { Changes } from "./parts/changes.js";
 import { Scm } from "./parts/scm.js";
+import { Search } from "./parts/search.js";
 
 const PARTS = {
   header: SidebarHeader,
@@ -46,6 +47,7 @@ const PARTS = {
   files: Files,
   changes: Changes,
   scm: Scm,
+  search: Search,
 };
 
 class Missing {

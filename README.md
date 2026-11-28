@@ -84,6 +84,20 @@ checkout, 2.5 s while an agent is working, 10 s when none is, nothing while the
 window is inactive, and a fresh look the moment the last working agent stops.
 Panels keep their own render; they just stop spawning their own `git`.
 
+## Project search (`parts/search.js`)
+
+A Search tab next to Files and Source Control. Typing waits 250 ms, then
+`rg --vimgrep --smart-case` searches the checkout; when rg is missing (a rejected
+exec) or refuses (exit 2), `git grep -n -I` answers instead, and the header shows
+which tool did. Hits are grouped by file; a click opens that file in the editor at
+that line through the same `openFile` the Files tree and terminal links use. The
+box stops at 300 hits and says so. `Ctrl+Shift+F` brings the tab forward and
+focuses the field.
+
+`lib/search.js` holds the parsing (paths stay literal, so a path with colons still
+parses; `git grep` has no column) and the tool choice; `tests/search.test.mjs`
+covers both parsers and the fallback against a real checkout.
+
 ## Source Control panel (`parts/scm.js`)
 
 The left stack has three tabs: Files, `scm` (this panel) and `changes` (2code's
@@ -102,11 +116,12 @@ panel, which keeps its inline diff preview and the combined-against-`HEAD` view)
 - `discardWorktree` throws away working-tree changes only: an untracked file is
   deleted, a tracked one goes back to the index, so anything staged stays staged.
 
-`tests/scmPanel.test.mjs` renders the panel against a stand-in `gpui-kit` and
-asserts its shape (four siblings under the root, the summary inside the commit
-box, one row per side). It exists because a builder chain can lose a closing
-paren, still parse, and quietly nest the commit box inside the header — which is
-what happened once.
+`tests/panelHarness.mjs` renders a panel against a stand-in `gpui-kit` and Herdr
+host, and hands back the element tree. `tests/scmPanel.test.mjs` and
+`tests/searchPanel.test.mjs` use it to assert shape (four siblings under the root,
+the summary inside the commit box, one row per side, hits under their file
+header). It exists because a builder chain can lose a closing paren, still parse,
+and quietly nest one block inside another — which is what happened once.
 
 Editor keys: `Ctrl+S` saves, `Ctrl+F` finds in the file (Enter next, `Shift+Enter`
 previous), `Ctrl+G` goes to `line` or `line:column`. Soft wrap and auto-save are

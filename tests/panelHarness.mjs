@@ -1,0 +1,138 @@
+// A stand-in for gpui and the Herdr host, so a panel can be rendered headless and
+// its element tree inspected. Panels are chain-heavy builders; a lost closing
+// paren still parses and quietly nests one block inside another, which only a
+// look at the tree (or at the window) catches.
+import { registerHooks } from "node:module";
+
+const kit = `
+const node = (tag) => ({ tag, id: null, children: [] });
+const proxy = (n) => new Proxy({}, {
+  get(_target, prop) {
+    if (prop === "then") return undefined;
+    if (prop === "__node") return n;
+    if (prop === "when") return (cond, fn) => { if (cond) fn(proxy(n)); return proxy(n); };
+    if (prop === "child") return (child) => { n.children.push(child); return proxy(n); };
+    if (prop === "children") return (list) => { n.children.push(...list); return proxy(n); };
+    if (prop === "id") return (id) => { n.id = id; return proxy(n); };
+    return () => proxy(n);
+  },
+});
+export const nodeOf = (el) => (el ? el.__node : undefined);
+export const div = () => proxy(node("div"));
+export const svg = () => proxy(node("svg"));
+export const image = () => proxy(node("image"));
+`;
+
+const base = `
+import { div } from "gpui-kit";
+const state = (options = {}) => ({
+  value: () => options.value ?? "",
+  set_value: (value) => { options.value = value; },
+  on: () => true,
+  focus() {}, blur() {}, release() {}, set_selected_range() {},
+});
+export const v_flex = () => div();
+export const h_flex = () => div();
+export const Input = { new: () => div() };
+export const Textarea = { new: () => div() };
+export const Scrollbar = { vertical: () => div() };
+export const v_virtual_list = () => div();
+export const Editor = { new: () => div() };
+export const TextView = { markdown: () => div() };
+export const InputState = { new: (options) => state(options) };
+export const TextareaState = { new: (options) => state(options) };
+`;
+
+const COLORS = {
+  background: "#000", foreground: "#fff", muted: "#aaa", dim: "#888", border: "#333", raised: "#111",
+  hover: "#222", selected: "#333", solid: "#08f", solid_foreground: "#fff", input: "#444", accent: "#08f",
+  chrome: "#0a0a0a", ansi1: "#f00", ansi2: "#0f0", ansi3: "#ff0", ansi4: "#00f", ansi5: "#f0f",
+  ansi6: "#0ff", blocked: "#f00", done: "#0f0", working: "#ff0", popover: "#111", selection: "#333", canvas: "#000",
+};
+
+// Every host call a panel reaches for. A test overrides the ones it cares about
+// by setting globalThis.__adePanelHost.
+const host = `
+const overrides = () => globalThis.__adePanelHost ?? {};
+const call = (name, fallback) => (...args) => (overrides()[name] ? overrides()[name](...args) : fallback(...args));
+const colors = ${JSON.stringify(COLORS)};
+export const theme = call("theme", () => colors);
+export const shared = call("shared", () => undefined);
+export const setShared = call("setShared", () => null);
+export const spaces = call("spaces", () => []);
+export const panes = call("panes", () => []);
+export const focused = call("focused", () => null);
+export const agents = call("agents", () => []);
+export const window = call("window", () => ({ platform: "linux", active: true }));
+export const exec = call("exec", async () => ({ code: 0, stdout: "", stderr: "" }));
+export const hc = call("hc", async () => ({ code: 0, stdout: "", stderr: "" }));
+export const readTextFile = call("readTextFile", async () => null);
+export const writeTextFile = call("writeTextFile", async () => null);
+export const appHome = call("appHome", () => "/tmp/ade-panel-home");
+export const watchFolder = call("watchFolder", async () => []);
+export const settings = call("settings", () => ({ dark: true, font_family: "Mono" }));
+export const run = call("run", () => null);
+export const openOverlay = call("openOverlay", () => "overlay");
+export const closeOverlay = call("closeOverlay", () => null);
+export const layout = call("layout", () => ({}));
+export const props = call("props", () => ({}));
+export const knownAgents = call("knownAgents", async () => []);
+export const pickFolder = call("pickFolder", async () => null);
+export const pickFiles = call("pickFiles", async () => null);
+export const playSound = call("playSound", () => null);
+export const setAgentOrder = call("setAgentOrder", () => null);
+export const terminals = call("terminals", () => []);
+export const home = call("home", () => "/tmp");
+export const checking = call("checking", () => true);
+export const notify = call("notify", () => "toast");
+`;
+
+const data = (source) => "data:text/javascript," + encodeURIComponent(source);
+
+/**
+ * Imports a panel module with gpui and Herdr replaced. Returns the part class
+ * plus the builder's `nodeOf`, which hands back a plain `{ tag, id, children }`.
+ * @param {string} path module path relative to this file
+ * @param {Record<string, Function>} [overrides] host calls the test supplies
+ */
+export async function loadPanel(path, overrides = {}) {
+  globalThis.__adePanelHost = overrides;
+  const hook = registerHooks({
+    resolve: (id, ctx, next) => {
+      if (id === "gpui-kit") return { url: data(kit), shortCircuit: true };
+      if (id === "gpui-base") return { url: data(base), shortCircuit: true };
+      if (id === "herdr") return { url: data(host), shortCircuit: true };
+      return next(id, ctx);
+    },
+  });
+  try {
+    const module = await import(path);
+    const { nodeOf } = await import("gpui-kit");
+    return { ...module, nodeOf };
+  } finally {
+    hook.deregister();
+  }
+}
+
+/** A context whose timers never fire and whose spawns run once. */
+export function context() {
+  const cx = {
+    notify() {},
+    spawn: (body) => { body(cx); return { cancel() {}, is_done: () => true }; },
+    timer: { after: () => ({ cancel() {}, is_done: () => true }), every: () => ({ cancel() {}, is_done: () => true }) },
+  };
+  return cx;
+}
+
+/** Every element under `root`, with its depth (text children are skipped). */
+export function walk(nodeOf, root, depth = 0, out = []) {
+  const node = nodeOf(root);
+  if (!node) return out;
+  out.push({ node, depth });
+  for (const child of node.children) walk(nodeOf, child, depth + 1, out);
+  return out;
+}
+
+export function children(nodeOf, node) {
+  return node.children.map((child) => nodeOf(child)).filter(Boolean);
+}
