@@ -1,6 +1,7 @@
 import { appHome, exec } from "herdr";
 import * as fs from "fs/promises";
 import { localWindows, powershell } from "./powershell.js";
+import { readBytes } from "./remoteFs.js";
 
 export const isImage = (path) => /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(path);
 const CACHE = "mods/herdr-ade/.cache";
@@ -11,8 +12,14 @@ async function prepare(rel) {
   return abs;
 }
 
-export async function cacheImage(path, rel) {
+export async function cacheImage(path, rel, on = null) {
   const abs = await prepare(rel);
+  if (on) {
+    // Another machine: Herdr has no binary read, so base64 over exec and decode here.
+    const bytes = await readBytes(path, on);
+    if (!bytes) throw new Error("could not read the image from that machine");
+    return fs.writeFile(abs, bytes);
+  }
   const bytes = await fs.readFile(path).catch(() => null);
   if (bytes !== null) return fs.writeFile(abs, bytes);
   // The mod's JS filesystem may not be able to read a checkout outside home.
@@ -51,7 +58,7 @@ async function cacheBlob(root, rev, path, rel) {
   return false;
 }
 
-export async function imageVersions(root, file, rev = "HEAD", next = null) {
+export async function imageVersions(root, file, rev = "HEAD", next = null, on = null) {
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const ext = file.path.split(".").pop();
   const before = `${CACHE}/diff/${id}-a.${ext}`, after = `${CACHE}/diff/${id}-b.${ext}`;

@@ -82,9 +82,9 @@ export class EditorPart {
 
   async load(cx) {
     try {
-      if (isImage(this.path) && !this.on) {
+      if (isImage(this.path)) {
         const ext = this.path.split(".").pop(), rel = `mods/herdr-ade/.cache/view/${this.id}.${ext}`;
-        await cacheImage(this.path, rel);
+        await cacheImage(this.path, rel, this.on);
         this.image = { rel, size: await imageSize(rel) };
         this.kind = "image";
         return;

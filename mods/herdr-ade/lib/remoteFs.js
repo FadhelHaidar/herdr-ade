@@ -20,6 +20,7 @@
 // (`herdr-app check`): update("héllo") matches sha256sum, Buffer.from(...)
 // returns empty text.
 import { exec, readTextFile, writeTextFile } from "herdr";
+import { readFile } from "fs/promises";
 import { createHash } from "crypto";
 
 // Linux rejects one argv string over 128 KiB and caps argv + env near 2 MiB,
@@ -103,9 +104,54 @@ export function base64Text(text) {
   return out;
 }
 
+const B64_INDEX = (() => {
+  const index = {};
+  for (let i = 0; i < B64.length; i++) index[B64[i]] = i;
+  return index;
+})();
+
+/** The bytes a standard base64 string carries; padding and line breaks allowed. */
+export function decodeBase64(text) {
+  const clean = String(text ?? "").replace(/[\s=]+/g, "");
+  const bytes = [];
+  let bits = 0, value = 0;
+  for (const char of clean) {
+    const digit = B64_INDEX[char];
+    if (digit === undefined) throw new Error("not base64");
+    value = (value << 6) | digit;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((value >> bits) & 0xff);
+    }
+  }
+  return Uint8Array.from(bytes);
+}
+
 const byteLength = (text) => utf8(text).length;
 // Hashed as a string: the runtime's hash reads UTF-8 from one, and ignores a byte array.
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
+// Reads stay under Herdr's 8 MiB exec output bound once base64 is undone.
+const MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Raw bytes of a file, up to 5 MiB (an image, not a text file): read here, or
+ * fetched as base64 from another machine. Null when absent or too large.
+ * @returns {Promise<Uint8Array|null>}
+ */
+export async function readBytes(path, on = null) {
+  if (on === null) {
+    const bytes = await readFile(path).catch(() => null);
+    return bytes && bytes.length <= MAX_BYTES ? bytes : null;
+  }
+  const r = await exec("sh", ["-c", 'base64 < "$1"', "herdr-ade", path], { on, timeout: 60_000 }).catch(() => null);
+  if (!r || r.code !== 0) return null;
+  try {
+    const bytes = decodeBase64(r.stdout);
+    return bytes.length <= MAX_BYTES ? bytes : null;
+  } catch { return null; }
+}
 
 /** Reads UTF-8 text on `on`'s machine (null: this one); null when absent. */
 export function readText(path, on = null) {

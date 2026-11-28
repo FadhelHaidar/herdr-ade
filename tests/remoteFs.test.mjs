@@ -15,7 +15,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const writeTextFile = (...args) => globalThis.adeHost.writeTextFile(...args);
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
-const { saveText, readText, SaveError, MAX_REMOTE_BYTES, payloadChunks, base64Text } = await import("../mods/herdr-ade/lib/remoteFs.js");
+const { saveText, readText, readBytes, decodeBase64, SaveError, MAX_REMOTE_BYTES, payloadChunks, base64Text } = await import("../mods/herdr-ade/lib/remoteFs.js");
 hook.deregister();
 
 const run = (cmd, args, { timeout } = {}) => new Promise((resolve, reject) => {
@@ -168,4 +168,37 @@ test("the base64 encoder matches every byte boundary the shell will decode", () 
   // with the shell's `base64 -d` byte for byte.
   const cases = ["", "a", "ab", "abc", "abcd", "héllo", "🎉🎉", "a\r\nb", "q'\"$`\\ \n\t\u0000 ü", "\u00ff\u0100\u07ff\u0800\uffff"];
   for (const text of cases) assert.equal(base64Text(text), Buffer.from(text, "utf8").toString("base64"), JSON.stringify(text));
+});
+
+test("the base64 decoder undoes the encoder byte for byte", () => {
+  for (const bytes of [[], [0], [255, 254], [0, 1, 2, 3], [200, 128, 63, 255, 0]]) {
+    const encoded = Buffer.from(Uint8Array.from(bytes)).toString("base64");
+    assert.deepEqual([...decodeBase64(encoded)], bytes, encoded);
+    // Line breaks and padding are a tool's formatting, not data.
+    assert.deepEqual([...decodeBase64(encoded.replace(/(.{4})/g, "$1\n"))], bytes);
+  }
+  assert.throws(() => decodeBase64("not base64!"), /not base64/);
+});
+
+test("bytes come from another machine as base64", async () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff]);
+  const calls = useHost({ exec: async (cmd, args, opts) => {
+    calls.exec.push([cmd, args, opts]);
+    return result(0, png.toString("base64") + "\n");
+  } });
+  const bytes = await readBytes("/repo/logo.png", "wsl");
+  assert.deepEqual([...bytes], [...png]);
+  const [command, args, options] = calls.exec[0];
+  assert.equal(command, "sh");
+  assert.equal(options.on, "wsl");
+  assert.ok(!args[1].includes("/repo/logo.png"), "the path is a positional argument");
+});
+
+test("an unreadable or oversized image is simply null", async () => {
+  useHost({ exec: async () => result(1, "", "No such file") });
+  assert.equal(await readBytes("/repo/missing.png", "wsl"), null);
+  useHost({ exec: async () => result(0, "x".repeat(8 * 1024 * 1024)) });
+  assert.equal(await readBytes("/repo/huge.png", "wsl"), null);
+  useHost();
+  assert.equal(await readBytes("/nonexistent/here.png"), null);
 });

@@ -81,8 +81,8 @@ export class Diff {
       const images = {};
       if (isImage(f.path) && !this.on) {
         const versions = commit
-          ? await imageVersions(this.root, f, `${commit.hash}^`, commit.hash)
-          : await imageVersions(this.root, f);
+          ? await imageVersions(this.root, f, `${commit.hash}^`, commit.hash, this.on)
+          : await imageVersions(this.root, f, "HEAD", null, this.on);
         for (const [key, rel] of Object.entries(versions)) images[key] = { rel, ...fit(await imageSize(rel), 360, 220) };
       }
       if (this.file !== f || this.commit !== commit) return;

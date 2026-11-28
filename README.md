@@ -68,6 +68,16 @@ returns `""`) and `createHash().update()` ignores byte arrays, so `remoteFs.js`
 encodes UTF-8 and base64 itself and hashes through a string. Both were checked
 inside the real runtime with `herdr-app check`, byte for byte against Node.
 
+## Images on another machine
+
+Image previews work where the file is: this computer reads the bytes directly,
+another machine sends them as base64 over one `exec` (`readBytes`), decoded in
+JS because the mod runtime's `buffer` has no decoder. The cap is 5 MiB, under
+Herdr's 8 MiB exec bound once base64 is undone. The working-tree side of a diff
+preview comes from the same path; a historical image (`git show <rev>:<file>`)
+is still read on this computer only, because piping binary through `exec`'s
+text stdout is not safe.
+
 ## Git
 
 `lib/scmStatus.js` reads both sides of every changed path (index `X`, working

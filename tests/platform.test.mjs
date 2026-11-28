@@ -10,6 +10,8 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const exec = (...args) => globalThis.adeTestHost.exec(...args);
   export const appHome = () => globalThis.adeTestHost.home;
   export const window = () => ({ platform: globalThis.adeTestHost.platform });
+  export const readTextFile = async () => null;
+  export const writeTextFile = async () => null;
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const { createFile, createFolder, rename } = await import("../mods/herdr-ade/lib/fileops.js");
