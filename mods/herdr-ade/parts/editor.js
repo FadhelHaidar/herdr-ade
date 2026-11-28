@@ -11,7 +11,7 @@ import { theme, settings, shared, setShared, focused, panes, appHome, run } from
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { fileKey, setDirty, jumpPosition, lineColumnOffset, findMatches, adoptEditorTab } from "../lib/editor.js";
+import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit } from "../lib/editor.js";
 import { cacheImage, isImage, imageSize, fit } from "../lib/images.js";
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused } from "../lib/repoCache.js";
@@ -33,7 +33,7 @@ function toggleButton(id, th, name, on, onClick, label) {
 }
 
 export class EditorPart {
-  static COMMANDS = ["save", "findInFile", "gotoLine", "toggleWrap", "toggleAutoSave"];
+  static COMMANDS = ["save", "findInFile", "gotoLine", "toggleWrap", "toggleAutoSave", "splitRight"];
 
   command(name, cx) {
     if (name === "save") return this.save(cx);
@@ -42,6 +42,15 @@ export class EditorPart {
     else if (name === "gotoLine") this.openFind("line", cx);
     else if (name === "toggleWrap") this.toggleWrap(cx);
     else if (name === "toggleAutoSave") this.toggleAutoSave(cx);
+    else if (name === "splitRight") this.splitRight();
+  }
+
+  // The same file, beside this pane, with the caret where it was: the terminal
+  // it came from keeps the left side.
+  splitRight() {
+    if (!this.state) return;
+    const at = offsetPosition(this.state.value(), this.state.selected_range()?.start ?? 0);
+    openInSplit({ space: this.space, path: this.path, on: this.on, root: this.root, line: at?.line, column: at?.column });
   }
 
   // Find belongs to the editor in front. A terminal pane's keys are not ours

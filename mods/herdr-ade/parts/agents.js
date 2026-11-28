@@ -44,7 +44,7 @@ export class Agents {
 
   pinAgent(agent) {
     this.note = null;
-    run("terminal.pin", { terminal: agent.address });
+    run("terminal.pin", { terminal: agent.address, pinned: !agent.pinned });
   }
 
   // Stopping is asked of the terminal itself: `hc interrupt` presses its stop key.

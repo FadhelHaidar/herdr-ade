@@ -34,6 +34,8 @@
     "cmd-f": "herdr-ade.findInFile",
     "ctrl-f": "herdr-ade.findInFile",
     "cmd-g": "herdr-ade.gotoLine",
-    "ctrl-g": "herdr-ade.gotoLine"
+    "ctrl-g": "herdr-ade.gotoLine",
+    "ctrl-shift-o": "herdr-ade.splitRight",
+    "cmd-shift-o": "herdr-ade.splitRight"
   }
 }

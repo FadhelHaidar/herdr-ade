@@ -15,6 +15,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
   openEditor, openFile, adoptEditorTab, jumpPosition, lineColumnOffset, fileKey, findMatches,
+  offsetPosition, openInSplit,
 } = await import("../mods/herdr-ade/lib/editor.js");
 const { fileLinkTarget, parseRawFileLink } = await import("../mods/herdr-ade/lib/fileLink.js");
 const { fileExists } = await import("../mods/herdr-ade/lib/fileops.js");
@@ -297,4 +298,28 @@ test("find in the file falls back to an exact match where lowercasing moves offs
   const text = "İstanbul istanbul";
   const found = findMatches(text, "istanbul");
   assert.deepEqual(found.map((m) => text.slice(m.start, m.end)), ["istanbul"]);
+});
+
+test("a caret offset names the line and column it sits on", () => {
+  const text = "one\ntwo\nthree";
+  assert.deepEqual(offsetPosition(text, 0), { line: 1, column: 1 });
+  assert.deepEqual(offsetPosition(text, 3), { line: 1, column: 4 });
+  assert.deepEqual(offsetPosition(text, 4), { line: 2, column: 1 });
+  assert.deepEqual(offsetPosition(text, 9), { line: 3, column: 2 });
+  assert.deepEqual(offsetPosition(text, 999), { line: 3, column: 6 });
+  assert.equal(offsetPosition(null, 0), null);
+  assert.equal(offsetPosition(text, 1.5), null);
+});
+
+test("a split asks Herdr for a mod pane beside the focused one", () => {
+  const host = useHost();
+  openInSplit({ space: "s1", path: "/repo/a.ts", on: "wsl", root: "/repo", line: 7, column: 3 });
+  const split = host.calls.find((call) => call.name === "pane.split");
+  assert.ok(split, "pane.split was called");
+  assert.deepEqual(split.args, {
+    direction: "right",
+    mod: "herdr-ade",
+    props: { part: "editor", path: "/repo/a.ts", on: "wsl", root: "/repo", space: "s1", line: 7, column: 3 },
+  });
+  assert.equal(openInSplit({ path: "" }), null);
 });

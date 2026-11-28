@@ -60,6 +60,19 @@ export function lineColumnOffset(text, line, column = 1) {
   return Math.min(start + col - 1, end);
 }
 
+// The 1-based line/column a UTF-16 caret offset sits on, for splitting the
+// editor at the caret or naming a position in the status line.
+export function offsetPosition(text, offset) {
+  if (typeof text !== "string" || !Number.isInteger(offset)) return null;
+  const at = Math.max(0, Math.min(offset, text.length));
+  let line = 1, start = 0;
+  for (let i = text.indexOf("\n"); i !== -1 && i < at; i = text.indexOf("\n", start)) {
+    line++;
+    start = i + 1;
+  }
+  return { line, column: at - start + 1 };
+}
+
 // Every occurrence of `query` in `text` as UTF-16 offsets, case-insensitively
 // where lowercasing keeps every offset where it was. A few scripts change
 // length when lowercased, so those fall back to an exact match. Stops at `limit`.
@@ -136,6 +149,16 @@ export function openEditor({ space = null, path, on = null, root = null, line = 
   // listed the tab yet, and the editor matches the request to its space.
   else if (target) requestEditorJump({ space: targetSpace.id, path, on, line: target.line, column: target.column });
   return { tab: created?.id ?? null, created: true, space: targetSpace.id };
+}
+
+// Opens a file in a pane split off the focused one, instead of in a tab: the
+// agent keeps its terminal and the file sits beside it.
+export function openInSplit({ space = null, path, on = null, root = null, line = null, column = null, direction = "right" }) {
+  if (typeof path !== "string" || !path) return null;
+  const target = jumpPosition(line, column);
+  const props = { part: "editor", path, on, root, ...(space ? { space } : {}), ...(target ?? {}) };
+  run("pane.split", { direction, mod: "herdr-ade", props });
+  return { split: true, space };
 }
 
 // Shows a file: its tab if one is open in the space, else a new tab. The view
