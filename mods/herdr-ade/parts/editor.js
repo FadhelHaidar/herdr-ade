@@ -1,28 +1,55 @@
-// A file in its own tab, like herdr-ade's file viewer: an editor with syntax
-// highlighting and save (cmd-s / ctrl-s), unsaved dot, reload when the file
+// A file in its own tab: an editor with syntax highlighting and save (cmd-s /
+// ctrl-s) on this computer or another machine (lib/remoteFs.js writes both and
+// refuses a file that changed underneath), unsaved dot, reload when the file
 // changes on disk (or a choice when there are unsaved edits), a recovery copy
-// while unsaved (Herdr can close a tab without asking), markdown edit / split /
-// preview, and images. Uses Herdr's own Editor (no CodeMirror: there's no web
-// view); files on other machines open read-only (writeTextFile is local).
+// while unsaved (Herdr can close a tab without asking), find in the file (ctrl-f),
+// go to a line (ctrl-g), soft wrap, auto-save (off until turned on), markdown
+// edit / split / preview, and images.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { theme, settings, shared, setShared, focused, readTextFile, writeTextFile, appHome, run } from "herdr";
+import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView } from "gpui-base";
+import { theme, settings, shared, setShared, focused, panes, appHome, run } from "herdr";
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { fileKey, setDirty, jumpPosition, lineColumnOffset, adoptEditorTab } from "../lib/editor.js";
+import { fileKey, setDirty, jumpPosition, lineColumnOffset, findMatches, adoptEditorTab } from "../lib/editor.js";
 import { cacheImage, isImage, imageSize, fit } from "../lib/images.js";
-import { button } from "../lib/ui.js";
+import { readText, saveText } from "../lib/remoteFs.js";
+import { button, icon } from "../lib/ui.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", htm: "html", zsh: "bash", sh: "bash", yml: "yaml", py: "python", rb: "ruby", rs: "rust", md: "markdown", mdx: "markdown" };
 const MARKDOWN = /\.(md|mdx|markdown)$/i;
+const AUTOSAVE_KEY = "herdr-ade.autoSave";
+const WRAP_KEY = "herdr-ade.softWrap";
+const AUTOSAVE_MS = 800;
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
 
+// A small icon toggle for the editor's own toolbar.
+function toggleButton(id, th, name, on, onClick, label) {
+  return div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
+    .bg(on ? th.raised : th.background).hover((s) => s.bg(th.hover)).tooltip(label)
+    .on_click(onClick)
+    .child(icon(name, 14).text_color(on ? th.foreground : th.dim));
+}
+
 export class EditorPart {
-  static COMMANDS = ["save"];
+  static COMMANDS = ["save", "findInFile", "gotoLine", "toggleWrap", "toggleAutoSave"];
 
   command(name, cx) {
-    if (name === "save") this.save(cx);
+    if (name === "save") return this.save(cx);
+    if (!this.front()) return;
+    if (name === "findInFile") this.openFind("find", cx);
+    else if (name === "gotoLine") this.openFind("line", cx);
+    else if (name === "toggleWrap") this.toggleWrap(cx);
+    else if (name === "toggleAutoSave") this.toggleAutoSave(cx);
+  }
+
+  // Find belongs to the editor in front. A terminal pane's keys are not ours
+  // (its own scope takes them), so only a focused terminal pane says no.
+  front() {
+    const f = focused();
+    if (!f) return true;
+    const pane = panes().find((p) => p.pane === f.pane);
+    return !pane || pane.mod === "herdr-ade";
   }
 
   init(p, cx) {
@@ -30,8 +57,11 @@ export class EditorPart {
     this.key = fileKey(this.path, this.on); this.id = hash(this.key);
     this.kind = "loading"; // text | markdown | image | binary | missing | error
     this.mode = localStorage.getItem("mdMode") ?? "split";
-    this.readonly = Boolean(this.on);
+    this.readonly = p.readonly === true;
+    this.autoSave = localStorage.getItem(AUTOSAVE_KEY) === "on";
+    this.wrap = localStorage.getItem(WRAP_KEY) === "on";
     this.state = null; this.saved = null; this.dirty = false; this.banner = null; this.request = null;
+    this.find = null; this.inputs = {}; this.autoSaveTask = null;
     this.pendingJump = jumpPosition(p.line, p.column); this.jumpNonce = null; this.jumpScheduled = false;
     this.recovery = `${appHome()}/mods/herdr-ade/.cache/recovery/${this.id}.txt`; this.recovered = null;
     cx.spawn(async (cx) => { await this.load(cx); });
@@ -49,7 +79,7 @@ export class EditorPart {
         this.kind = "image";
         return;
       }
-      const text = await readTextFile(this.path, { on: this.on });
+      const text = await readText(this.path, this.on);
       if (text === null) { this.kind = "missing"; return; }
       if (text.includes("\0")) { this.kind = "binary"; return; }
       this.saved = text;
@@ -69,7 +99,7 @@ export class EditorPart {
   makeState(text) {
     const th = theme(), ext = this.path.includes(".") ? this.path.split(".").pop().toLowerCase() : "txt";
     this.state = EditorState.new({
-      language: LANG[ext] ?? ext, value: text, readonly: this.readonly,
+      language: LANG[ext] ?? ext, value: text, readonly: this.readonly, soft_wrap: this.wrap,
       font_family: settings().font_family, font_size: 13,
       syntax: { keyword: th.ansi5, string: th.ansi2, comment: th.dim, function: th.ansi4, type: th.ansi3, number: th.ansi1, constant: th.ansi6 },
     });
@@ -80,6 +110,15 @@ export class EditorPart {
     const dirty = this.state.value() !== this.saved;
     if (dirty !== this.dirty) { this.dirty = dirty; setDirty(this.path, this.on, dirty); cx.notify(); }
     else if (this.kind === "markdown" && this.mode !== "edit") cx.notify();
+    this.queueAutoSave(cx);
+  }
+
+  // Auto-save is off until the person turns it on in the toolbar: it writes
+  // after a pause in typing, and a failed save stops it until the next change.
+  queueAutoSave(cx) {
+    if (!this.autoSave || !this.dirty || this.readonly || this.saving || this.banner) return;
+    this.autoSaveTask?.cancel();
+    this.autoSaveTask = cx.timer.after(AUTOSAVE_MS, (cx) => { this.autoSaveTask = null; this.save(cx); });
   }
 
   // While unsaved, a copy lives in the mod's cache; it goes once saved or discarded.
@@ -104,10 +143,19 @@ export class EditorPart {
     const text = this.state.value();
     this.saving = true; cx.notify();
     cx.spawn(async (cx) => {
-      try { await writeTextFile(this.path, text, this.saved); this.markSaved(text); then?.(); }
-      catch { this.banner = { kind: "conflict" }; }
+      try { await saveText(this.path, text, this.saved, this.on); this.markSaved(text); then?.(); }
+      catch (e) { this.banner = this.saveBanner(e); }
       finally { this.saving = false; cx.notify(); }
     });
+  }
+
+  // A save that did not happen says which kind of no it was, because the way
+  // out differs: reload for a conflict, a smaller file for a size limit.
+  saveBanner(e) {
+    if (e?.kind === "conflict") return { kind: "conflict" };
+    if (e?.kind === "tooLarge") return { kind: "save", text: t("saveTooLarge") };
+    if (e?.kind === "unavailable") return { kind: "save", text: t("saveUnavailable") };
+    return { kind: "save", text: String(e?.message ?? e) };
   }
 
   // Changed on disk: take it when nothing's unsaved, else ask.
@@ -116,7 +164,7 @@ export class EditorPart {
     this.polling = true;
     cx.spawn(async (cx) => {
       try {
-        const disk = await readTextFile(this.path, { on: this.on }).catch(() => undefined);
+        const disk = await readText(this.path, this.on).catch(() => undefined);
         if (disk === undefined || disk === null || disk === this.saved || this.banner?.kind === "changed") return;
         if (!this.dirty) { this.saved = disk; this.state.set_value(disk); }
         else this.banner = { kind: "changed", disk };
@@ -127,7 +175,7 @@ export class EditorPart {
 
   reload(cx) {
     cx.spawn(async (cx) => {
-      const disk = await readTextFile(this.path, { on: this.on }).catch(() => null);
+      const disk = await readText(this.path, this.on).catch(() => null);
       if (disk === null) return;
       this.state.set_value(disk); this.markSaved(disk);
       cx.notify();
@@ -136,6 +184,74 @@ export class EditorPart {
 
   myTab() {
     return focused()?.tab ?? null;
+  }
+
+  // Find in the file and go to a line share one bar: the query goes in, and
+  // Enter moves the caret to the next match (the caret's own reveal is what
+  // scrolls it into view, so the keyboard hands itself to the editor).
+  inputFor(mode) {
+    if (this.inputs[mode]) return this.inputs[mode];
+    const input = InputState.new({ placeholder: mode === "line" ? t("goToLine") : t("findInFile") });
+    input.on("change", (_e, cx) => { if (this.find) { this.find.at = -1; cx.notify(); } });
+    input.on("submit", (_e, cx) => this.step(1, cx));
+    this.inputs[mode] = input;
+    return input;
+  }
+
+  openFind(mode, cx) {
+    if (!this.state) return;
+    this.find = { mode, at: -1, input: this.inputFor(mode) };
+    cx.notify();
+    cx.timer.after(30, (cx) => { this.find?.input.focus(); cx.notify(); });
+  }
+
+  closeFind(cx) {
+    this.find = null;
+    this.state?.focus();
+    cx.notify();
+  }
+
+  matches() {
+    if (!this.find || this.find.mode !== "find" || !this.state) return [];
+    return findMatches(this.state.value(), this.find.input.value());
+  }
+
+  step(dir, cx) {
+    const f = this.find;
+    if (!f || !this.state) return;
+    if (f.mode === "line") return this.goToLine(cx);
+    const found = this.matches();
+    if (!found.length) { cx.notify(); return; }
+    f.at = ((f.at + dir) % found.length + found.length) % found.length;
+    this.state.set_selected_range({ start: found[f.at].start, end: found[f.at].end });
+    this.state.focus();
+    cx.notify();
+  }
+
+  goToLine(cx) {
+    const m = /^\s*(\d+)(?::(\d+))?\s*$/.exec(this.find?.input.value() ?? "");
+    if (!m || !this.state) return;
+    const offset = lineColumnOffset(this.state.value(), Number(m[1]), m[2] ? Number(m[2]) : 1);
+    if (offset === null) return;
+    this.state.set_selected_range({ start: offset, end: offset });
+    this.state.focus();
+    this.find = null;
+    cx.notify();
+  }
+
+  toggleWrap(cx) {
+    if (!this.state) return;
+    this.wrap = !this.wrap;
+    this.state.set_soft_wrap(this.wrap);
+    localStorage.setItem(WRAP_KEY, this.wrap ? "on" : "off");
+    cx.notify();
+  }
+
+  toggleAutoSave(cx) {
+    this.autoSave = !this.autoSave;
+    localStorage.setItem(AUTOSAVE_KEY, this.autoSave ? "on" : "off");
+    if (this.autoSave) this.queueAutoSave(cx);
+    cx.notify();
   }
 
   // A terminal link or a panel asks for a 1-based line/column. The editor has
@@ -199,11 +315,30 @@ export class EditorPart {
     if (b.kind === "changed") return row(t("changedOnDisk"), [
       button("keep-mine", th, t("keepMine"), (_e, cx) => { this.saved = b.disk; this.banner = null; cx.notify(); }),
       button("reload", th, t("reload"), (_e, cx) => this.reload(cx), { primary: true })]);
-    return row(t("saveConflict"), [
+    if (b.kind === "conflict") return row(t("saveConflict"), [
       button("reload", th, t("reload"), (_e, cx) => this.reload(cx)),
       button("overwrite", th, t("overwrite"), (_e, cx) => cx.spawn(async (cx) => {
-        this.saved = await readTextFile(this.path, { on: this.on }).catch(() => null); this.banner = null; this.save(cx);
+        this.saved = await readText(this.path, this.on).catch(() => null); this.banner = null; this.save(cx);
       }), { primary: true })]);
+    return row(`${t("saveFailed")} ${b.text ?? ""}`.trim(), [
+      button("save-dismiss", th, t("close"), (_e, cx) => { this.banner = null; cx.notify(); })]);
+  }
+
+  findRow(th) {
+    const f = this.find, found = this.matches(), count = found.length ? `${f.at >= 0 ? f.at + 1 : 1}/${found.length}` : "0/0";
+    return h_flex().id("find-bar").h(36).flex_none().px(10).gap(6).items_center().bg(th.raised).border_b(1).border_color(th.border)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") { cx.stop_propagation(); this.closeFind(cx); }
+        else if (e.key === "enter" && e.modifiers?.shift) { cx.stop_propagation(); this.step(-1, cx); }
+      })
+      .child(icon(f.mode === "line" ? "arrow-up" : "search", 13).text_color(th.dim))
+      .child(div().w(240).flex_none().child(Input.new(f.input).h(24).text_size(12.5).text_color(th.foreground)))
+      .when(f.mode === "find", (el) => el
+        .child(div().flex_none().text_size(11.5).text_color(th.dim).child(count))
+        .child(button("find-prev", th, "↑", (_e, cx) => this.step(-1, cx), { disabled: !found.length }))
+        .child(button("find-next", th, "↓", (_e, cx) => this.step(1, cx), { disabled: !found.length })))
+      .child(div().flex_1())
+      .child(button("find-close", th, t("close"), (_e, cx) => this.closeFind(cx)));
   }
 
   body(th) {
@@ -245,7 +380,12 @@ export class EditorPart {
         .when(this.readonly && Boolean(this.state), (el) => el.child(div().text_size(11).text_color(th.dim).child(t("readOnly"))))
         .when(this.kind === "markdown", (el) => el.child(h_flex().p(2).gap(2).rounded(6).bg(th.raised)
           .child(seg("edit", t("mdEdit"))).child(seg("split", t("mdSplit"))).child(seg("preview", t("mdPreview")))))
-        .when(Boolean(this.state) && !this.readonly, (el) => el.child(button("save", th, this.saving ? t("saving") : t("save"), (_e, cx) => this.save(cx), { disabled: !this.dirty || this.saving }))))
+        .when(Boolean(this.state) && !this.readonly, (el) => el
+          .child(toggleButton("ed-find", th, "search", Boolean(this.find), (_e, cx) => (this.find ? this.closeFind(cx) : this.openFind("find", cx)), t("findInFile")))
+          .child(toggleButton("ed-wrap", th, "rows", this.wrap, (_e, cx) => this.toggleWrap(cx), t("softWrap")))
+          .child(toggleButton("ed-autosave", th, "clock", this.autoSave, (_e, cx) => this.toggleAutoSave(cx), t("autoSave")))
+          .child(button("save", th, this.saving ? t("saving") : t("save"), (_e, cx) => this.save(cx), { disabled: !this.dirty || this.saving }))))
+      .when(Boolean(this.find), (el) => el.child(this.findRow(th)))
       .when(Boolean(this.banner), (el) => el.child(this.bannerRow(th)))
       .child(this.body(th));
   }

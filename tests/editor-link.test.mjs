@@ -14,7 +14,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
-  openEditor, openFile, adoptEditorTab, jumpPosition, lineColumnOffset, fileKey,
+  openEditor, openFile, adoptEditorTab, jumpPosition, lineColumnOffset, fileKey, findMatches,
 } = await import("../mods/herdr-ade/lib/editor.js");
 const { fileLinkTarget, parseRawFileLink } = await import("../mods/herdr-ade/lib/fileLink.js");
 const { fileExists } = await import("../mods/herdr-ade/lib/fileops.js");
@@ -275,4 +275,26 @@ test("fileExists uses positional arguments on remote machines", async () => {
   assert.equal(args[1], '[ -f "$1" ]');
   assert.equal(args[3], path);
   assert.ok(!args[1].includes("pwned"));
+});
+
+test("find in the file skips no match and ignores case", () => {
+  const text = "Alpha alPHA alphabet\nbeta\n";
+  const found = findMatches(text, "alpha");
+  assert.deepEqual(found.map((m) => [m.start, m.end]), [[0, 5], [6, 11], [12, 17]]);
+  assert.deepEqual(findMatches(text, "ALPHA"), found);
+  assert.deepEqual(findMatches(text, "zzz"), []);
+  assert.deepEqual(findMatches(text, ""), []);
+  assert.deepEqual(findMatches(null, "a"), []);
+});
+
+test("find in the file does not find the same text twice", () => {
+  assert.deepEqual(findMatches("aaaa", "aa").map((m) => m.start), [0, 2]);
+  assert.equal(findMatches("a".repeat(50), "a", 10).length, 10);
+});
+
+test("find in the file falls back to an exact match where lowercasing moves offsets", () => {
+  // "İ".toLowerCase() is two code units, so the folded text is longer than the original.
+  const text = "İstanbul istanbul";
+  const found = findMatches(text, "istanbul");
+  assert.deepEqual(found.map((m) => text.slice(m.start, m.end)), ["istanbul"]);
 });

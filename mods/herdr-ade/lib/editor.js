@@ -60,6 +60,21 @@ export function lineColumnOffset(text, line, column = 1) {
   return Math.min(start + col - 1, end);
 }
 
+// Every occurrence of `query` in `text` as UTF-16 offsets, case-insensitively
+// where lowercasing keeps every offset where it was. A few scripts change
+// length when lowercased, so those fall back to an exact match. Stops at `limit`.
+export function findMatches(text, query, limit = 2000) {
+  if (typeof text !== "string" || typeof query !== "string" || !query) return [];
+  const lower = text.toLowerCase(), needle = query.toLowerCase();
+  const exact = lower.length === text.length && needle.length === query.length;
+  const hay = exact ? lower : text, want = exact ? needle : query;
+  const out = [];
+  for (let i = hay.indexOf(want); i !== -1 && out.length < limit; i = hay.indexOf(want, i + want.length)) {
+    out.push({ start: i, end: i + want.length });
+  }
+  return out;
+}
+
 function spaceFor(id, on) {
   const local = spaces().filter((s) => (s.machine ?? null) === (on ?? null));
   if (id != null) return local.find((s) => s.id === id) ?? null;

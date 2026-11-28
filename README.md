@@ -23,12 +23,44 @@ Run the check and launch commands printed by `sync.sh` in **Windows PowerShell**
 Get-ChildItem $env:HERDR_APP_HOME -Filter '*.error' -Recurse
 ```
 
-Use a throwaway Herdr space and Git repo: a detached app home isolates UI configuration, not the core's live spaces or terminals. Verify the layout and Files / Changes panels load, a WSL file opens read-only, and re-syncing a small edit reloads the dev window without errors. In a Windows-local space, check the three window controls, create and rename a throwaway file with spaces and an apostrophe, and open a changed image in the editor and diff. In a WSL terminal, Ctrl-click an existing `./path/to/file:12:3` link and verify it jumps to the right spot both when the file is closed and when its tab is already open. The Node tests run POSIX fixtures and mock the Herdr host API; passing them does not replace the live smoke test.
+Use a throwaway Herdr space and Git repo: a detached app home isolates UI configuration, not the core's live spaces or terminals. Verify the layout and Files / Changes panels load, a WSL file opens, edits and saves with `Ctrl+S`, and re-syncing a small edit reloads the dev window without errors. In a Windows-local space, check the three window controls, create and rename a throwaway file with spaces and an apostrophe, and open a changed image in the editor and diff. In a WSL terminal, Ctrl-click an existing `./path/to/file:12:3` link and verify it jumps to the right spot both when the file is closed and when its tab is already open. The Node tests run POSIX fixtures and mock the Herdr host API; passing them does not replace the live smoke test.
 
 For JS editor type hints, copy `herdr.d.ts` and `gpui-kit.d.ts` from your installed app home into `mods/herdr-ade/`. These version-specific declarations are ignored by Git and sync.
+
+## Files on another machine
+
+`lib/remoteFs.js` is the one save path. This computer uses Herdr's
+`writeTextFile`, which is already atomic and rejects a stale snapshot. Another
+machine (a WSL or SSH space) has no such call, so one `exec` runs a POSIX shell
+script there: it checks the SHA-256 of the text the editor loaded, writes the new
+text to a temp file in the target's directory, and renames it over the file, so a
+save lands whole or not at all. A file an agent changed in the meantime is
+reported as a conflict instead of being overwritten (`Overwrite` in the banner
+re-reads first). The target keeps its mode, so `chmod +x` survives a save.
+
+- The path and the expected hash are argv, and the text travels as base64 in
+  more argv. Quotes, newlines, `$`, globs and non-ASCII names never reach the
+  shell's parser, and CRLF/BOM bytes survive byte for byte.
+- Saves stop at 512 KiB (`MAX_REMOTE_BYTES`): Linux caps one argv string at
+  128 KiB and argv + env near 2 MiB, so base64 goes in 60 KiB chunks and larger
+  files report a size error instead of being truncated.
+- Atomic rename is "whole or nothing", not a compare-and-swap against a writer
+  that ignores the hash. Two saves in the same millisecond could interleave; the
+  hash check closes the window the editor cares about (an agent rewriting the
+  same file).
+
+The mod runtime's `buffer` module is a stub (`Buffer.from(x, "utf8").toString("base64")`
+returns `""`) and `createHash().update()` ignores byte arrays, so `remoteFs.js`
+encodes UTF-8 and base64 itself and hashes through a string. Both were checked
+inside the real runtime with `herdr-app check`, byte for byte against Node.
+
+Editor keys: `Ctrl+S` saves, `Ctrl+F` finds in the file (Enter next, `Shift+Enter`
+previous), `Ctrl+G` goes to `line` or `line:column`. Soft wrap and auto-save are
+toolbar toggles kept in `localStorage`; auto-save ships off and stops itself after
+a failed save.
 
 ## Pi implementation lanes
 
 - Keep `main.js`, layout, keys, and deployment with the lead. Use one clean Git worktree per writer: **editor/transport** (`lib/editor.js`, `parts/editor.js`, remote save, `link.js`) and **Git/SCM** (status, cache, diffs, staging/commit). Review the merged changes independently before adding Search and Agents Fleet. Pi's configured `worker` and `reviewer` profiles are sufficient; no project-level model override is needed.
 - Files, Search, SCM, and terminal links should use one editor-open entry point. It needs the source space and machine, an absolute path on that machine, optional 1-based line/column, and an explicit target pane for split mode. A terminal link handler has no view context.
-- Keep remote editing read-only until the save protocol passes conflict, Unicode, path, and size-limit tests. Atomic rename isn't a compare-and-swap against a concurrent non-cooperating writer. Keep Auto-Save off by default. `Commit` is staged-only; any stage-all action must be explicit. The baseline keeps `Ctrl+Shift+G` for the diff; resolve the drawer shortcut before adding it.
+- The save protocol passes its conflict, Unicode, path and size-limit tests, so files on any machine are editable; keep it the only write path (`lib/remoteFs.js`) rather than adding a second one. Keep Auto-Save off by default. `Commit` is staged-only; any stage-all action must be explicit. The baseline keeps `Ctrl+Shift+G` for the diff; resolve the drawer shortcut before adding it.

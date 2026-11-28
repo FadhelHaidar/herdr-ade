@@ -26,6 +26,10 @@
   },
   "mod:herdr-ade": {
     "cmd-s": "herdr-ade.save",
-    "ctrl-s": "herdr-ade.save"
+    "ctrl-s": "herdr-ade.save",
+    "cmd-f": "herdr-ade.findInFile",
+    "ctrl-f": "herdr-ade.findInFile",
+    "cmd-g": "herdr-ade.gotoLine",
+    "ctrl-g": "herdr-ade.gotoLine"
   }
 }
