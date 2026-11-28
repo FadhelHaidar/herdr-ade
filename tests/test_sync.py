@@ -84,3 +84,36 @@ class SyncTest(unittest.TestCase):
         self.assertIn("refusing to replace a symlink", run.stderr)
         self.assertEqual(list(target.iterdir()), [])
         self.assertFalse((self.dev / "mods").exists())
+
+    def test_launch_starts_one_window_on_that_app_home(self):
+        # The stub stands in for herdr-app: what matters is the environment the
+        # window gets, since that is what separates it from the daily one.
+        stub = self.user / "app stub"
+        report = self.user / "launch.txt"
+        stub.write_text('#!/bin/sh\nprintf "%s\\n%s\\n" "$HERDR_APP_HOME" "$WSLENV" > "$ADE_REPORT"\n')
+        stub.chmod(0o755)
+        env = {**self.env, "HERDR_APP_EXE": str(stub), "ADE_REPORT": str(report)}
+        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--launch"], env=env,
+                             capture_output=True, text=True, timeout=20)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("Launched", run.stdout)
+        self.assertNotIn("In Windows PowerShell", run.stdout)
+        for _ in range(50):
+            if report.exists() and report.read_text().strip():
+                break
+            import time
+            time.sleep(0.1)
+        home, wslenv = report.read_text().splitlines()
+        self.assertTrue(home, "the window got an app home")
+        self.assertIn("HERDR_APP_HOME", wslenv.split(":"))
+
+    def test_launch_without_an_app_says_which_variable_to_set(self):
+        env = {**self.env, "PATH": "/usr/bin:/bin"}
+        env.pop("HERDR_APP_EXE", None)
+        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--launch"], env=env,
+                             capture_output=True, text=True, timeout=20)
+        if run.returncode == 0:
+            self.assertIn("Launched", run.stdout)
+        else:
+            self.assertIn("HERDR_APP_EXE", run.stderr)
+

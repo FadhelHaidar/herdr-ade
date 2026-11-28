@@ -7,11 +7,25 @@ Private development baseline for a Herdr layout and mod. Forked from [2code at `
 From the checkout in WSL (Bash and Python 3):
 
 ```sh
-./scripts/sync.sh
+./scripts/sync.sh --launch   # sync, then start the dev window
 python3 -m unittest discover -s tests -v
 node --test tests/*.test.mjs
 find mods/herdr-ade -name '*.js' -print0 | xargs -0 -n1 node --check
 ```
+
+The dev window is a second app home (`.config/herdr-app-dev`): its own layouts,
+keys, mods, shared state and window size. The primary config is untouched, so
+the two never collide. `--launch` starts it with `HERDR_APP_HOME` set (on WSL it
+adds `WSLENV=HERDR_APP_HOME`, the only way a Win32 child sees that variable) and
+prints nothing else; without it, `sync.sh` prints the PowerShell to run by hand.
+Set `HERDR_APP_EXE` when the app is not on `PATH`. Switch the dev window with
+`Ctrl+Shift+L` → `herdr-ade`.
+
+What is *not* separate: herdr-core. Both windows attach to the same core, so
+they show the same spaces and terminals (`HERDR_APP_HOME` picks a window's
+config, not its core; the app doesn't read `HC_SOCKET`). Test edits in a
+throwaway space (`Ctrl+Shift+N`) over a throwaway repo; your daily spaces and
+layout stay as they are.
 
 `sync.sh` defaults to the Windows user's `.config/herdr-app-dev` when it can find the Windows profile, or `~/.config/herdr-app-dev` on native Linux/macOS. On WSL it uses `USERPROFILE` or the standard Windows Herdr installation on `PATH`; set `HERDR_APP_HOME` to an explicit detached path if neither is available. It copies only ADE assets and adds missing `layout:herdr-ade` and `mod:herdr-ade` bindings, backing up existing keys before changing them. It doesn't copy recovery data or prune the target. `--main` ignores `HERDR_APP_HOME` and targets the existing primary config; don't use it during development.
 

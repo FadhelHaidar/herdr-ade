@@ -17,6 +17,7 @@ from tempfile import NamedTemporaryFile
 root = Path(sys.argv[1])
 parser = argparse.ArgumentParser(prog="sync.sh", description="Deploy Herdr ADE to a detached app home.")
 parser.add_argument("--main", action="store_true", help="deploy to the primary Herdr app home instead")
+parser.add_argument("--launch", action="store_true", help="start that app home in its own window once synced")
 args = parser.parse_args(sys.argv[2:])
 wsl = "microsoft" in platform.release().lower()
 windows = wsl or os.name == "nt"
@@ -121,7 +122,22 @@ if added:
         print(f"Keys backup: {backup}")
     put(keys, (json.dumps(merged, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 print(f"Herdr ADE synced to {home} ({added} new bindings)")
-if windows:
+if args.launch:
+    # A second app home is a second window; the core's spaces are shared, so the
+    # point is a separate layout, keys and mod build to try things in.
+    launch = os.environ.get("HERDR_APP_EXE") or exe
+    if not launch:
+        parser.error("could not find herdr-app; set HERDR_APP_EXE")
+    inner = dict(os.environ)
+    inner["HERDR_APP_HOME"] = wslpath("-w", home) if wsl else str(home)
+    # WSL forwards a variable to a Win32 child only when WSLENV names it.
+    if wsl:
+        inner["WSLENV"] = ":".join(filter(None, [inner.get("WSLENV"), "HERDR_APP_HOME"]))
+    subprocess.Popen([launch], env=inner, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print(f"Launched {launch}")
+    print(f"  HERDR_APP_HOME={inner['HERDR_APP_HOME']}")
+    print("Switch that window to the ADE: Ctrl+Shift+L, then herdr-ade.")
+elif windows:
     psquote = lambda s: "'" + str(s).replace("'", "''") + "'"
     app = wslpath("-w", exe) if wsl and exe else (exe or "herdr-app.exe")
     print("In Windows PowerShell:")
