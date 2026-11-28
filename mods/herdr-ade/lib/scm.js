@@ -19,8 +19,9 @@ const ok = (r) => {
   return r;
 };
 
-/** Stages the given paths, deletions included. */
+/** Stages the given paths, deletions included. Never "everything" by accident. */
 export async function stage(root, on, paths) {
+  if (!Array.isArray(paths) || !paths.length) throw new Error("no paths to stage");
   ok(await run(root, on, ["add", "-A", "--", ...paths]));
 }
 

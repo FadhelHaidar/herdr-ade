@@ -9,10 +9,10 @@ const fleet = [
   { address: "wsl/t2", status: "blocked", tab_name: "review", app: "claude-code", space_name: "other" },
   { address: "wsl/t3", status: "idle", tab_name: "shell", app: null, program: { name: "codex" }, space_name: "herdr-ade", pinned: true },
 ];
-let order = null, roster = fleet;
+let order = null, roster = fleet, sent = 0;
 const { Agents, nodeOf } = await harness.loadPanel("../mods/herdr-ade/parts/agents.js", {
   agents: () => roster,
-  setAgentOrder: (addresses) => { order = addresses; return null; },
+  setAgentOrder: (addresses) => { order = addresses; sent += 1; return null; },
 });
 const { context, walk } = harness;
 
@@ -65,13 +65,16 @@ test("an empty fleet says so and clears the navigation order", () => {
 
 test("the order is only handed over when it changes", () => {
   roster = fleet;
-  let calls = 0;
-  order = "untouched";
   const { part, cx } = panel();
+  sent = 0;
   part.render(cx);
-  calls += 1;
+  assert.equal(sent, 1, "the first render tells Herdr");
   const first = order;
   part.render(cx);
-  assert.equal(order, first, "a second render with the same fleet sends nothing new");
-  assert.equal(calls, 1);
+  assert.equal(sent, 1, "a second render with the same fleet sends nothing new");
+  roster = [fleet[0]];
+  part.render(cx);
+  assert.equal(sent, 2, "a changed fleet is sent");
+  assert.deepEqual(order, ["wsl/t1"]);
+  assert.notDeepEqual(order, first);
 });

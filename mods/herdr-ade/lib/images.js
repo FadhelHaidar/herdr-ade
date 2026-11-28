@@ -63,11 +63,13 @@ export async function imageVersions(root, file, rev = "HEAD", next = null, on = 
   const ext = file.path.split(".").pop();
   const before = `${CACHE}/diff/${id}-a.${ext}`, after = `${CACHE}/diff/${id}-b.${ext}`;
   const out = {};
-  if (file.status !== "A" && await cacheBlob(root, rev, file.from ?? file.path, before)) out.before = before;
+  // A blob's bytes cannot come through exec's text stdout, so a historical image
+  // is only available where the repo is: this computer.
+  if (!on && file.status !== "A" && await cacheBlob(root, rev, file.from ?? file.path, before)) out.before = before;
   if (file.status !== "D") {
     if (next === null) {
-      try { await cacheImage(`${root}/${file.path}`, after); out.after = after; } catch {}
-    } else if (await cacheBlob(root, next, file.path, after)) out.after = after;
+      try { await cacheImage(`${root}/${file.path}`, after, on); out.after = after; } catch {}
+    } else if (!on && await cacheBlob(root, next, file.path, after)) out.after = after;
   }
   return out;
 }

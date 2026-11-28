@@ -15,7 +15,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const window = () => ({ platform: "linux" });
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
-const { cacheImage, imageSize } = await import("../mods/herdr-ade/lib/images.js");
+const { cacheImage, imageSize, imageVersions } = await import("../mods/herdr-ade/lib/images.js");
 hook.deregister();
 
 const png = (width, height) => {
@@ -56,4 +56,26 @@ test("an unreadable remote image is an error, not a broken picture", async (t) =
   t.after(() => rm(home, { recursive: true, force: true }));
   useHost({ home, exec: async () => ({ code: 1, stdout: "", stderr: "No such file" }) });
   await assert.rejects(cacheImage("/home/x/gone.png", "mods/herdr-ade/.cache/view/gone.png", "wsl"), /could not read the image/);
+});
+
+test("the working-tree side of a diff asks that machine, not this one", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "ade img "));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bytes = png(40, 30), calls = [];
+  useHost({
+    home,
+    exec: async (cmd, args, opts) => {
+      calls.push([cmd, args, opts]);
+      // Both the image fetch and git's blob read go through exec; the first has a
+      // "base64" script, the second would write a local cache path from the remote.
+      if (args[1] && args[1].includes("base64")) return { code: 0, stdout: bytes.toString("base64"), stderr: "" };
+      return { code: 1, stdout: "", stderr: "no git here" };
+    },
+  });
+
+  const versions = await imageVersions("/home/x/repo", { path: "logo.png", status: "M" }, "HEAD", null, "wsl");
+  assert.ok(versions.after, "the working-tree image came from the space's machine");
+  assert.equal(calls.length, 1, "no local git for a remote repo");
+  assert.equal(calls[0][2].on, "wsl");
+  assert.equal(await imageSize(versions.after).then((size) => size?.w), 40);
 });

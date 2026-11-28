@@ -61,6 +61,12 @@ async function repository(t) {
   return { root, git, ok, write, status };
 }
 
+test("staging nothing is an error, not a stage-all", async () => {
+  useHost();
+  await assert.rejects(stage("/repo", null, []), /no paths to stage/);
+  await assert.rejects(stage("/repo", null, undefined), /no paths to stage/);
+});
+
 test("staging one file leaves the other in the working tree", posix, async (t) => {
   const repo = await repository(t);
   await repo.write("a.txt", "a1\n"); await repo.write("b.txt", "b1\n");

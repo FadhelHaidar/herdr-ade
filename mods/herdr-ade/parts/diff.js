@@ -62,9 +62,12 @@ export class Diff {
       this.ahead = await ahead(this.root, this.on);
       if (this.tab === "history" && !this.commits.length) this.commits = await history(this.root, this.on);
       if (this.tab === "changes" && this.file && !this.commit && !files.some((f) => f.path === this.file.path)) this.showFile(null);
-      // A Source Control row opens this dialog at its own file.
-      const wanted = props().file ? files.find((f) => f.path === props().file) : null;
-      if (this.tab === "changes" && !this.file && (wanted || files.length)) await this.openFile(wanted ?? files[0], cx);
+      // A Source Control row opens this dialog at its own file; if that file is
+      // gone, show nothing rather than a different file's diff.
+      const asked = props().file ?? null;
+      const wanted = asked ? files.find((f) => f.path === asked) : null;
+      if (this.tab === "changes" && !this.file && !asked && files.length) await this.openFile(files[0], cx);
+      else if (this.tab === "changes" && !this.file && wanted) await this.openFile(wanted, cx);
     } catch (e) { this.error = String(e?.message ?? e); }
     cx.notify();
   }

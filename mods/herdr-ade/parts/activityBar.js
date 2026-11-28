@@ -3,7 +3,7 @@
 // last group toggles the left panel, opens the diff dialog and the app's
 // settings, so the rail is the whole window's control strip, not just a tab bar.
 import { div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex } from "gpui-base";
 import { theme, shared, run, agents, openOverlay } from "herdr";
 import { t } from "../lib/i18n.js";
 import { here, repoOf } from "../lib/git.js";
@@ -55,7 +55,7 @@ export class ActivityBar {
       .on_click((_e, cx) => { onClick(cx); cx.notify(); })
       .child(icon(glyph, 17).text_color(on ? th.foreground : th.dim))
       .when(Boolean(badge), (el) => el.child(div().absolute().bottom(1).right(2).h(13).min_w(13).px(3).flex().items_center().justify_center()
-        .rounded(7).bg(tab === "agents" ? th.blocked : th.raised).text_size(9).text_color(tab === "agents" ? th.solid_foreground : th.muted)
+        .rounded(7).bg(child === "agents" ? th.blocked : th.raised).text_size(9).text_color(child === "agents" ? th.solid_foreground : th.muted)
         .child(String(badge))));
   }
 

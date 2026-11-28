@@ -11,6 +11,12 @@ import { sendToAgent } from "../lib/scm.js";
 import { reviewList, setReviewList } from "./diff.js";
 
 const block = (text) => String(text ?? "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+// Selected code may itself contain a fence; the prompt's fence has to be longer
+// than any run of backticks inside it, or the message arrives truncated.
+const fence = (text) => {
+  const longest = Math.max(0, ...(String(text).match(/`+/g) ?? []).map((run) => run.length));
+  return "`".repeat(Math.max(3, longest + 1));
+};
 
 export function formatForAgent(comments) {
   return [
@@ -19,9 +25,9 @@ export function formatForAgent(comments) {
     ...comments.flatMap((c, i) => [
       `${i + 1}. ${c.file}:${c.range}`,
       "Selected diff:",
-      "```diff",
+      `${fence(c.code)}diff`,
       block(c.code) || "(no selected text available)",
-      "```",
+      fence(c.code),
       "Comment:",
       block(c.body),
       "",
@@ -45,6 +51,7 @@ export class Review {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
+        this.target = target;
         await sendToAgent(target, formatForAgent(list));
         setReviewList(this.root, []);
         closeOverlay(props().overlay);
@@ -56,8 +63,9 @@ export class Review {
 
   // The agents a review can go to, as chips; the chosen one is filled in.
   agentRow(th, list) {
+    // Which chip looks chosen is a render-time read; the choice itself changes
+    // only in `send` or on a click, never as a side effect of drawing.
     const chosen = pickAgent(list, this.target);
-    this.target = chosen;
     return h_flex().px(18).py(8).gap(6).items_center().border_t(1).border_color(th.border)
       .child(div().flex_none().text_size(11).text_color(th.dim).child(t("reviewAgent")))
       .children(list.filter((agent) => agent.address).map((agent) => {

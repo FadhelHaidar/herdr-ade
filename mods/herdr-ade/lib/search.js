@@ -51,15 +51,16 @@ export async function search(root, on, query, { limit = MAX_HITS } = {}) {
   const args = ["--vimgrep", "--smart-case", "--no-heading", "--color", "never", "--max-columns", "400", "--max-columns-preview", "-e", text];
   const rg = await exec("rg", args, { cwd: root, on, timeout: 60_000 }).catch(() => null);
   if (rg && rg.code === 0) {
-    const hits = parseRgOutput(rg.stdout, limit);
-    return { hits, tool: "rg", limited: hits.length >= limit };
+    // Parse one past the cap: exactly-limit hits is a complete answer, not a cut one.
+    const found = parseRgOutput(rg.stdout, limit + 1);
+    return { hits: found.slice(0, limit), tool: "rg", limited: found.length > limit };
   }
   if (rg && rg.code === 1) return { hits: [], tool: "rg", limited: false };
   const git = await exec("git", [...READ, "grep", "-n", "-I", "--no-color", "-e", text], { cwd: root, on, timeout: 60_000 }).catch(() => null);
   if (!git) throw new Error("neither rg nor git could search here");
   if (git.code === 0) {
-    const hits = parseGitGrepOutput(git.stdout, limit);
-    return { hits, tool: "git", limited: hits.length >= limit };
+    const found = parseGitGrepOutput(git.stdout, limit + 1);
+    return { hits: found.slice(0, limit), tool: "git", limited: found.length > limit };
   }
   if (git.code === 1) return { hits: [], tool: "git", limited: false };
   throw new Error((git.stderr || git.stdout || `git grep exited ${git.code}`).trim());

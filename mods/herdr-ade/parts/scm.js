@@ -165,7 +165,7 @@ export class Scm {
 
   commit(cx, andPush = false) {
     const summary = this.summaryState.value().trim();
-    if (!summary || !this.staged.length || this.busy || this.loading || !this.root) return;
+    if (!summary || !this.staged.length || this.busy || !this.root) return;
     const body = this.bodyState.value().trim(), amend = this.amend;
     const root = this.root, on = this.on, upstream = this.sync.upstream;
     this.act(cx, async () => {
@@ -231,7 +231,7 @@ export class Scm {
     shared("herdr-ade.locale");
     if (locale() !== this.inputLocale) this.makeInputs();
     const staged = this.staged.length, working = this.unstaged.length + this.untracked.length;
-    const enabled = Boolean(this.summaryState?.value().trim() && staged && this.root && !this.busy && !this.loading);
+    const enabled = Boolean(this.summaryState?.value().trim() && staged && this.root && !this.busy);
     const since = this.sync.upstream ? `${this.sync.upstream}  ↓${this.sync.behind} ↑${this.sync.ahead}` : t("noUpstream");
     const groups = [];
     if (this.conflicts.length) groups.push({ title: t("mergeConflicts"), entries: this.conflicts, section: "conflict" });

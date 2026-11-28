@@ -10,7 +10,7 @@ import { READ } from "../lib/git.js";
 import { icon } from "../lib/ui.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
-import { poll } from "../lib/repoCache.js";
+import { poll, readStatus } from "../lib/repoCache.js";
 
 function location() {
   const space = spaces().find((s) => s.active), f = focused();
@@ -103,11 +103,20 @@ export class Files {
           // Ignored files and folders (folders end with "/"), to dim them.
           const ign = await exec("git", [...READ, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], { cwd: root, on }).catch(() => null);
           if (ign?.code === 0) for (const p of ign.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) ignored.add(`${root}/${p.replace(/\/$/, "")}`);
-          const status = await exec("git", [...READ, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], { cwd, on }).catch(() => null);
-          if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
-            const xy = entry.slice(0, 2), path = `${root}/${entry.slice(3)}`;
-            marks[path] = xy === "??" ? "U" : xy.includes("U") || xy === "AA" || xy === "DD" ? "C" : xy.includes("A") ? "A" : xy.includes("D") ? "D" : "M";
-            for (let at = path.lastIndexOf("/"); at > root.length; at = path.lastIndexOf("/", at - 1)) dirty.add(path.slice(0, at));
+          // The same scan the Source Control panel and the top bar read.
+          const status = await readStatus(root, on).catch(() => null);
+          if (status) {
+            const entries = [
+              ...status.conflicts.map((f) => [f.path, "C"]),
+              ...status.staged.map((f) => [f.path, f.status === "A" ? "A" : f.status === "D" ? "D" : "M"]),
+              ...status.unstaged.map((f) => [f.path, f.status === "D" ? "D" : "M"]),
+              ...status.untracked.map((f) => [f.path, "U"]),
+            ];
+            for (const [name, mark] of entries.slice(0, TOTAL)) {
+              const path = `${root}/${name}`;
+              marks[path] = mark;
+              for (let at = path.lastIndexOf("/"); at > root.length; at = path.lastIndexOf("/", at - 1)) dirty.add(path.slice(0, at));
+            }
           }
         }
         if (!this.current(context)) return;

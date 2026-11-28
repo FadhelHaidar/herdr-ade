@@ -13,12 +13,6 @@ import { icon } from "../lib/ui.js";
 
 const DEBOUNCE_MS = 250;
 
-// The folder on its machine, as everywhere else: a space object changes every tick.
-const contextKey = () => {
-  const { cwd, on } = here();
-  return `${on ?? ""}:${cwd ?? ""}`;
-};
-
 export class Search {
   static COMMANDS = ["search"];
 
@@ -130,7 +124,7 @@ export class Search {
         .when(Boolean(this.tool), (el) => el.child(div().flex_none().text_size(10.5).text_color(th.dim).child(this.tool))))
       .child(h_flex().h(24).flex_none().px(10).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(this.error ? th.ansi1 : th.dim).child(summary))
-        .when(this.limited, (el) => el.child(div().flex_none().text_size(10.5).text_color(th.dim).child(t("changesLimited")))))
+        .when(this.limited, (el) => el.child(div().flex_none().text_size(10.5).text_color(th.dim).child(t("searchLimited", { count: this.hits })))))
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id("search-list").absolute().inset_0().overflow_y_scroll().py(2).children(rows))
         .child(Scrollbar.vertical("search-list").absolute().inset_0()));
