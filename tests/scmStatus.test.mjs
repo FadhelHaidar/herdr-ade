@@ -239,3 +239,15 @@ test("wrapper reports unmerged files only in conflicts", posix, async (t) => {
   assert.equal(status.hasHead, true);
   assert.equal(status.limited, false);
 });
+
+test("wrapper throws when git status exits non-zero", async () => {
+  globalThis.adeScmHost = {
+    exec: async () => ({ code: 128, stdout: "", stderr: "fatal: not a git repository\n" }),
+  };
+  await assert.rejects(readScmStatus("/not-a-repo", null), /not a git repository/);
+
+  globalThis.adeScmHost = {
+    exec: async () => ({ code: 2, stdout: "", stderr: "" }),
+  };
+  await assert.rejects(readScmStatus("/not-a-repo", "wsl"), /git status exited 2/);
+});

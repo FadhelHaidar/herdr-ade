@@ -20,6 +20,7 @@ export class Search {
   // nothing, and the input only takes the keyboard once the tab is shown.
   command(name, cx) {
     if (name !== "search") return;
+    run("layout.show", { id: "panel" });
     run("layout.select", { stack: "panel", child: "search" });
     this.input.focus();
     cx.timer.after(60, (cx) => { this.input.focus(); cx.notify(); });

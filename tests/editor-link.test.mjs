@@ -11,6 +11,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const setShared = (key, value) => { globalThis.adeHost.shared.set(key, value); };
   export const exec = (command, args, options) => globalThis.adeHost.exec(command, args, options);
   export const window = () => globalThis.adeHost.window();
+  export const home = () => globalThis.adeHost.home();
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
@@ -25,9 +26,9 @@ hook.deregister();
 const tab = (id, name) => ({ id, name });
 const space = (id, tabs = [], extra = {}) => ({ id, active: true, machine: null, tabs, ...extra });
 
-function useHost({ spaces = [], panes = [], focused = null, platform = "linux", files = new Set(), afterRun } = {}) {
+function useHost({ spaces = [], panes = [], focused = null, platform = "linux", home = "/home/me", remoteHome = "/home/remote", files = new Set(), afterRun } = {}) {
   const state = {
-    spaces, panes, focused, platform, files, shared: new Map(), calls: [], execCalls: [],
+    spaces, panes, focused, platform, home, remoteHome, files, shared: new Map(), calls: [], execCalls: [],
   };
   const window = () => ({ platform: state.platform });
   const run = (name, args) => {
@@ -37,6 +38,7 @@ function useHost({ spaces = [], panes = [], focused = null, platform = "linux", 
   const exec = async (command, args = [], options = {}) => {
     state.execCalls.push([command, args, options]);
     if (command === "powershell.exe") return { code: 0, stdout: state.files.size ? "true" : "false", stderr: "" };
+    if (command === "sh" && args[1] === 'printf %s "$HOME"') return { code: 0, stdout: state.remoteHome, stderr: "" };
     if (command === "sh") return { code: state.files.has(args[3]) ? 0 : 1, stdout: "", stderr: "" };
     throw new Error(`unexpected command ${command}`);
   };
@@ -51,6 +53,7 @@ function useHost({ spaces = [], panes = [], focused = null, platform = "linux", 
     shared: state.shared,
     exec: (command, args, options) => state.exec(command, args, options),
     window: () => state.window(),
+    home: () => state.home,
   };
   return state;
 }
@@ -62,6 +65,9 @@ test("a raw file link keeps diagnostic coordinates and remote paths", () => {
   assert.deepEqual(parseRawFileLink("lib/a.rs#L10-L14"), { path: "lib/a.rs", line: 10, column: 1 });
   assert.deepEqual(parseRawFileLink("lib/a.rs#L10-14"), { path: "lib/a.rs", line: 10, column: 1 });
   assert.deepEqual(parseRawFileLink("./lib/a.rs"), { path: "./lib/a.rs", line: null, column: null });
+  assert.deepEqual(parseRawFileLink(String.raw`C:\dir\a.ts:4:2`), { path: String.raw`C:\dir\a.ts`, line: 4, column: 2 });
+  assert.deepEqual(parseRawFileLink(String.raw`C:\dir\a.ts`), { path: String.raw`C:\dir\a.ts`, line: null, column: null });
+  assert.deepEqual(parseRawFileLink("~/proj/a.ts:8:3"), { path: "~/proj/a.ts", line: 8, column: 3 });
 });
 
 test("a raw file link rejects bare names, URLs, and malformed input", () => {
@@ -96,6 +102,20 @@ test("a remote raw file link resolves against the source cwd and machine", () =>
   assert.equal(fileLinkTarget({ kind: "file", raw: "src/main.ts:42", path: null }, { cwd: null }), null);
   assert.equal(fileLinkTarget({ kind: "file", raw: "src/main.ts:42", path: null }, { cwd: "relative/cwd" }), null);
   assert.equal(fileLinkTarget({ kind: "url", raw: "https://example.com/a.ts", url: "https://example.com/a.ts" }), null);
+  assert.deepEqual(
+    fileLinkTarget({ kind: "file", raw: String.raw`C:\dir\a.ts:4:2`, path: null }, { cwd: String.raw`C:\other` }),
+    { path: String.raw`C:\dir\a.ts`, line: 4, column: 2 },
+  );
+  assert.deepEqual(
+    fileLinkTarget({ kind: "file", raw: "~/proj/a.ts:8:3", path: null }, { cwd: "/repo", home: "/home/me" }),
+    { path: "/home/me/proj/a.ts", line: 8, column: 3 },
+  );
+  assert.deepEqual(
+    fileLinkTarget({ kind: "file", raw: "~/proj/a.ts:8", path: null }, { cwd: String.raw`C:\repo`, home: String.raw`C:\Users\me` }),
+    { path: String.raw`C:\Users\me\proj/a.ts`, line: 8, column: 1 },
+  );
+  assert.equal(fileLinkTarget({ kind: "file", raw: "~/proj/a.ts:8", path: null }, { cwd: "/repo" }), null);
+  assert.equal(fileLinkTarget({ kind: "file", raw: "~other/a.ts:8", path: null }, { cwd: "/repo", home: "/home/me" }), null);
 });
 
 test("file URIs decode only local or localhost hosts", () => {
@@ -119,14 +139,20 @@ test("a 1-based line/column becomes a UTF-16 caret offset", () => {
 });
 
 test("an existing editor tab is selected and asked to jump", () => {
-  const only = space("s1", [tab("wsl/t1", "a.ts")], { machine: "wsl" });
+  const only = space("s1", [tab("wsl/t1", "a.ts"), tab("wsl/t2", "b.ts")], { machine: "wsl" });
   const host = useHost({ spaces: [only] });
-  host.shared.set("herdr-ade.editors", { "wsl/t1": { path: "/repo/a.ts", on: "wsl", space: "s1" } });
+  host.shared.set("herdr-ade.editors", {
+    "wsl/t1": { path: "/repo/a.ts", on: "wsl", space: "s1" },
+    "wsl/t2": { path: "/repo/b.ts", on: "wsl", space: "s1" },
+  });
   const opened = openEditor({ space: "s1", path: "/repo/a.ts", on: "wsl", line: 12, column: 3 });
   assert.deepEqual(opened, { tab: "wsl/t1", created: false, space: "s1" });
   assert.deepEqual(host.calls, [{ name: "tab.select", args: { id: "wsl/t1" } }]);
-  const request = host.shared.get("herdr-ade.editorJump");
-  assert.deepEqual({ ...request, nonce: undefined }, { key: "wsl:/repo/a.ts", space: "s1", line: 12, column: 3, nonce: undefined });
+  // A second rapid jump to another file must keep both pending requests intact.
+  openEditor({ space: "s1", path: "/repo/b.ts", on: "wsl", line: 7, column: 1 });
+  const jumps = host.shared.get("herdr-ade.editorJump");
+  assert.deepEqual({ ...jumps["wsl:/repo/a.ts"], nonce: undefined }, { key: "wsl:/repo/a.ts", space: "s1", line: 12, column: 3, nonce: undefined });
+  assert.deepEqual({ ...jumps["wsl:/repo/b.ts"], nonce: undefined }, { key: "wsl:/repo/b.ts", space: "s1", line: 7, column: 1, nonce: undefined });
 });
 
 test("a new editor tab carries its space, machine, and jump in props", () => {
@@ -232,6 +258,32 @@ test("the link handler opens an existing file and passes missing or malformed li
   host.exec = async () => { throw new Error("machine offline"); };
   assert.equal(await handleLink(click("/repo/src/a.ts", 3, 2)), "pass");
   assert.equal(host.calls.length, 1);
+});
+
+test("the link handler resolves ~/ paths on local and remote machines", async () => {
+  const localSpace = space("s-local", []);
+  const remoteSpace = space("s-ssh", [], { machine: "ssh-box" });
+  const host = useHost({
+    spaces: [localSpace, remoteSpace],
+    home: "/Users/me",
+    remoteHome: "/home/dev",
+    files: new Set(["/Users/me/notes/todo.md", "/home/dev/app/main.ts"]),
+  });
+  assert.equal(await handleLink({
+    link: { kind: "file", raw: "~/notes/todo.md:5:2", path: null },
+    source: { terminal: "t1", machine: null, cwd: "/Users/me/work", space: "s-local" },
+  }), "handled");
+  assert.deepEqual(host.calls[0].args.props, {
+    part: "editor", path: "/Users/me/notes/todo.md", on: null, root: "/Users/me/work", space: "s-local", line: 5, column: 2,
+  });
+
+  assert.equal(await handleLink({
+    link: { kind: "file", raw: "~/app/main.ts:12:4", path: null },
+    source: { terminal: "t2", machine: "ssh-box", cwd: "/srv", space: "s-ssh" },
+  }), "handled");
+  assert.deepEqual(host.calls[1].args.props, {
+    part: "editor", path: "/home/dev/app/main.ts", on: "ssh-box", root: "/srv", space: "s-ssh", line: 12, column: 4,
+  });
 });
 
 test("the link handler passes when the space goes away or the app rejects tab.new", async () => {

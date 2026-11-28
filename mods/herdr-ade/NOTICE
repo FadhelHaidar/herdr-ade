@@ -11,4 +11,4 @@ Icons in icons/ are from Lucide (https://lucide.dev), ISC license
 
 File icons in icons/files/ and the lookup in lib/fileIcons.js come from
 material-icon-theme (MIT, icons/files/LICENSE-material-icon-theme.txt), by way
-of github.com/LaiqianDS/herdr-mods; regenerate with scripts/build-file-icons.mjs.
+of github.com/LaiqianDS/herdr-mods (carried over from 2code).

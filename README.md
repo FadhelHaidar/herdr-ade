@@ -24,7 +24,9 @@ The dev window is a second app home (`.config/herdr-app-dev`): its own layouts,
 keys, mods, shared state and window size. The primary config is untouched, so
 the two never collide. `--launch` starts it with `HERDR_APP_HOME` set (on WSL it
 adds `WSLENV=HERDR_APP_HOME`, the only way a Win32 child sees that variable) and
-prints nothing else; without it, `sync.sh` prints the PowerShell to run by hand.
+prints the launched executable, app home, and switch shortcut; without it,
+`sync.sh` prints the PowerShell to run by hand. `--launch` cannot be combined
+with `--main`.
 Set `HERDR_APP_EXE` when the app is not on `PATH`. Switch the dev window with
 `Ctrl+Shift+L` → `herdr-ade`.
 
@@ -103,14 +105,17 @@ Panels keep their own render; they just stop spawning their own `git`.
 
 ## Window: rail, panel, drawer
 
-The layout is the Orca shape: a 44 px **activity rail** down the left, the
-250 px left panel (stacked: Files, Search, Agents, Changes), the workspace in the
-middle, and a 360 px **drawer** on the right holding the Source Control panel.
+The layout is the Orca shape: a 44 px **activity rail** and 250 px **Projects /
+Worktrees** sidebar on the left (with a collapsible 260 px left panel for
+Search and Agents, hidden by default), the workspace in the middle, and a 360 px
+**right drawer** with a mode bar switching between **Files**, **Source Control**,
+and **All Changes** (2code's combined-against-`HEAD` view with inline diff
+preview).
 
-The rail's icons select a panel tab and bring the panel back if it was toggled
-away; badges show changed files (Sources Control) and blocked agents, refreshed
-on the same adaptive pace as the rest. Its bottom group toggles the left panel,
-opens the diff dialog, opens the app's settings and toggles the drawer.
+The rail's top icons toggle Search and Agents on the left panel (with a blocked-
+agent badge). The rail's bottom group toggles the left panel, opens the diff
+dialog, opens the app's settings, and toggles the right drawer (with the changed
+files badge).
 
 Keys: `Ctrl+Shift+G` toggles the drawer (that was the diff dialog; it moved to
 `Ctrl+Shift+D`, and `Ctrl+G` still opens it from a terminal). `Ctrl+Shift+A`
@@ -147,8 +152,9 @@ covers both parsers and the fallback against a real checkout.
 
 ## Source Control panel (`parts/scm.js`)
 
-The left stack has three tabs: Files, `scm` (this panel) and `changes` (2code's
-panel, which keeps its inline diff preview and the combined-against-`HEAD` view).
+The right drawer switches between **Files**, **Source Control** (`scm`, this
+panel), and **All Changes** (`changes`, 2code's panel, which keeps its inline
+diff preview and the combined-against-`HEAD` view).
 
 - Sections in Git's order: Merge Conflicts, Staged Changes, Changes (working tree
   plus untracked, marked `U`). Rows open the file; the ⌗ button opens the big diff

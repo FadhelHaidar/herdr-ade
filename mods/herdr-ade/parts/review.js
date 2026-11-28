@@ -70,7 +70,8 @@ export class Review {
       .child(div().flex_none().text_size(11).text_color(th.dim).child(t("reviewAgent")))
       .children(list.filter((agent) => agent.address).map((agent) => {
         const on = agent.address === chosen;
-        return h_flex().id(`review-agent-${agent.address}`).h(22).flex_none().px(8).gap(5).items_center().rounded(5).cursor_pointer()
+        const chipId = `review-agent-${String(agent.address).replace(/[^A-Za-z0-9_-]/g, "_")}`;
+        return h_flex().id(chipId).h(22).flex_none().px(8).gap(5).items_center().rounded(5).cursor_pointer()
           .border_1().border_color(on ? th.solid : th.input).bg(on ? th.raised : th.background)
           .hover((s) => s.bg(th.hover)).tooltip(agent.address)
           .on_click((_e, cx) => { this.target = agent.address; cx.notify(); })

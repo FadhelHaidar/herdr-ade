@@ -158,6 +158,19 @@ test("the Changes panel and the diff dialog share one scan too", posix, async (t
   assert.deepEqual(b, a);
   assert.equal(calls.filter(([, args]) => args.includes("status")).length, 1);
   assert.equal(calls.filter(([, args]) => args.includes("--numstat")).length, 1);
+
+  // Opening the diff dialog right after the panel reuses the cached scan without running git again.
+  const c = await readChangesCached(repo.root, null);
+  assert.deepEqual(c, a);
+  assert.equal(calls.filter(([, args]) => args.includes("status")).length, 1);
+  assert.equal(calls.filter(([, args]) => args.includes("--numstat")).length, 1);
+
+  // Invalidating drops the `changes` field too so the next read sees fresh edits.
+  await writeFile(join(repo.root, "b.txt"), "fresh\n");
+  invalidate(repo.root, null);
+  const d = await readChangesCached(repo.root, null);
+  assert.deepEqual(d.files.map((f) => f.path).sort(), ["a.txt", "b.txt"]);
+  assert.equal(calls.filter(([, args]) => args.includes("status")).length, 2);
 });
 
 test("a mutation drops the scan instead of waiting out the pace", posix, async (t) => {

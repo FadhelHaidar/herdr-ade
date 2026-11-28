@@ -66,13 +66,22 @@ export function parseRawFileLink(raw) {
   return looksLikeFilePath(text) ? { path: text, line: null, column: null } : null;
 }
 
-function resolveAgainstCwd(path, cwd) {
+function joinPath(baseDir, rel) {
+  const slash = baseDir.includes("\\") && !baseDir.includes("/") ? "\\" : "/";
+  const base = baseDir.replace(/[\\/]+$/, "");
+  return base ? `${base}${slash}${rel}` : `${slash}${rel}`;
+}
+
+function resolveAgainstCwd(path, cwd, homeDir = null) {
   if (isAbsolutePath(path)) return path;
+  if (path.startsWith("~/") || path.startsWith("~\\")) {
+    if (!isAbsolutePath(homeDir) || CONTROL.test(homeDir)) return null;
+    const rest = path.slice(2);
+    return rest ? joinPath(homeDir, rest) : null;
+  }
   if (path.startsWith("~") || /^[A-Za-z]:/.test(path)) return null;
   if (!isAbsolutePath(cwd) || CONTROL.test(cwd)) return null;
-  const slash = cwd.includes("\\") && !cwd.includes("/") ? "\\" : "/";
-  const base = cwd.replace(/[\\/]+$/, ""), rel = path.replace(/^\.[\\/]/, "");
-  return base ? `${base}${slash}${rel}` : `${slash}${rel}`;
+  return joinPath(cwd, path.replace(/^\.[\\/]/, ""));
 }
 
 // What a file link points at on its source machine: { path, line, column }.
@@ -93,7 +102,7 @@ export function fileLinkTarget(link, source) {
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[A-Za-z]:[\\/]/.test(path)) {
     return null;
   }
-  const resolved = resolveAgainstCwd(path, from.cwd);
+  const resolved = resolveAgainstCwd(path, from.cwd, from.home ?? null);
   if (!resolved || CONTROL.test(resolved)) return null;
   return line === null ? { path: resolved, line: null, column: null } : { path: resolved, line, column: column ?? 1 };
 }

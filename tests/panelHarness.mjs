@@ -5,7 +5,7 @@
 import { registerHooks } from "node:module";
 
 const kit = `
-const node = (tag) => ({ tag, id: null, children: [] });
+const node = (tag) => ({ tag, id: null, bg: null, onClick: null, children: [] });
 const proxy = (n) => new Proxy({}, {
   get(_target, prop) {
     if (prop === "then") return undefined;
@@ -14,6 +14,8 @@ const proxy = (n) => new Proxy({}, {
     if (prop === "child") return (child) => { n.children.push(child); return proxy(n); };
     if (prop === "children") return (list) => { n.children.push(...list); return proxy(n); };
     if (prop === "id") return (id) => { n.id = id; return proxy(n); };
+    if (prop === "bg") return (bg) => { n.bg = bg; return proxy(n); };
+    if (prop === "on_click") return (fn) => { n.onClick = fn; return proxy(n); };
     return () => proxy(n);
   },
 });
@@ -38,7 +40,17 @@ export const Input = { new: () => div() };
 export const Textarea = { new: () => div() };
 export const Scrollbar = { vertical: () => div() };
 export const ScrollHandle = { new: () => ({ scroll_to: () => null, offset: () => 0 }) };
-export const EditorState = { new: () => ({ value: () => "", on: () => true, set_value() {}, set_selected_range() {}, selected_range: () => ({ start: 0, end: 0 }), focus() {}, blur() {}, set_soft_wrap() {}, release() {} }) };
+export const EditorState = { new: (options = {}) => {
+  let text = options.value ?? "", sel = { start: 0, end: 0 };
+  return {
+    value: () => text,
+    on: () => true,
+    set_value: (value) => { text = value; },
+    set_selected_range: (range) => { sel = range; },
+    selected_range: () => sel,
+    focus() {}, blur() {}, set_soft_wrap() {}, release() {},
+  };
+} };
 export const v_virtual_list = () => div();
 export const Editor = { new: () => div() };
 export const TextView = { markdown: () => div() };

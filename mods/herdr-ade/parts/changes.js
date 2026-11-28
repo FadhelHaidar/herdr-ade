@@ -3,10 +3,11 @@
 // commits only the checked files, discard per file, push, and a button that
 // opens the large diff dialog. Started from Herdr's shipped `changes` mod
 // (Apache-2.0, see ../NOTICE).
-import { div, svg } from "gpui-kit";
+import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, watchFolder, theme, settings, shared, openOverlay } from "herdr";
 import { t, locale } from "../lib/i18n.js";
+import { fileIcon } from "../lib/fileIcons.js";
 import { fileDiff, unifiedRows, commit, discard, ahead, push } from "../lib/changes.js";
 import { poll, readChangesCached, invalidate } from "../lib/repoCache.js";
 import { ICON, icon } from "../lib/ui.js";
@@ -208,6 +209,7 @@ export class Changes {
         cx.notify();
       })
       .child(checkbox(`include-${f.path}`, !this.excluded.has(f.path), th, (cx) => this.toggle(f.path, cx)))
+      .child(image(fileIcon(f.path, false, false, Boolean(settings().dark))).size(14).flex_none())
       .child(div().flex_none().max_w(150).truncate().text_color(th.foreground).child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(f.from ? `← ${f.from}` : parts.join("/")))
       .when(hovered || arming, (el) => el.child(div().id(`discard-${f.path}`).h(18).px(arming ? 6 : 3).flex().items_center().justify_center().rounded(4)

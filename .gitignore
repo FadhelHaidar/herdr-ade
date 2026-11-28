@@ -1,4 +1,4 @@
 .cache/
 __pycache__/
 mods/herdr-ade/**/*.d.ts
-plans/reviews/
+plans/

@@ -9,10 +9,11 @@ const fleet = [
   { address: "wsl/t2", status: "blocked", tab_name: "review", app: "claude-code", space_name: "other" },
   { address: "wsl/t3", status: "idle", tab_name: "shell", app: null, program: { name: "codex" }, space_name: "herdr-ade", pinned: true },
 ];
-let order = null, roster = fleet, sent = 0;
+let order = null, roster = fleet, sent = 0, runCalls = [];
 const { Agents, nodeOf } = await harness.loadPanel("../mods/herdr-ade/parts/agents.js", {
   agents: () => roster,
   setAgentOrder: (addresses) => { order = addresses; sent += 1; return null; },
+  run: (name, args) => { runCalls.push([name, args]); return null; },
 });
 const { context, walk } = harness;
 
@@ -42,13 +43,35 @@ test("the panel tells Herdr the order it shows", () => {
   assert.deepEqual(order, ["wsl/t2", "wsl/t1", "wsl/t3"]);
 });
 
-test("peek, pin and stop exist where they make sense", () => {
+test("peek, pin and stop exist where they make sense, and pin sends its toggled flag", () => {
   const { part, cx } = panel();
-  const ids = walk(nodeOf, part.render(cx)).map((entry) => entry.node.id).filter(Boolean);
+  runCalls = [];
+  const found = walk(nodeOf, part.render(cx));
+  const ids = found.map((entry) => entry.node.id).filter(Boolean);
   assert.ok(ids.includes("agent-peek-wsl/t1") && ids.includes("agent-pin-wsl/t1"));
   // Blocked and working agents can be interrupted; an idle one has nothing to stop.
   assert.ok(ids.includes("agent-stop-wsl/t2") && ids.includes("agent-stop-wsl/t1"));
   assert.ok(!ids.includes("agent-stop-wsl/t3"));
+
+  const clickCx = { ...cx, stop_propagation() {} };
+  found.find((entry) => entry.node.id === "agent-pin-wsl/t1").node.onClick({}, clickCx);
+  found.find((entry) => entry.node.id === "agent-pin-wsl/t3").node.onClick({}, clickCx);
+  assert.deepEqual(runCalls, [
+    ["terminal.pin", { terminal: "wsl/t1", pinned: true }],
+    ["terminal.pin", { terminal: "wsl/t3", pinned: false }],
+  ]);
+});
+
+test("working group header lists every unique space with a working agent", () => {
+  roster = [
+    { address: "wsl/t1", status: "working", tab_name: "api", app: "pi", space_name: "alpha" },
+    { address: "wsl/t2", status: "working", tab_name: "web", app: "pi", space_name: "beta" },
+    { address: "wsl/t3", status: "working", tab_name: "cli", app: "pi", space_name: "alpha" },
+  ];
+  const { part, cx } = panel();
+  const texts = JSON.stringify(walk(nodeOf, part.render(cx)).map((entry) => entry.node.children));
+  assert.ok(texts.includes("alpha, beta"), texts);
+  roster = fleet;
 });
 
 test("an empty fleet says so and clears the navigation order", () => {

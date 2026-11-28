@@ -53,6 +53,19 @@ The prompt given to each reviewer:
 | 77a0155 | `offsetPosition` counts `\r` as a column while `lineColumnOffset` strips it | **Left**: the caret offset comes from the editor's own text, so both sides agree |
 | c92450e | The plan embeds author-machine `file:///mnt/c/...` links | **Left**: it is a planning document, not shipped UI |
 | 5608a42 | README/Ctrl+G wording | **Fixed** in `7854f7b` |
+| 396d7d8 | `--launch --main` synced and launched the primary home; README said `--launch` printed nothing else; launch & missing-app tests were weak/vacuous | **Fixed** (`scripts/sync.sh` forbids `--launch --main` and guards `wslpath`; `README.md` updated; `tests/test_sync.py` asserts exact dev home, refusal of `--launch --main`, and deterministic missing-app failure) |
+| caab3ae | `scripts/sync.sh` `resolve() != path` symlink check false-positived on symlinked parents; no checkout-containment test; `NOTICE` named missing `scripts/build-file-icons.mjs` | **Fixed** (`has_symlink_under` checks only components below `home`, `root` resolved; symlinked-parent & checkout-containment tests added; `NOTICE` updated) |
+| 57a69d8 | Raw Windows `C:\dir\a.ts:4:2` allegedly failed `looksLikeFilePath`; `~/` returned `null`; single-slot `herdr-ade.editorJump` overwrote concurrent jumps | **Partly refuted / Fixed**: `C:\dir\a.ts:4:2` already passed via `isAbsolutePath` (regression test added); `~/` now resolves via `source.home` (local `home()` and cached remote `$HOME` in `link.js`); `herdr-ade.editorJump` is now a per-file map |
+| 87c2062 | `decodeBase64` stripped every `=` via `/[\s=]+/g`, silently decoding truncated payloads | **Fixed** (`decodeBase64` validates length % 4 and trailing `={0,2}` padding; tests added) |
+| 90ee118, d5f569e | `createBranch`/`deleteBranch` lacked option guards; no `--` safety test or rename `from` discard test | **Fixed** (rejects leading-`-` branch/base names, passes `--` to `git branch -d`; added leading-dash `--` safety test and worktree-rename discard test) |
+| 5ddb38e | Review chip ids interpolated raw `/`; orphaned `copyAndClear` strings (plus duplicate `saveFailed` key in `i18n.js`) | **Fixed** (sanitized chip ids, removed `copyAndClear` and duplicate `saveFailed`, added duplicate-key guard in `tests/i18n.test.mjs`) |
+| a5defba | No test for `git status` non-zero throw path; truncated stdout vs over-limit both set `limited: true` | **Test added** in `tests/scmStatus.test.mjs`; `limited: true` shape kept as tested |
+| e2ceeb1 | Empty-file (`""` → 0 chunks) remote save untested; `matches()` recomputed on every render | **Fixed** (memoized `matches()` in `parts/editor.js`; added empty-file remote save test) |
+| 68b8820 | Pin payload untested; working header showed only first space name | **Fixed** (working header lists all unique spaces; `tests/agentsPanel.test.mjs` asserts `terminal.pin` payloads and header spaces) |
+| 77a0155 | `splitRight` untested end-to-end; `tests/i18n.test.mjs` sliced source by literal formatting | **Fixed** (`EditorPart` `splitRight` tested in `tests/mainDispatch.test.mjs`; `tests/i18n.test.mjs` imports `MESSAGES` directly plus duplicate-key scan) |
+| e8f605b | No test covered `parts/activityBar.js` | **Fixed** (added `tests/activityBar.test.mjs` covering tabs, blocked/changes badge colours, clicks, and `refresh`) |
+| 1697e7b | `readChangesCached` sequential reuse and `invalidate` clearing `changes` untested | **Fixed** (extended `tests/repoCache.test.mjs`) |
+| c74b5cd | Nothing asserted palette/key commands resolve to a handler | **Fixed** (added manifest + `keys.json` handler check in `tests/mainDispatch.test.mjs`) |
 
 Performance of the reviews: 19 findings were raised twice or more where two
 reviewers read the same files; the duplicate-rate is worth remembering when

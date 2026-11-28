@@ -110,15 +110,20 @@ function recordEditorTab(tabId, { path, on = null, space = null }) {
 let jumpSequence = 0;
 
 // Asks the editor of a file in a space to move its caret to a 1-based
-// line/column. The shown copy reads this in render.
+// line/column. Pending jumps are keyed per file so two rapid clicks to
+// different files do not overwrite each other before their editors render.
 export function requestEditorJump({ space = null, path, on = null, line, column }) {
   const target = jumpPosition(line, column);
   if (!target) return null;
+  const key = fileKey(path, on);
   const request = {
-    key: fileKey(path, on), space, line: target.line, column: target.column,
+    key, space, line: target.line, column: target.column,
     nonce: `${Date.now()}:${++jumpSequence}`,
   };
-  setShared("herdr-ade.editorJump", request);
+  const current = shared("herdr-ade.editorJump");
+  const jumps = current && typeof current === "object" && !current.nonce ? { ...current } : {};
+  jumps[key] = request;
+  setShared("herdr-ade.editorJump", jumps);
   return request;
 }
 

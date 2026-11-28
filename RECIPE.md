@@ -27,10 +27,10 @@ layout and sets a broken `keys.json` aside.
 
 | Where | What |
 |---|---|
-| Left rail (44 px) | Files, Search, Agents, Changes; badges for changed files and blocked agents. Bottom: panel toggle, diff dialog, settings, right drawer. |
-| Left panel (250 px) | Files tree, project search (`rg`, falling back to `git grep`), the agent fleet, 2code's Changes view. |
+| Left rail (44 px) | Top: Search, Agents (blocked badge). Bottom: left panel toggle, diff dialog, settings, right drawer toggle (changed-files badge). |
+| Left sidebar & panel | Projects / Worktrees sidebar (250 px), plus a collapsible panel (260 px, hidden by default) for Project Search (`rg`, falling back to `git grep`) and the Agents fleet. |
 | Middle | Tab strip: terminals and editable file tabs. `Ctrl+Shift+O` splits the current file beside its terminal. |
-| Right drawer (360 px) | Source Control: Merge Conflicts, Staged Changes, Changes, a commit box for what is staged, and the branch's sync row. `Ctrl+Shift+G` toggles it. |
+| Right drawer (360 px) | Mode bar switching between **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, staged-only commit box, branch sync), and **All Changes** (2code's combined view with inline diff preview). `Ctrl+Shift+G` toggles it. |
 
 ## Keys
 

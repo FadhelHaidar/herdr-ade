@@ -5,7 +5,7 @@
 // "herdr-ade.locale" so every copy redraws when it lands.
 import { shared, setShared, exec, window } from "herdr";
 
-const MESSAGES = {
+export const MESSAGES = {
   en: {
     projects: "Projects",
     noProjects: "No projects yet. Click + to add a folder.",
@@ -110,7 +110,6 @@ const MESSAGES = {
     reviewEmpty: "No comments yet. Select lines in a diff to comment.",
     copied: "Copied to the clipboard",
     close: "Close",
-    copyAndClear: "Copy and Clear",
     copyForAgent: "Copy for Agent",
     discardChanges: "Discard changes to this file",
     discardConfirm: "Discard?",
@@ -143,6 +142,7 @@ const MESSAGES = {
     saveConflict: "The file changed on disk since it was opened; saving would overwrite it.",
     overwrite: "Overwrite",
     sourceControl: "Source Control",
+    allChanges: "All Changes",
     stagedChanges: "Staged Changes",
     unstagedChanges: "Changes",
     mergeConflicts: "Merge Conflicts",
@@ -188,7 +188,6 @@ const MESSAGES = {
     goToLine: "Go to line (12 or 12:5)",
     softWrap: "Soft wrap",
     autoSave: "Auto-save",
-    saveFailed: "Could not save:",
     saveTooLarge: "This file is too large to save across machines.",
     saveUnavailable: "This machine cannot write the file.",
     mdEdit: "Edit",
@@ -317,7 +316,6 @@ const MESSAGES = {
     reviewEmpty: "还没有评论。在 diff 中选中行即可评论。",
     copied: "已复制到剪贴板",
     close: "关闭",
-    copyAndClear: "复制并清空",
     copyForAgent: "复制给 Agent",
     discardChanges: "丢弃该文件的变更",
     discardConfirm: "丢弃？",
@@ -350,6 +348,7 @@ const MESSAGES = {
     saveConflict: "文件在打开后被修改过，保存会覆盖磁盘上的内容。",
     overwrite: "覆盖",
     sourceControl: "源代码管理",
+    allChanges: "全部更改",
     stagedChanges: "已暂存的更改",
     unstagedChanges: "更改",
     mergeConflicts: "合并冲突",
@@ -395,7 +394,6 @@ const MESSAGES = {
     goToLine: "跳到行（12 或 12:5）",
     softWrap: "自动换行",
     autoSave: "自动保存",
-    saveFailed: "保存失败：",
     saveTooLarge: "文件太大，无法跨机器保存。",
     saveUnavailable: "这台机器无法写入该文件。",
     mdEdit: "编辑",

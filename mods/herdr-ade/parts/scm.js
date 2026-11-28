@@ -6,10 +6,11 @@
 //
 // The Changes panel beside it keeps 2code's shape (checkboxes, an inline diff
 // preview, everything against HEAD); this one is the index and the sync.
-import { div } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar } from "gpui-base";
-import { theme, shared, openOverlay } from "herdr";
+import { theme, settings, shared, openOverlay } from "herdr";
 import { t, locale } from "../lib/i18n.js";
+import { fileIcon } from "../lib/fileIcons.js";
 import { readStatus, invalidate, poll } from "../lib/repoCache.js";
 import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, aheadBehind, fetch, pull, push } from "../lib/scm.js";
 import { here, repoOf } from "../lib/git.js";
@@ -208,15 +209,15 @@ export class Scm {
         else if (this.hoverRow === rowKey) { this.hoverRow = null; if (this.confirm === rowKey) this.confirm = null; }
         cx.notify();
       })
-      .child(badge(status, th))
+      .child(image(fileIcon(entry.path, false, false, Boolean(settings().dark))).size(14).flex_none())
       .child(div().flex_none().max_w(150).truncate().text_color(th.foreground).child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(entry.from ? `← ${entry.from}` : dir));
     row.child(glyph(`scm-diff-${rowKey}`, th, "maximize", t("viewDiffRow"), () => this.openDiff(entry)));
-    if (section === "conflict") return row;
-    if (section === "staged") return row.child(glyph(`scm-unstage-${rowKey}`, th, "undo", t("unstageFile"), (_e, cx) => this.unstageEntry(entry, cx)));
-    return row
-      .child(glyph(`scm-stage-${rowKey}`, th, "plus", t("stageFile"), (_e, cx) => this.stageEntry(entry, cx)))
-      .child(discard);
+    if (section === "staged") row.child(glyph(`scm-unstage-${rowKey}`, th, "undo", t("unstageFile"), (_e, cx) => this.unstageEntry(entry, cx)));
+    else if (section !== "conflict") {
+      row.child(glyph(`scm-stage-${rowKey}`, th, "plus", t("stageFile"), (_e, cx) => this.stageEntry(entry, cx))).child(discard);
+    }
+    return row.child(badge(status, th));
   }
 
   field(id, focused, child) {

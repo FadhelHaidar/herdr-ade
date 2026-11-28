@@ -24,8 +24,9 @@ import { Scm } from "./parts/scm.js";
 import { Search } from "./parts/search.js";
 import { Agents } from "./parts/agents.js";
 import { ActivityBar } from "./parts/activityBar.js";
+import { DrawerTabs } from "./parts/drawerTabs.js";
 
-const PARTS = {
+export const PARTS = {
   header: SidebarHeader,
   sidebar: Sidebar,
   topbar: Topbar,
@@ -52,11 +53,12 @@ const PARTS = {
   search: Search,
   agents: Agents,
   activityBar: ActivityBar,
+  drawerTabs: DrawerTabs,
 };
 
 // Commands a panel tab owns: pressing the key (or picking the palette entry) from
 // anywhere shows that tab. A part that is not shown cannot receive nextCommand().
-const TAB_COMMANDS = { search: "search", agents: "agents" };
+export const TAB_COMMANDS = { search: "search", agents: "agents" };
 let commandSeq = 0;
 
 class Missing {
@@ -83,6 +85,7 @@ export default class HerdrAde extends View {
         if (this.part.constructor.COMMANDS?.includes(name)) {
           this.part.command?.(name, cx);
         } else if (TAB_COMMANDS[name]) {
+          run("layout.show", { id: "panel" });
           run("layout.select", { stack: "panel", child: TAB_COMMANDS[name] });
           setShared("herdr-ade.command", { name, nonce: `${Date.now()}:${++commandSeq}` });
         }

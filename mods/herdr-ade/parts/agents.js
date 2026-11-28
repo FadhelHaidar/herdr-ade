@@ -24,7 +24,10 @@ export class Agents {
 
   // The key brings the panel forward; there is nothing to type into.
   command(name, _cx) {
-    if (name === "agents") run("layout.select", { stack: "panel", child: "agents" });
+    if (name === "agents") {
+      run("layout.show", { id: "panel" });
+      run("layout.select", { stack: "panel", child: "agents" });
+    }
   }
 
   init() {
@@ -60,13 +63,13 @@ export class Agents {
   }
 
   groupHeader(group, th) {
-    const first = group.agents[0];
+    const spaces = [...new Set(group.agents.map((a) => a.space_name).filter(Boolean))].join(", ");
     return h_flex().h(26).flex_none().px(10).gap(6).items_center()
       .when(Boolean(dot(group.status, th)), (el) => el.child(dot(group.status, th)))
       .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(th.dim)
         .child(`${t(STATUS_LABEL[group.status] ?? "statusIdle")} · ${group.agents.length}`))
       .when(group.status === "blocked", (el) => el.child(div().flex_none().text_size(10.5).text_color(th.blocked).child(t("needsYou"))))
-      .when(group.status === "working", (el) => el.child(div().flex_none().text_size(10.5).text_color(th.dim).child(first.space_name ?? "")));
+      .when(group.status === "working" && Boolean(spaces), (el) => el.child(div().flex_none().text_size(10.5).text_color(th.dim).child(spaces)));
   }
 
   agentRow(agent, th) {

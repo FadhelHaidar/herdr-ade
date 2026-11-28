@@ -1,13 +1,13 @@
-// The herdr-ade top bar: the side-panel switch (Files / Git with +/- stats), the
-// project (click: open its folder) and branch (click: switch branch) in the
-// middle, then the pull request, "Open in…" and the project's settings.
+// The herdr-ade top bar: the project (click: open its folder) and branch
+// (click: switch branch) in the middle, then the pull request, "Open in…",
+// the project's settings, and native window controls.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { run, theme, layout, shared, openOverlay, exec, window, settings } from "herdr";
 import { savedProjects, projectName } from "../lib/projects.js";
 import { t } from "../lib/i18n.js";
 import { repoOf, here } from "../lib/git.js";
-import { readDiffStat, poll } from "../lib/repoCache.js";
+import { poll } from "../lib/repoCache.js";
 import { reveal } from "../lib/os.js";
 import { icon, stop, find } from "../lib/ui.js";
 
@@ -15,7 +15,6 @@ const PR_EVERY = 60_000;
 
 export class Topbar {
   init(_props, cx) {
-    this.stats = { add: 0, del: 0 };
     this.repo = null;
     this.prs = {}; // "root:branch" -> { pr, at }
     this.refresh(cx);
@@ -36,13 +35,8 @@ export class Topbar {
     cx.spawn(async (cx) => {
       try {
         const repo = await repoOf(cwd, on);
-        let stats = { add: 0, del: 0 };
-        if (repo) {
-          // Shared with the Changes panel and the Explorer: one scan, not four.
-          stats = await readDiffStat(repo.top, on).catch(() => stats);
-          await this.pullRequest(repo.top, branch, on);
-        }
-        this.repo = repo; this.stats = stats; this.key = key;
+        if (repo) await this.pullRequest(repo.top, branch, on);
+        this.repo = repo; this.key = key;
       } catch {}
       finally { this.busy = false; cx.notify(); }
     });
@@ -57,20 +51,6 @@ export class Topbar {
     const r = await exec("gh", ["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,state,isDraft,url"], { cwd: root, on, timeout: 20_000 }).catch(() => null);
     if (r?.code !== 0) return;
     try { this.prs[id].pr = JSON.parse(r.stdout)[0] ?? null; } catch {}
-  }
-
-  mode(id, th, child) {
-    const panel = find(layout(), "panel");
-    const active = panel && !panel.hidden && panel.active === id;
-    return h_flex().id(`mode-${id}`).h(26).px(8).gap(5).items_center().rounded(6).cursor_pointer()
-      .bg(active ? th.background : th.raised).text_color(active ? th.foreground : th.dim)
-      .when(active, (el) => el.shadow_sm())
-      .hover((s) => s.text_color(th.foreground)).on_mouse_down("left", stop)
-      .on_click(() => {
-        if (active) run("layout.hide", { id: "panel" });
-        else { run("layout.select", { stack: "panel", child: id }); run("layout.show", { id: "panel" }); }
-      })
-      .child(child);
   }
 
   prChip(pr, th) {
@@ -94,7 +74,6 @@ export class Topbar {
     const repo = current ? this.repo : null;
     const saved = repo ? savedProjects().find((p) => p.path === repo.main && (p.machine ?? null) === (on ?? null)) : null;
     const name = repo ? projectName(saved ?? { path: repo.main }) : space?.name ?? "";
-    const stats = current ? this.stats : { add: 0, del: 0 };
     const pr = repo && branch ? this.prs[`${on ?? ""}:${repo.top}:${branch}`]?.pr : null;
     // macOS draws its window buttons at the layout's traffic_lights over this
     // bar when the sidebar is hidden or narrower than they are (as Herdr's own
@@ -119,12 +98,6 @@ export class Topbar {
         .text_color(th.dim).hover((s) => s.bg(th.hover)).on_mouse_down("left", stop)
         .on_click(() => (sidebar?.hidden ? run("layout.show", { id: "sidebar" }) : run("layout.resize", { id: "sidebar", px: 250 })))
         .child(icon("sidebar", 15))))
-      .child(h_flex().p(3).gap(2).rounded(8).bg(th.raised)
-        .child(this.mode("files", th, icon("folder", 14)))
-        .child(this.mode("changes", th, h_flex().gap(5).items_center()
-          .child(icon("git-branch", 14))
-          .child(div().text_size(11.5).text_color(th.ansi2).child(`+${stats.add}`))
-          .child(div().text_size(11.5).text_color(th.ansi1).child(`-${stats.del}`)))))
       .child(h_flex().flex_1().min_w(0).justify_center().gap(8).items_center()
         .child(div().id("project-name").font_semibold().text_size(14).text_color(th.foreground).truncate().rounded(5).px(4)
           .when(Boolean(repo && !on), (el) => el.cursor_pointer().hover((s) => s.bg(th.hover)).tooltip(repo.top).on_mouse_down("left", stop).on_click(() => reveal(repo.top)))

@@ -108,6 +108,20 @@ test("a remote save splits the base64 into argv-sized chunks", posix, async (t) 
   assert.ok(args.slice(3).every((chunk) => chunk.length <= 60_000));
 });
 
+test("a remote save can write an empty file (zero base64 chunks)", posix, async (t) => {
+  const root = await fixture(t), path = join(root, "empty.txt");
+  await writeFile(path, "something\n");
+  useHost();
+
+  assert.deepEqual(payloadChunks(""), []);
+  assert.equal(await saveText(path, "", "something\n", "wsl"), null);
+  assert.equal(await readFile(path, "utf8"), "");
+
+  const fresh = join(root, "fresh-empty.txt");
+  assert.equal(await saveText(fresh, "", null, "wsl"), null);
+  assert.equal(await readFile(fresh, "utf8"), "");
+});
+
 test("a remote save past the size limit asks for nothing", async () => {
   const calls = useHost();
   await assert.rejects(saveText("/tmp/never.txt", "x".repeat(MAX_REMOTE_BYTES + 1), null, "wsl"), { kind: "tooLarge" });
@@ -178,6 +192,9 @@ test("the base64 decoder undoes the encoder byte for byte", () => {
     assert.deepEqual([...decodeBase64(encoded.replace(/(.{4})/g, "$1\n"))], bytes);
   }
   assert.throws(() => decodeBase64("not base64!"), /not base64/);
+  for (const broken of ["Q", "QQ", "QQ=", "QQ=A", "QQ===", "===A"]) {
+    assert.throws(() => decodeBase64(broken), /not base64/, `should reject ${JSON.stringify(broken)}`);
+  }
 });
 
 test("bytes come from another machine as base64", async () => {
@@ -199,6 +216,8 @@ test("an unreadable or oversized image is simply null", async () => {
   assert.equal(await readBytes("/repo/missing.png", "wsl"), null);
   useHost({ exec: async () => result(0, "x".repeat(8 * 1024 * 1024)) });
   assert.equal(await readBytes("/repo/huge.png", "wsl"), null);
+  useHost({ exec: async () => result(0, "QQ=") });
+  assert.equal(await readBytes("/repo/truncated.png", "wsl"), null);
   useHost();
   assert.equal(await readBytes("/nonexistent/here.png"), null);
 });

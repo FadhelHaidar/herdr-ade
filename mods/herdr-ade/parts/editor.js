@@ -224,7 +224,12 @@ export class EditorPart {
 
   matches() {
     if (!this.find || this.find.mode !== "find" || !this.state) return [];
-    return findMatches(this.state.value(), this.find.input.value());
+    const text = this.state.value(), query = this.find.input.value();
+    if (this.find.cachedText === text && this.find.cachedQuery === query) return this.find.cached;
+    this.find.cachedText = text;
+    this.find.cachedQuery = query;
+    this.find.cached = findMatches(text, query);
+    return this.find.cached;
   }
 
   step(dir, cx) {
@@ -269,7 +274,8 @@ export class EditorPart {
   // no scroll-to-line call, so the caret moves there and takes the keyboard;
   // the caret's own reveal is what brings a long line into view.
   takeJump(cx) {
-    const req = shared("herdr-ade.editorJump");
+    const jumps = shared("herdr-ade.editorJump");
+    const req = jumps?.[this.key] ?? (jumps?.key === this.key ? jumps : null);
     if (req && req.key === this.key && req.nonce !== this.jumpNonce
       && (req.space == null || this.space == null || req.space === this.space)) {
       this.jumpNonce = req.nonce;
@@ -293,7 +299,14 @@ export class EditorPart {
           this.state.focus();
         }
       }
-      if (shared("herdr-ade.editorJump")?.nonce === this.jumpNonce) setShared("herdr-ade.editorJump", null);
+      const current = shared("herdr-ade.editorJump");
+      if (current?.[this.key]?.nonce === this.jumpNonce) {
+        const next = { ...current };
+        delete next[this.key];
+        setShared("herdr-ade.editorJump", Object.keys(next).length ? next : null);
+      } else if (current?.nonce === this.jumpNonce) {
+        setShared("herdr-ade.editorJump", null);
+      }
       cx.notify();
     });
   }
@@ -331,7 +344,9 @@ export class EditorPart {
       button("overwrite", th, t("overwrite"), (_e, cx) => cx.spawn(async (cx) => {
         this.saved = await readText(this.path, this.on).catch(() => null); this.banner = null; this.save(cx);
       }), { primary: true })]);
-    return row(`${t("saveFailed")} ${b.text ?? ""}`.trim(), [
+    const detail = b.text ?? "";
+    const msg = detail ? t("saveFailed", { error: detail }) : t("saveFailed", { error: "" }).replace(/[:：]\s*$/, "");
+    return row(msg, [
       button("save-dismiss", th, t("close"), (_e, cx) => { this.banner = null; cx.notify(); })]);
   }
 

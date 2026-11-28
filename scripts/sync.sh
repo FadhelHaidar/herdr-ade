@@ -14,12 +14,14 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 
-root = Path(sys.argv[1])
+root = Path(sys.argv[1]).resolve()
 parser = argparse.ArgumentParser(prog="sync.sh", description="Deploy Herdr ADE to a detached app home.")
 parser.add_argument("--main", action="store_true", help="deploy to the primary Herdr app home instead")
-parser.add_argument("--launch", action="store_true", help="start that app home in its own window once synced")
+parser.add_argument("--launch", action="store_true", help="start the detached dev app home in its own window once synced")
 args = parser.parse_args(sys.argv[2:])
-wsl = "microsoft" in platform.release().lower()
+if args.main and args.launch:
+    parser.error("--launch cannot be used with --main; launch the primary app directly")
+wsl = "microsoft" in platform.release().lower() and bool(shutil.which("wslpath"))
 windows = wsl or os.name == "nt"
 exe = shutil.which("herdr-app.exe") if windows else None
 
@@ -89,8 +91,17 @@ assets = [p for p in sorted(mod.rglob("*")) if p.is_file()
 assets += sorted((root / "themes").glob("herdr-ade-*.json"))
 assets += [root / "layouts/herdr-ade.png", root / "layouts/herdr-ade.json"]
 keys = home / "keys.json"
+def has_symlink_under(base, target):
+    cur = target
+    while cur != base and base in cur.parents:
+        if cur.is_symlink():
+            return True
+        cur = cur.parent
+    return False
+
+
 for path in [*(home / p.relative_to(root) for p in assets), keys]:
-    if path.resolve() != path or (path.exists() and not path.is_file()):
+    if has_symlink_under(home, path) or (path.exists() and not path.is_file()):
         parser.error(f"refusing to replace a symlink or non-file: {path}")
 
 previous = keys.read_bytes() if keys.exists() else None

@@ -240,9 +240,31 @@ test("branches are created from here and deleted when merged", posix, async (t) 
   await createBranch(repo.root, null, "feature/one");
   assert.equal((await repo.ok("rev-parse", "--abbrev-ref", "HEAD")).stdout.trim(), "feature/one");
   await assert.rejects(createBranch(repo.root, null, "  "), /name/);
+  await assert.rejects(createBranch(repo.root, null, "-D"), /name/);
+  await assert.rejects(createBranch(repo.root, null, "feature/two", "--force"), /base/);
   await repo.ok("switch", "-q", "main");
+  await assert.rejects(deleteBranch(repo.root, null, "-D"), /name/);
   await deleteBranch(repo.root, null, "feature/one");
   assert.ok(!(await repo.ok("branch", "--format=%(refname:short)")).stdout.includes("feature/one"));
+});
+
+test("leading-dash filenames stay data behind -- in stage, diff, unstage, and discard", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("-dash.txt", "one\n");
+  await repo.ok("add", "--", "-dash.txt");
+  await repo.ok("commit", "-qm", "base");
+  await repo.write("-dash.txt", "two\n");
+  useHost();
+
+  const wtDiff = await fileDiff(repo.root, null, { path: "-dash.txt", status: "M" });
+  assert.ok(wtDiff.lines.includes("+two"), wtDiff.lines.join("\n"));
+  await stage(repo.root, null, ["-dash.txt"]);
+  assert.deepEqual(await repo.status(), ["M  -dash.txt"]);
+  await unstage(repo.root, null, ["-dash.txt"]);
+  assert.deepEqual(await repo.status(), [" M -dash.txt"]);
+  await discardWorktree(repo.root, null, { path: "-dash.txt", status: "M" });
+  assert.deepEqual(await repo.status(), []);
+  assert.equal(await readFile(join(repo.root, "-dash.txt"), "utf8"), "one\n");
 });
 
 test("discarding a row keeps what is already staged", posix, async (t) => {
@@ -262,6 +284,23 @@ test("discarding a row keeps what is already staged", posix, async (t) => {
   await discardWorktree(repo.root, null, { path: "scratch.txt", status: "?" });
   assert.deepEqual(await repo.status(), ["M  a.txt"]);
   assert.equal(await readFile(join(repo.root, "scratch.txt"), "utf8").catch(() => null), null);
+});
+
+test("discarding a renamed entry passes both paths to restore", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("orig.txt", "hello\nworld\nline3\nline4\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  // Worktree rename: move without staging, then intent-to-add so git reports ` R`.
+  await rm(join(repo.root, "orig.txt"));
+  await repo.write("moved.txt", "hello\nworld\nline3\nline4\n");
+  await repo.ok("add", "-N", "moved.txt");
+  const calls = useHost();
+
+  await discardWorktree(repo.root, null, { path: "moved.txt", from: "orig.txt", status: "R" });
+  const restore = calls.exec.find(([, args]) => args.includes("restore"));
+  assert.ok(restore, "git restore ran");
+  assert.deepEqual(restore[1].slice(restore[1].indexOf("--") + 1), ["orig.txt", "moved.txt"]);
+  assert.equal(await readFile(join(repo.root, "orig.txt"), "utf8"), "hello\nworld\nline3\nline4\n");
 });
 
 test("review notes go to the agent's own terminal", async () => {

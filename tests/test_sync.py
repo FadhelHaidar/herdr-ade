@@ -1,8 +1,11 @@
 import json
 import os
 from pathlib import Path
+import platform
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,6 +88,35 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(list(target.iterdir()), [])
         self.assertFalse((self.dev / "mods").exists())
 
+    def test_refuses_checkout_containment(self):
+        for bad in (ROOT, ROOT / "nested-dev-home"):
+            run = self.sync(home=bad, succeed=False)
+            self.assertIn("outside the source checkout", run.stderr)
+            self.assertFalse((ROOT / "nested-dev-home").exists())
+
+    def test_allows_symlinked_parent_above_home(self):
+        alias_dir = TemporaryDirectory(prefix="ade alias ")
+        self.addCleanup(alias_dir.cleanup)
+        link = Path(alias_dir.name) / "profile-link"
+        link.symlink_to(self.user, target_is_directory=True)
+        dev_via_link = link / ".config/herdr-app-dev"
+        self.sync(home=dev_via_link)
+        self.assertTrue((self.dev / "mods/herdr-ade/main.js").is_file())
+
+    def test_launch_refuses_main(self):
+        self.primary.mkdir(parents=True)
+        stub = self.user / "app stub"
+        marker = self.user / "ran.txt"
+        stub.write_text('#!/bin/sh\necho ran > "$ADE_MARKER"\n')
+        stub.chmod(0o755)
+        env = {**self.env, "HERDR_APP_EXE": str(stub), "ADE_MARKER": str(marker)}
+        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--launch", "--main"], env=env,
+                             capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("--launch cannot be used with --main", run.stderr)
+        self.assertFalse(marker.exists())
+        self.assertEqual(list(self.primary.iterdir()), [])
+
     def test_launch_starts_one_window_on_that_app_home(self):
         # The stub stands in for herdr-app: what matters is the environment the
         # window gets, since that is what separates it from the daily one.
@@ -101,19 +133,32 @@ class SyncTest(unittest.TestCase):
         for _ in range(50):
             if report.exists() and report.read_text().strip():
                 break
-            import time
             time.sleep(0.1)
-        home, wslenv = report.read_text().splitlines()
-        self.assertTrue(home, "the window got an app home")
-        self.assertIn("HERDR_APP_HOME", wslenv.split(":"))
+        lines = report.read_text().splitlines()
+        home = lines[0]
+        wslenv = lines[1] if len(lines) > 1 else ""
+        wsl = "microsoft" in platform.release().lower() and bool(shutil.which("wslpath"))
+        expected = (
+            subprocess.check_output(["wslpath", "-w", str(self.dev.resolve())], text=True).strip()
+            if wsl else str(self.dev.resolve())
+        )
+        self.assertEqual(home, expected)
+        if wsl:
+            self.assertIn("HERDR_APP_HOME", wslenv.split(":"))
 
     def test_launch_without_an_app_says_which_variable_to_set(self):
-        env = {**self.env, "PATH": "/usr/bin:/bin"}
+        # Provide a minimal PATH that has sh/python3 (and wslpath if present)
+        # so herdr-app is guaranteed absent even if installed on the host.
+        minimal = self.user / "bin"
+        minimal.mkdir()
+        for tool in ("sh", "dirname", "python3", "wslpath"):
+            found = shutil.which(tool)
+            if found:
+                (minimal / tool).symlink_to(found)
+        env = {**self.env, "PATH": str(minimal)}
         env.pop("HERDR_APP_EXE", None)
         run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--launch"], env=env,
                              capture_output=True, text=True, timeout=20)
-        if run.returncode == 0:
-            self.assertIn("Launched", run.stdout)
-        else:
-            self.assertIn("HERDR_APP_EXE", run.stderr)
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("HERDR_APP_EXE", run.stderr)
 

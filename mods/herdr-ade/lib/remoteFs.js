@@ -110,9 +110,12 @@ const B64_INDEX = (() => {
   return index;
 })();
 
-/** The bytes a standard base64 string carries; padding and line breaks allowed. */
+/** The bytes a standard base64 string carries; line breaks allowed, padding validated. */
 export function decodeBase64(text) {
-  const clean = String(text ?? "").replace(/[\s=]+/g, "");
+  const raw = String(text ?? "").replace(/\s+/g, "");
+  if (!raw.length) return new Uint8Array(0);
+  if (raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw)) throw new Error("not base64");
+  const clean = raw.replace(/=+$/, "");
   const bytes = [];
   let bits = 0, value = 0;
   for (const char of clean) {

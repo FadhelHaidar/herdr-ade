@@ -113,23 +113,14 @@
             {
               "id": "panel",
               "type": "stack",
-              "active": "files",
+              "active": "search",
+              "hidden": true,
               "size": {
                 "px": 260
               },
               "min": 180,
               "max": 560,
               "children": [
-                {
-                  "id": "files",
-                  "type": "block",
-                  "content": {
-                    "mod": "herdr-ade",
-                    "props": {
-                      "part": "files"
-                    }
-                  }
-                },
                 {
                   "id": "search",
                   "type": "block",
@@ -147,16 +138,6 @@
                     "mod": "herdr-ade",
                     "props": {
                       "part": "agents"
-                    }
-                  }
-                },
-                {
-                  "id": "changes",
-                  "type": "block",
-                  "content": {
-                    "mod": "herdr-ade",
-                    "props": {
-                      "part": "changes"
                     }
                   }
                 }
@@ -218,14 +199,54 @@
       "background": "chrome",
       "children": [
         {
-          "id": "drawer-body",
+          "id": "drawer-header",
           "type": "block",
+          "size": {
+            "px": 36
+          },
           "content": {
             "mod": "herdr-ade",
             "props": {
-              "part": "scm"
+              "part": "drawerTabs"
             }
           }
+        },
+        {
+          "id": "drawer-stack",
+          "type": "stack",
+          "active": "scm",
+          "children": [
+            {
+              "id": "files",
+              "type": "block",
+              "content": {
+                "mod": "herdr-ade",
+                "props": {
+                  "part": "files"
+                }
+              }
+            },
+            {
+              "id": "scm",
+              "type": "block",
+              "content": {
+                "mod": "herdr-ade",
+                "props": {
+                  "part": "scm"
+                }
+              }
+            },
+            {
+              "id": "changes",
+              "type": "block",
+              "content": {
+                "mod": "herdr-ade",
+                "props": {
+                  "part": "changes"
+                }
+              }
+            }
+          ]
         }
       ]
     }

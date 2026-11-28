@@ -112,12 +112,16 @@ export async function push(root, on, upstream = null) {
 
 export async function createBranch(root, on, name, base = null) {
   const branch = String(name ?? "").trim();
-  if (!branch) throw new Error("a branch needs a name");
-  ok(await run(root, on, ["switch", "-c", branch, ...(base ? [base] : [])]));
+  if (!branch || branch.startsWith("-")) throw new Error("a branch needs a valid name");
+  const start = base == null ? "" : String(base).trim();
+  if (start.startsWith("-")) throw new Error("invalid base branch");
+  ok(await run(root, on, ["switch", "-c", branch, ...(start ? [start] : [])]));
 }
 
 export async function deleteBranch(root, on, name) {
-  ok(await run(root, on, ["branch", "-d", String(name ?? "").trim()]));
+  const branch = String(name ?? "").trim();
+  if (!branch || branch.startsWith("-")) throw new Error("a branch needs a valid name");
+  ok(await run(root, on, ["branch", "-d", "--", branch]));
 }
 
 /**
