@@ -2,11 +2,40 @@
   "place": "none",
   "title": "Herdr ADE",
   "focusable": true,
-  "link_handlers": [{ "kind": "file", "pattern": ".+" }],
+  "link_handlers": [
+    {
+      "kind": "file",
+      "pattern": ".+"
+    }
+  ],
   "palette": [
-    { "title": "Herdr ADE: Find File", "command": "herdr-ade.find", "words": "file open quick" },
-    { "title": "Herdr ADE: Project Search", "command": "herdr-ade.search", "words": "rg grep text" },
-    { "title": "Herdr ADE: Git Diff & Review", "command": "herdr-ade.diff", "words": "changes review commit" },
-    { "title": "Herdr ADE: Agents", "command": "herdr-ade.agents", "words": "fleet blocked working" }
+    {
+      "title": "Herdr ADE: Find File",
+      "command": "herdr-ade.find",
+      "words": "file open quick"
+    },
+    {
+      "title": "Herdr ADE: Project Search",
+      "command": "herdr-ade.search",
+      "words": "rg grep text"
+    },
+    {
+      "title": "Herdr ADE: Git Diff & Review",
+      "command": "herdr-ade.diff",
+      "words": "changes review commit"
+    },
+    {
+      "title": "Herdr ADE: Agents",
+      "command": "herdr-ade.agents",
+      "words": "fleet blocked working"
+    },
+    {
+      "title": "Herdr ADE: Source Control",
+      "command": "layout.show",
+      "args": {
+        "id": "drawer"
+      },
+      "words": "git index stage commit"
+    }
   ]
 }

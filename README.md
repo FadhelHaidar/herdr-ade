@@ -185,8 +185,11 @@ a failed save.
 - One scan: `lib/repoCache.js` owns `git status` and `--numstat`, at the agent-aware
   pace. A new panel asks it instead of spawning git.
 - `Commit` is staged-only; stage-all stays an explicit button.
-- Shortcuts: `Ctrl+Shift+G` is the drawer, `Ctrl+Shift+D` the diff. Don't rebind
-  `Ctrl+G` in a terminal context (it is the diff there), and leave the terminals'
-  reserved keys alone.
+- Shortcuts: `Ctrl+Shift+G` is the drawer, `Ctrl+Shift+D` the diff; `Ctrl+G` is the
+  diff in a terminal and go-to-line in the editor, which is why the dialog also has
+  its own key. Leave the terminals' reserved keys alone.
+- A panel's key or palette entry shows that panel's tab first (`main.js`
+  `TAB_COMMANDS`), because a part that is not on screen never receives
+  `nextCommand()`.
 - The reviewer lane: one commit per phase, tests and `herdr-app check` before the
   commit, then an independent review of the diff.

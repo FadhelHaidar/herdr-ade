@@ -43,8 +43,11 @@ layout and sets a broken `keys.json` aside.
 | `Ctrl+Shift+F` | project search |
 | `Ctrl+Shift+A` | agents |
 | `Ctrl+Shift+G` | right drawer (Source Control) |
-| `Ctrl+Shift+D`, `Ctrl+G` | diff dialog (select lines → review comments → send to an agent) |
+| `Ctrl+Shift+D` | diff dialog (select lines → review comments → send to an agent) |
 | `Ctrl+Shift+L` | switch layout |
+
+In a terminal `Ctrl+G` also opens the diff dialog; in the editor the same key goes
+to a line, so the dialog has its own `Ctrl+Shift+D`.
 
 macOS uses `Cmd` where `Ctrl` is written.
 

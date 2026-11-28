@@ -18,6 +18,7 @@ const proxy = (n) => new Proxy({}, {
   },
 });
 export const nodeOf = (el) => (el ? el.__node : undefined);
+export class View { init() {} render() { return div(); } close() {} }
 export const div = () => proxy(node("div"));
 export const svg = () => proxy(node("svg"));
 export const image = () => proxy(node("image"));
@@ -36,6 +37,8 @@ export const h_flex = () => div();
 export const Input = { new: () => div() };
 export const Textarea = { new: () => div() };
 export const Scrollbar = { vertical: () => div() };
+export const ScrollHandle = { new: () => ({ scroll_to: () => null, offset: () => 0 }) };
+export const EditorState = { new: () => ({ value: () => "", on: () => true, set_value() {}, set_selected_range() {}, selected_range: () => ({ start: 0, end: 0 }), focus() {}, blur() {}, set_soft_wrap() {}, release() {} }) };
 export const v_virtual_list = () => div();
 export const Editor = { new: () => div() };
 export const TextView = { markdown: () => div() };
@@ -83,8 +86,10 @@ export const playSound = call("playSound", () => null);
 export const setAgentOrder = call("setAgentOrder", () => null);
 export const terminals = call("terminals", () => []);
 export const home = call("home", () => "/tmp");
-export const checking = call("checking", () => true);
+export const checking = call("checking", () => false);
 export const notify = call("notify", () => "toast");
+export const nextCommand = call("nextCommand", () => new Promise(() => {}));
+export const localStorage = { getItem: () => null, setItem: () => null, removeItem: () => null };
 `;
 
 const data = (source) => "data:text/javascript," + encodeURIComponent(source);

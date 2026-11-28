@@ -2,7 +2,7 @@
 // another mod's folder, so everything that shares code (i18n, git, herdr-ade.json)
 // lives here and the layout picks a part with `props.part`.
 import { View, div } from "gpui-kit";
-import { props, nextCommand } from "herdr";
+import { props, nextCommand, run, setShared, checking } from "herdr";
 import { Sidebar, SidebarHeader } from "./parts/sidebar.js";
 import { Topbar } from "./parts/topbar.js";
 import { Tabs } from "./parts/tabs.js";
@@ -54,6 +54,11 @@ const PARTS = {
   activityBar: ActivityBar,
 };
 
+// Commands a panel tab owns: pressing the key (or picking the palette entry) from
+// anywhere shows that tab. A part that is not shown cannot receive nextCommand().
+const TAB_COMMANDS = { search: "search", agents: "agents" };
+let commandSeq = 0;
+
 class Missing {
   constructor(name) { this.name = name; }
   render() { return div().p(8).child(`herdr-ade: unknown part "${this.name}"`); }
@@ -65,12 +70,22 @@ export default class HerdrAde extends View {
     const Part = PARTS[p.part];
     this.part = Part ? new Part() : new Missing(p.part);
     this.part.init?.(p, cx);
-    // Key commands ("herdr-ade.<name>" in keys.json) reach the shown copies; each
-    // part handles the ones it knows (see COMMANDS in its class).
-    if (this.part.command) cx.spawn(async (cx) => {
+    // Key commands ("herdr-ade.<name>" in keys.json) reach every shown copy; a
+    // part handles the ones it knows (COMMANDS in its class). A command that
+    // belongs to a panel on another tab is never delivered with that panel hidden,
+    // so this shows the tab and hands the command over instead. The loop runs for
+    // parts without commands too, or those keys would reach nobody.
+    // `check` loads the mod once and throws it away; a loop awaiting the next key
+    // would be a stranded task and would report as one.
+    if (cx.spawn && !checking()) cx.spawn(async (cx) => {
       for (;;) {
         const name = await nextCommand();
-        if (this.part.constructor.COMMANDS?.includes(name)) this.part.command(name, cx);
+        if (this.part.constructor.COMMANDS?.includes(name)) {
+          this.part.command?.(name, cx);
+        } else if (TAB_COMMANDS[name]) {
+          run("layout.select", { stack: "panel", child: TAB_COMMANDS[name] });
+          setShared("herdr-ade.command", { name, nonce: `${Date.now()}:${++commandSeq}` });
+        }
       }
     });
   }

@@ -95,9 +95,19 @@ export class Search {
       .child(div().flex_1().min_w(0).truncate().font_family(settings().font_family ?? "JetBrains Mono").text_size(11.5).child(hit.text.trim() || " "));
   }
 
+  // A key or palette entry that named this panel selected its tab; its command
+  // arrives here, after the tab is shown, because a hidden part hears nothing.
+  takeCommand(cx) {
+    const pending = shared("herdr-ade.command");
+    if (!pending || pending.name !== "search" || pending.nonce === this.command) return;
+    this.command = pending.nonce;
+    cx.timer.after(40, (cx) => { this.input.focus(); cx.notify(); });
+  }
+
   render(cx) {
     const th = theme(), dark = Boolean(settings().dark);
     shared("herdr-ade.locale");
+    this.takeCommand(cx);
     if (locale() !== this.inputLocale) this.makeInput();
     const files = this.groups.length, query = this.query.trim();
     const rows = this.groups.flatMap((group) => {
