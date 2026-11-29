@@ -1,6 +1,4 @@
-// Mode switcher at the top of the right drawer: Files, Source Control (index),
-// and All Changes (2code's combined view against HEAD). One drawer, one place
-// for the checkout and Git, never duplicated beside the left panel.
+// Mode switcher at the top of the right panel: Files, Source Control, and Search.
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run, shared, theme } from "herdr";
@@ -10,7 +8,7 @@ import { find, icon } from "../lib/ui.js";
 const MODES = [
   ["files", "folder", "files"],
   ["scm", "git-commit", "sourceControl"],
-  ["changes", "git-compare", "allChanges"],
+  ["search", "search", "search"],
 ];
 
 export class DrawerTabs {
@@ -19,13 +17,13 @@ export class DrawerTabs {
   }
 
   active() {
-    return find(layout(), "drawer-stack")?.active ?? this.fallback;
+    return find(layout(), "panel-body")?.active ?? this.fallback;
   }
 
   select(child) {
     this.fallback = child;
-    run("layout.show", { id: "drawer" });
-    run("layout.select", { stack: "drawer-stack", child });
+    run("layout.show", { id: "panel" });
+    run("layout.select", { stack: "panel-body", child });
   }
 
   render() {
@@ -47,7 +45,7 @@ export class DrawerTabs {
         })))
       .child(div().id("drawer-close").size(24).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
         .text_color(th.dim).hover((s) => s.bg(th.hover).text_color(th.foreground)).tooltip(t("close"))
-        .on_click(() => run("layout.hide", { id: "drawer" }))
+        .on_click(() => run("layout.hide", { id: "panel" }))
         .child(icon("x", 13)));
   }
 }

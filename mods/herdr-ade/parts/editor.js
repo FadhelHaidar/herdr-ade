@@ -12,16 +12,19 @@ import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit } from "../lib/editor.js";
-import { cacheImage, isImage, imageSize, fit } from "../lib/images.js";
+import { cacheImage, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
 
-const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", htm: "html", zsh: "bash", sh: "bash", yml: "yaml", py: "python", rb: "ruby", rs: "rust", md: "markdown", mdx: "markdown" };
+const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", htm: "html", svg: "html", xml: "html", zsh: "bash", sh: "bash", yml: "yaml", py: "python", rb: "ruby", rs: "rust", md: "markdown", mdx: "markdown" };
 const MARKDOWN = /\.(md|mdx|markdown)$/i;
 const AUTOSAVE_KEY = "herdr-ade.autoSave";
 const WRAP_KEY = "herdr-ade.softWrap";
+const IMG_BG_KEY = "herdr-ade.imgBg";
+const SVG_MODE_KEY = "herdr-ade.svgMode";
 const AUTOSAVE_MS = 800;
+const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
 
 // A small icon toggle for the editor's own toolbar.
@@ -65,8 +68,12 @@ export class EditorPart {
   init(p, cx) {
     this.path = p.path; this.on = p.on ?? null; this.root = p.root ?? null; this.space = p.space ?? null;
     this.key = fileKey(this.path, this.on); this.id = hash(this.key);
-    this.kind = "loading"; // text | markdown | image | binary | missing | error
-    this.mode = localStorage.getItem("mdMode") ?? "split";
+    this.kind = "loading"; // text | markdown | svg | image | binary | missing | error
+    this.mode = isSvg(this.path) ? (localStorage.getItem(SVG_MODE_KEY) ?? "preview") : (localStorage.getItem("mdMode") ?? "split");
+    this.imgBg = localStorage.getItem(IMG_BG_KEY) ?? "canvas"; // canvas | dark | light
+    this.zoom = null; // null = Fit, else multiplier
+    this.imgGen = 0;
+    this.svgPreviewTask = null;
     this.readonly = p.readonly === true;
     this.autoSave = localStorage.getItem(AUTOSAVE_KEY) === "on";
     this.wrap = localStorage.getItem(WRAP_KEY) === "on";
@@ -80,12 +87,35 @@ export class EditorPart {
     if (this.space) adoptEditorTab(cx, { space: this.space, path: this.path, on: this.on });
   }
 
+  async writeSvgCache(text) {
+    const rel = `mods/herdr-ade/.cache/view/${this.id}-${++this.imgGen}.svg`;
+    const abs = `${appHome()}/${rel}`;
+    await fs.mkdir(abs.slice(0, abs.lastIndexOf("/")), { recursive: true });
+    await fs.writeFile(abs, text, "utf8");
+    const size = parseImageSize(Array.from(text, (ch) => ch.charCodeAt(0) & 0xff), "svg");
+    this.image = { rel, size, bytes: text.length, ext: "SVG" };
+  }
+
   async load(cx) {
     try {
+      if (isSvg(this.path)) {
+        const text = await readText(this.path, this.on);
+        if (text === null) { this.kind = "missing"; return; }
+        this.saved = text;
+        setDirty(this.path, this.on, false);
+        this.makeState(text);
+        await this.writeSvgCache(text);
+        this.kind = "svg";
+        if (!this.readonly) {
+          const rec = await fs.readFile(this.recovery, "utf8").catch(() => null);
+          if (rec !== null && rec !== text) this.banner = { kind: "recover", text: rec };
+        }
+        return;
+      }
       if (isImage(this.path)) {
-        const ext = this.path.split(".").pop(), rel = `mods/herdr-ade/.cache/view/${this.id}.${ext}`;
-        await cacheImage(this.path, rel, this.on);
-        this.image = { rel, size: await imageSize(rel) };
+        const ext = this.path.split(".").pop(), rel = `mods/herdr-ade/.cache/view/${this.id}-${++this.imgGen}.${ext}`;
+        const bytes = await cacheImage(this.path, rel, this.on);
+        this.image = { rel, size: await imageSize(rel), bytes, ext: ext.toUpperCase() };
         this.kind = "image";
         return;
       }
@@ -120,6 +150,15 @@ export class EditorPart {
     const dirty = this.state.value() !== this.saved;
     if (dirty !== this.dirty) { this.dirty = dirty; setDirty(this.path, this.on, dirty); cx.notify(); }
     else if (this.kind === "markdown" && this.mode !== "edit") cx.notify();
+    if (this.kind === "svg" && this.mode !== "edit") {
+      this.svgPreviewTask?.cancel();
+      this.svgPreviewTask = cx.timer.after(250, (cx) => {
+        this.svgPreviewTask = null;
+        cx.spawn(async (cx) => {
+          try { await this.writeSvgCache(this.state.value()); cx.notify(); } catch {}
+        });
+      });
+    }
     this.queueAutoSave(cx);
   }
 
@@ -367,6 +406,50 @@ export class EditorPart {
       .child(button("find-close", th, t("close"), (_e, cx) => this.closeFind(cx)));
   }
 
+  stepZoom(dir, cx) {
+    const cur = this.zoom ?? 1;
+    const next = dir > 0
+      ? (ZOOM_STEPS.find((z) => z > cur + 0.001) ?? ZOOM_STEPS.at(-1))
+      : ([...ZOOM_STEPS].reverse().find((z) => z < cur - 0.001) ?? ZOOM_STEPS[0]);
+    this.zoom = next;
+    cx.notify();
+  }
+
+  toggleZoom(cx) {
+    this.zoom = this.zoom === null ? 1 : null;
+    cx.notify();
+  }
+
+  setImgBg(bg, cx) {
+    this.imgBg = bg;
+    localStorage.setItem(IMG_BG_KEY, bg);
+    cx.notify();
+  }
+
+  imageCanvas(th) {
+    const img = this.image;
+    const bg = this.imgBg === "light" ? "#f5f5f7" : this.imgBg === "dark" ? "#141416" : th.canvas;
+    const base = img?.size;
+    let dims;
+    if (this.zoom !== null) {
+      const ref = base ?? { w: 480, h: 320 };
+      dims = { w: Math.max(16, Math.round(ref.w * this.zoom)), h: Math.max(16, Math.round(ref.h * this.zoom)) };
+    } else if (base && isSvg(this.path) && base.w < 192 && base.h < 192) {
+      // Scale tiny vector icons up cleanly while preserving their aspect ratio.
+      const k = 192 / Math.max(base.w, base.h);
+      dims = { w: Math.max(16, Math.round(base.w * k)), h: Math.max(16, Math.round(base.h * k)) };
+    } else {
+      dims = fit(base, 900, 640);
+    }
+    const meta = [img?.ext, base ? `${base.w} × ${base.h}` : null, img?.bytes != null ? formatBytes(img.bytes) : null].filter(Boolean).join(" · ");
+    return v_flex().flex_1().min_w(0).min_h(0).bg(th.background)
+      .child(div().id(`img-scroll-${this.id}`).flex_1().min_h(0).overflow_y_scrollbar().bg(bg)
+        .child(div().size_full().min_h(240).p(24).flex().items_center().justify_center()
+          .when(Boolean(img?.rel), (el) => el.child(image(img.rel).w(dims.w).h(dims.h).flex_none()))))
+      .when(Boolean(meta), (el) => el.child(h_flex().h(26).flex_none().px(12).items_center().justify_center().border_t(1).border_color(th.border).bg(th.chrome)
+        .child(div().text_size(11).text_color(th.dim).child(meta))));
+  }
+
   body(th) {
     const code = () => Editor.new(this.state).id(`ed-${this.id}`).absolute().inset_0();
     const preview = () => div().id(`md-${this.id}`).absolute().inset_0().p(20).overflow_y_scrollbar()
@@ -379,12 +462,12 @@ export class EditorPart {
       // h_flex centers its children; the halves hold only absolute children, so give them the height.
       return h_flex().flex_1().min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(box(preview()).h_full());
     }
-    if (this.kind === "image") {
-      const s = fit(this.image.size, 900, 640);
-      return div().flex_1().min_h(0).flex().items_center().justify_center().bg(th.canvas)
-        .child(v_flex().gap(8).items_center().child(image(this.image.rel).w(s.w).h(s.h))
-          .when(Boolean(this.image.size), (el) => el.child(div().text_size(11).text_color(th.dim).child(`${this.image.size.w} × ${this.image.size.h}`))));
+    if (this.kind === "svg") {
+      if (this.mode === "edit") return box(code());
+      if (this.mode === "preview") return this.imageCanvas(th);
+      return h_flex().flex_1().min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(this.imageCanvas(th).h_full());
     }
+    if (this.kind === "image") return this.imageCanvas(th);
     const note = { loading: t("fileLoading"), binary: t("fileBinary"), missing: t("fileGone"), error: `${t("fileUnreadable")} ${this.error ?? ""}` }[this.kind];
     return div().flex_1().p(20).text_color(th.dim).child(note ?? "");
   }
@@ -395,18 +478,44 @@ export class EditorPart {
     this.handleRequest(cx);
     this.takeJump(cx);
     const rel = this.root && this.path.startsWith(this.root + "/") ? this.path.slice(this.root.length + 1) : this.path;
+    const isRich = this.kind === "markdown" || this.kind === "svg";
+    const showVisualControls = this.kind === "image" || (this.kind === "svg" && this.mode !== "edit");
     const seg = (mode, label) => div().id(`m-${mode}`).h(24).px(9).flex().items_center().rounded(5).cursor_pointer().text_size(12)
       .bg(this.mode === mode ? th.background : th.raised).text_color(this.mode === mode ? th.foreground : th.dim)
-      .on_click((_e, cx) => { this.mode = mode; localStorage.setItem("mdMode", mode); cx.notify(); }).child(label);
+      .on_click((_e, cx) => {
+        this.mode = mode;
+        localStorage.setItem(this.kind === "svg" ? SVG_MODE_KEY : "mdMode", mode);
+        if (this.kind === "svg" && mode !== "edit" && this.state) {
+          cx.spawn(async (cx) => { try { await this.writeSvgCache(this.state.value()); cx.notify(); } catch {} });
+        }
+        cx.notify();
+      }).child(label);
+    const bgChip = (id, label) => div().id(`img-bg-${id}`).h(22).px(7).flex().items_center().rounded(4).cursor_pointer().text_size(11)
+      .bg(this.imgBg === id ? th.background : th.raised).text_color(this.imgBg === id ? th.foreground : th.dim)
+      .on_click((_e, cx) => this.setImgBg(id, cx)).child(label);
+    const zoomBtn = (id, label, tip, onClick) => div().id(id).h(22).px(7).flex().items_center().justify_center().rounded(4).cursor_pointer().text_size(11.5)
+      .bg(th.raised).text_color(th.muted).hover((s) => s.bg(th.hover).text_color(th.foreground)).tooltip(tip)
+      .on_click(onClick).child(label);
     return v_flex().id(`editor-${this.id}`).size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
       .child(h_flex().h(36).flex_none().px(12).gap(8).items_center().border_b(1).border_color(th.border)
         .child(image(fileIcon(this.path, false, false, settings().dark)).size(15).flex_none())
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(th.muted).child(rel))
         .when(this.dirty, (el) => el.child(div().size(7).rounded(4).bg(th.foreground).flex_none()))
         .when(this.readonly && Boolean(this.state), (el) => el.child(div().text_size(11).text_color(th.dim).child(t("readOnly"))))
-        .when(this.kind === "markdown", (el) => el.child(h_flex().p(2).gap(2).rounded(6).bg(th.raised)
+        .when(showVisualControls, (el) => el
+          .child(h_flex().p(2).gap(2).rounded(6).bg(th.raised)
+            .child(bgChip("canvas", t("bgCanvas")))
+            .child(bgChip("dark", t("bgDark")))
+            .child(bgChip("light", t("bgLight"))))
+          .child(h_flex().gap(2).items_center()
+            .child(zoomBtn("img-zoom-out", "−", t("zoomOut"), (_e, cx) => this.stepZoom(-1, cx)))
+            .child(zoomBtn("img-zoom-fit", this.zoom === null ? t("zoomFit") : `${Math.round(this.zoom * 100)}%`, t("zoomFit"), (_e, cx) => this.toggleZoom(cx)))
+            .child(zoomBtn("img-zoom-in", "+", t("zoomIn"), (_e, cx) => this.stepZoom(1, cx)))))
+        .when(this.kind === "image", (el) => el
+          .child(toggleButton("img-reload", th, "undo", false, (_e, cx) => { cx.spawn(async (cx) => { await this.load(cx); }); }, t("refresh"))))
+        .when(isRich, (el) => el.child(h_flex().p(2).gap(2).rounded(6).bg(th.raised)
           .child(seg("edit", t("mdEdit"))).child(seg("split", t("mdSplit"))).child(seg("preview", t("mdPreview")))))
-        .when(Boolean(this.state) && !this.readonly, (el) => el
+        .when(Boolean(this.state) && !this.readonly && !(this.kind === "svg" && this.mode === "preview"), (el) => el
           .child(toggleButton("ed-find", th, "search", Boolean(this.find), (_e, cx) => (this.find ? this.closeFind(cx) : this.openFind("find", cx)), t("findInFile")))
           .child(toggleButton("ed-wrap", th, "rows", this.wrap, (_e, cx) => this.toggleWrap(cx), t("softWrap")))
           .child(toggleButton("ed-autosave", th, "clock", this.autoSave, (_e, cx) => this.toggleAutoSave(cx), t("autoSave")))

@@ -1,6 +1,6 @@
 2code for Herdr
 
-parts/files.js and parts/changes.js are derived from the `files` and
+parts/files.js and lib/changes.js include code derived from the `files` and
 `changes` mods shipped with the Herdr app (https://github.com/herdrdev/herdr-app,
 defaults/mods/), licensed under the Apache License 2.0 (LICENSE-Herdr.txt).
 They were changed for 2code: restyled to 2code's flat panels, git colors and

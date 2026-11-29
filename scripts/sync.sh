@@ -84,9 +84,9 @@ def put(path, contents):
             Path(draft.name).unlink(missing_ok=True)
 
 
-mod = root / "mods/herdr-ade"
-assets = [p for p in sorted(mod.rglob("*")) if p.is_file()
-          and not any(part.startswith(".") for part in p.relative_to(mod).parts)
+mods_dir = root / "mods"
+assets = [p for p in sorted(mods_dir.rglob("*")) if p.is_file()
+          and not any(part.startswith(".") for part in p.relative_to(mods_dir).parts)
           and not p.name.endswith((".d.ts", ".error"))]
 assets += sorted((root / "themes").glob("herdr-ade-*.json"))
 assets += [root / "layouts/herdr-ade.png", root / "layouts/herdr-ade.json"]

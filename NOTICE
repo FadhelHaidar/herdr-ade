@@ -1,0 +1,18 @@
+Herdr ADE
+Forked from Orca for Herdr (https://github.com/VladTemp27/herdr-orca, Apache-2.0,
+Copyright 2026 VladTemp27) combined with IDE parts adapted from 2code and Herdr
+Desktop's shipped mods.
+
+Included Orca shell mods (Apache-2.0):
+- mods/better-sidebar: Better Sidebar from munza/herdr-mods
+  (https://github.com/munza/herdr-mods), Copyright 2026 Tawsif Aqib, modified
+  for herdr-orca and adapted for Windows/WSL clipboard and browser links.
+  Its original NOTICE and LICENSE are kept in licenses/.
+- mods/t3-actions: t3-actions from JinJieBeWater/herdr-t3
+  (https://github.com/JinJieBeWater/herdr-t3), Apache-2.0.
+- mods/my-menu, mods/my-new-menu, mods/my-pane, mods/my-status, mods/my-tabs,
+  mods/my-worktree, mods/live-ports, mods/new-project, mods/new-worktree,
+  mods/project-settings, mods/open-vscode: adapted from VladTemp27/herdr-orca
+  and Herdr Desktop's shipped mods (https://github.com/herdrdev/herdr-app).
+
+See mods/herdr-ade/NOTICE for attribution of the herdr-ade mod and file icons.

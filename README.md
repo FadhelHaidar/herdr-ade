@@ -1,23 +1,24 @@
 # Herdr ADE
 
-An Agent Development Environment for Herdr: agents' terminals in the middle,
-the checkout on the left, Git's index in a right drawer, and an editor that
-saves to whichever machine a file lives on. Forked from [2code at
-`3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9),
-with its own layout geometry, mod, keys, shared state, cache and project config
-(`herdr-ade.json`). See [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) for
-inherited attribution; confirm 2code's redistribution terms before publishing.
-[`RECIPE.md`](RECIPE.md) is the user-facing page; `plans/` holds the plan.
+An Agent Development Environment for Herdr: **Orca's UI shell** (forked from
+[VladTemp27/herdr-orca](https://github.com/VladTemp27/herdr-orca), Apache-2.0)
+combined with an IDE right panel (**Files**, **Source Control**, **Project
+Search**), **main-panel Git diff & agent review**, terminal `Ctrl+Click` file
+links, and an editor that saves to whichever machine a file lives on. IDE parts
+originated from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9).
+See [`NOTICE`](NOTICE) and [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) for
+attribution. [`RECIPE.md`](RECIPE.md) is the user-facing page; `plans/` holds
+planning notes.
 
 ## Development
 
 From the checkout in WSL (Bash and Python 3):
 
 ```sh
-./scripts/sync.sh --launch   # sync, then start the dev window
+./scripts/sync.sh --launch   # sync all mods, then start the dev window
 python3 -m unittest discover -s tests -v
 node --test tests/*.test.mjs
-find mods/herdr-ade -name '*.js' -print0 | xargs -0 -n1 node --check
+find mods -name '*.js' -print0 | xargs -0 -n1 node --check
 ```
 
 The dev window is a second app home (`.config/herdr-app-dev`): its own layouts,
@@ -77,15 +78,24 @@ returns `""`) and `createHash().update()` ignores byte arrays, so `remoteFs.js`
 encodes UTF-8 and base64 itself and hashes through a string. Both were checked
 inside the real runtime with `herdr-app check`, byte for byte against Node.
 
-## Images on another machine
+## Visual & image previews (local and remote)
 
-Image previews work where the file is: this computer reads the bytes directly,
-another machine sends them as base64 over one `exec` (`readBytes`), decoded in
-JS because the mod runtime's `buffer` has no decoder. The cap is 5 MiB, under
-Herdr's 8 MiB exec bound once base64 is undone. The working-tree side of a diff
-preview comes from the same path; a historical image (`git show <rev>:<file>`)
-is still read on this computer only, because piping binary through `exec`'s
-text stdout is not safe.
+The editor previews raster and vector formats (`png`, `jpg`/`jpeg`, `gif`,
+`webp`, `svg`, `bmp`, `ico`, `avif`, `tif`/`tiff`) wherever the file lives:
+this computer reads bytes directly, another machine (WSL/SSH) sends them as
+base64 over one `exec` (`readBytes`), decoded and validated in JS because the
+mod runtime's `buffer` has no decoder (capped at 5 MiB).
+
+- `lib/images.js` parses natural dimensions for PNG, JPEG, GIF, WebP
+  (`VP8`/`VP8L`/`VP8X`), BMP, ICO, and SVG (`width`/`height` or `viewBox`), so
+  images keep their true aspect ratio.
+- The viewer offers **Zoom** (`−` / `Fit` ↔ `100%` / `+`, 25%–400%), a
+  **Backdrop** toggle (`Canvas` | `Dark` | `Light`) for transparent assets and
+  icons, format/dimension/size metadata, and cache-busted reload.
+- `.svg` files support **`Edit | Split | Preview`** (defaulting to Preview)
+  with live visual updates as you edit XML source.
+- Before/after image diffs work on both local and remote/WSL repositories
+  (`git cat-file blob | base64` on remote machines).
 
 ## Git
 
@@ -93,48 +103,50 @@ text stdout is not safe.
 tree `Y`, untracked, unmerged). `lib/scm.js` is the write side: stage one file or
 all, unstage, `commitStaged` (no pathspec and no `add`, so it commits the index
 and an empty index is an error rather than a commit of everything), index and
-working-tree diffs, `aheadBehind`, fetch/pull/push, branches, and `sendToAgent`
-(`hc send`) for review notes. Every path goes after `--`, so a filename is never
-read as a revision or an option.
+working-tree diffs, `aheadBehind`, fetch/pull/push, branches (with `--` and
+leading-dash guards), and `sendToAgent` (`hc send`) for review notes. Every path
+goes after `--`, so a filename is never read as a revision or an option.
 
-`lib/repoCache.js` is the one scan behind the top bar, the Explorer and the
-Source Control panels: one in-flight `git status` and one `--numstat` per
-checkout, 2.5 s while an agent is working, 10 s when none is, nothing while the
-window is inactive, and a fresh look the moment the last working agent stops.
-Panels keep their own render; they just stop spawning their own `git`.
+`lib/repoCache.js` is the one scan behind the Explorer, Source Control, and Diff
+views: one in-flight `git status` and one `--numstat` per checkout, 2.5 s while
+an agent is working, 10 s when none is, nothing while the window is inactive,
+and a fresh look the moment the last working agent stops.
 
-## Window: rail, panel, drawer
+## Window: Orca shell + ADE right panel
 
-The layout is the Orca shape: a 44 px **activity rail** and 250 px **Projects /
-Worktrees** sidebar on the left (with a collapsible 260 px left panel for
-Search and Agents, hidden by default), the workspace in the middle, and a 360 px
-**right drawer** with a mode bar switching between **Files**, **Source Control**,
-and **All Changes** (2code's combined-against-`HEAD` view with inline diff
-preview).
+The layout uses Orca's 3-column geometry (`layouts/herdr-ade.json`), combining
+13 lean mods adapted from `VladTemp27/herdr-orca` with the multi-part
+`herdr-ade` mod:
 
-The rail's top icons toggle Search and Agents on the left panel (with a blocked-
-agent badge). The rail's bottom group toggles the left panel, opens the diff
-dialog, opens the app's settings, and toggles the right drawer (with the changed
-files badge).
+- **Left sidebar (268 px, `better-sidebar` + `workspace-chrome`):** machines,
+  folders, projects with nested worktrees and inline agents/sub-agents, hover
+  cards with PR/issue/live-port details, worktree notes, and a collapsible
+  Agents panel (`Ctrl+Shift+A`).
+- **Center workspace:** 42 px pill tab bar (`my-tabs` with Windows controls,
+  editor dirty dots, diff-tab icon, and unsaved-close confirmation) + run
+  actions (`t3-actions`) + right-panel toggle; framed terminal/editor/diff panes
+  with `my-pane` headers; 28 px bottom status bar (`my-status` + `live-ports`).
+- **Right panel (368 px, hideable with `Ctrl+Shift+G` / `Ctrl+Shift+B`):**
+  `DrawerTabs` switching between **Files**, **Source Control**, and **Search**.
+  Clicking a changed file in Source Control opens its full Unified/Split diff
+  (with review comments → `hc send`, History, and Open File) in a reusable
+  **Diff** tab in the **main panel**.
+- **Command host (`ade-host`, 0 px):** always-mounted `Host` part in `main.js`
+  that detects locale, prunes closed editor/diff tabs, and dispatches global
+  `herdr-ade.*` commands even when the right panel is hidden.
 
-Keys: `Ctrl+Shift+G` toggles the drawer (that was the diff dialog; it moved to
-`Ctrl+Shift+D`, and `Ctrl+G` still opens it from a terminal). `Ctrl+Shift+A`
-Agents, `Ctrl+Shift+F` Search, `Ctrl+Shift+O` split the editor beside its
-terminal, `Ctrl+Shift+K` find file.
+Keys: `Ctrl+Shift+T` new terminal, `Ctrl+Shift+G` / `Ctrl+Shift+B` toggle the
+right panel, `Ctrl+Shift+D` opens the main-panel Diff view, `Ctrl+Shift+A`
+toggles Agents, `Ctrl+Shift+F` Search, `Ctrl+Shift+O` splits the editor beside
+its terminal, `Ctrl+Shift+K` finds a file (`Cmd` equivalents on macOS).
 
-## Agents panel (`parts/agents.js`)
+## Agents & review handoff
 
-An Agents tab lists every agent Herdr knows, grouped the way triage works:
-**Needs you** (blocked), **Working**, **Done** (finished while you were away),
-then **Idle**, with the blocked count in the header. A row focuses its agent;
-the side buttons peek at it without leaving the tab, pin or unpin it, and
-interrupt a working or blocked one (`hc interrupt`, the same stop key a person
-would press). The panel hands its own order to `setAgentOrder`, so `Alt+Up` /
-`Alt+Down` walk the list exactly as shown. `Ctrl+Shift+A` brings the tab forward.
-
-`lib/agents.js` holds the pure parts: `groupAgents` (unknown statuses count as
-idle, agents without an address never appear), `agentOrder`, and `pickAgent`,
-which the review dialog uses to decide who receives comments.
+Orca's `better-sidebar` displays live agents and sub-agents nested directly
+under each project/worktree (plus a toggleable Agents view via `Ctrl+Shift+A`).
+`lib/agents.js` holds pure agent grouping/selection helpers (`groupAgents`,
+`agentOrder`, `pickAgent`), which `parts/review.js` uses to pick the target
+running agent when sending diff review comments via `hc send`.
 
 ## Project search (`parts/search.js`)
 
@@ -152,14 +164,16 @@ covers both parsers and the fallback against a real checkout.
 
 ## Source Control panel (`parts/scm.js`)
 
-The right drawer switches between **Files**, **Source Control** (`scm`, this
-panel), and **All Changes** (`changes`, 2code's panel, which keeps its inline
-diff preview and the combined-against-`HEAD` view).
+The right panel switches between **Files**, **Source Control** (`scm`), and
+**Search** (`search`).
 
 - Sections in Git's order: Merge Conflicts, Staged Changes, Changes (working tree
-  plus untracked, marked `U`). Rows open the file; the ⌗ button opens the big diff
-  dialog at that file; staged rows offer unstage, working-tree rows offer stage
-  and discard (a second click arms it), conflict rows offer neither.
+  plus untracked, marked `U`), with Material file icons and header `+add -del`
+  stats. Clicking a row opens the full Unified/Split diff (staged vs. working
+  tree) in a reusable **Diff** tab in the main panel; the file button opens the
+  file in the editor, the expand button opens the diff dialog; staged rows offer
+  unstage, working-tree rows offer stage and discard (a second click arms it),
+  conflict rows offer neither.
 - The commit box commits **what is staged**: no summary means no commit, and
   `Commit & Push` pushes after it. `Amend` rewrites the last commit instead of
   adding one. `Stage all` / `Unstage all` sit in the group headers.
@@ -187,15 +201,16 @@ a failed save.
   add a second one; it is what keeps conflicts, Unicode, paths and the size limit
   honest. Auto-Save ships off.
 - One editor-open entry point: `openFile`/`openEditor` (with `openInSplit` for a
-  pane). Files, Search, Source Control and terminal links all use it.
+  pane and `openDiffTab` for main-panel diffs). Files, Search, Source Control
+  and terminal links all use it.
 - One scan: `lib/repoCache.js` owns `git status` and `--numstat`, at the agent-aware
   pace. A new panel asks it instead of spawning git.
 - `Commit` is staged-only; stage-all stays an explicit button.
-- Shortcuts: `Ctrl+Shift+G` is the drawer, `Ctrl+Shift+D` the diff; `Ctrl+G` is the
-  diff in a terminal and go-to-line in the editor, which is why the dialog also has
-  its own key. Leave the terminals' reserved keys alone.
-- A panel's key or palette entry shows that panel's tab first (`main.js`
-  `TAB_COMMANDS`), because a part that is not on screen never receives
-  `nextCommand()`.
-- The reviewer lane: one commit per phase, tests and `herdr-app check` before the
-  commit, then an independent review of the diff.
+- Shortcuts: `Ctrl+Shift+G` / `Ctrl+Shift+B` toggle the right panel,
+  `Ctrl+Shift+D` opens the main-panel diff, `Ctrl+Shift+T` opens a new terminal;
+  in the editor `Ctrl+G` is go-to-line. Leave the terminals' reserved keys alone.
+- Always-mounted command host: the 0 px `ade-host` block (`Host` in `main.js`)
+  handles global `herdr-ade.*` commands even while the right panel is hidden,
+  and `TAB_COMMANDS` shows the right panel's tab before handing off focus.
+- See [`AGENTS.md`](AGENTS.md) for development rules, runtime constraints, and
+  verification commands.

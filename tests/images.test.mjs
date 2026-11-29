@@ -15,7 +15,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const window = () => ({ platform: "linux" });
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
-const { cacheImage, imageSize, imageVersions } = await import("../mods/herdr-ade/lib/images.js");
+const { cacheImage, imageSize, imageVersions, isImage, isSvg, parseImageSize, formatBytes } = await import("../mods/herdr-ade/lib/images.js");
 hook.deregister();
 
 const png = (width, height) => {
@@ -58,24 +58,78 @@ test("an unreadable remote image is an error, not a broken picture", async (t) =
   await assert.rejects(cacheImage("/home/x/gone.png", "mods/herdr-ade/.cache/view/gone.png", "wsl"), /could not read the image/);
 });
 
-test("the working-tree side of a diff asks that machine, not this one", async (t) => {
+test("remote image diffs load both historical blob and working tree from that machine", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "ade img "));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const bytes = png(40, 30), calls = [];
+  const beforeBytes = png(20, 15), afterBytes = png(40, 30), calls = [];
   useHost({
     home,
     exec: async (cmd, args, opts) => {
       calls.push([cmd, args, opts]);
-      // Both the image fetch and git's blob read go through exec; the first has a
-      // "base64" script, the second would write a local cache path from the remote.
-      if (args[1] && args[1].includes("base64")) return { code: 0, stdout: bytes.toString("base64"), stderr: "" };
-      return { code: 1, stdout: "", stderr: "no git here" };
+      if (args[1]?.includes("git cat-file blob")) return { code: 0, stdout: beforeBytes.toString("base64") + "\n", stderr: "" };
+      if (args[1]?.includes("base64")) return { code: 0, stdout: afterBytes.toString("base64") + "\n", stderr: "" };
+      return { code: 1, stdout: "", stderr: "unexpected" };
     },
   });
 
   const versions = await imageVersions("/home/x/repo", { path: "logo.png", status: "M" }, "HEAD", null, "wsl");
-  assert.ok(versions.after, "the working-tree image came from the space's machine");
-  assert.equal(calls.length, 1, "no local git for a remote repo");
-  assert.equal(calls[0][2].on, "wsl");
-  assert.equal(await imageSize(versions.after).then((size) => size?.w), 40);
+  assert.ok(versions.before && versions.after, "both sides loaded from the remote machine");
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(([, , opts]) => opts.on === "wsl"), "every exec ran on the space's machine");
+  assert.deepEqual(await imageSize(versions.before), { w: 20, h: 15 });
+  assert.deepEqual(await imageSize(versions.after), { w: 40, h: 30 });
+});
+
+test("isImage and isSvg recognize raster and vector formats", () => {
+  for (const name of ["a.png", "b.jpg", "c.JPEG", "d.gif", "e.webp", "f.svg", "g.bmp", "h.ico", "i.avif", "j.tif", "k.tiff"]) {
+    assert.equal(isImage(name), true, name);
+  }
+  assert.equal(isImage("readme.md"), false);
+  assert.equal(isSvg("icon.SVG"), true);
+  assert.equal(isSvg("photo.png"), false);
+  assert.equal(formatBytes(512), "512 B");
+  assert.equal(formatBytes(2048), "2.0 KB");
+  assert.equal(formatBytes(2 * 1024 * 1024), "2.00 MB");
+});
+
+test("parseImageSize reads WebP, BMP, ICO, GIF, JPEG, and SVG dimensions", () => {
+  // GIF89a 32x16
+  const gif = Buffer.alloc(14);
+  gif.write("GIF89a", 0, "ascii");
+  gif.writeUInt16LE(32, 6);
+  gif.writeUInt16LE(16, 8);
+  assert.deepEqual(parseImageSize(gif, "gif"), { w: 32, h: 16 });
+
+  // JPEG SOF0 640x480
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03, 0x01]);
+  assert.deepEqual(parseImageSize(jpg, "jpg"), { w: 640, h: 480 });
+
+  // WebP VP8X 800x600
+  const webp = Buffer.alloc(30);
+  webp.write("RIFF", 0, "ascii");
+  webp.write("WEBP", 8, "ascii");
+  webp.write("VP8X", 12, "ascii");
+  const wMinus1 = 799, hMinus1 = 599;
+  webp[24] = wMinus1 & 0xff; webp[25] = (wMinus1 >> 8) & 0xff; webp[26] = (wMinus1 >> 16) & 0xff;
+  webp[27] = hMinus1 & 0xff; webp[28] = (hMinus1 >> 8) & 0xff; webp[29] = (hMinus1 >> 16) & 0xff;
+  assert.deepEqual(parseImageSize(webp, "webp"), { w: 800, h: 600 });
+
+  // BMP top-down (negative height) 100x50
+  const bmp = Buffer.alloc(26);
+  bmp.write("BM", 0, "ascii");
+  bmp.writeInt32LE(100, 18);
+  bmp.writeInt32LE(-50, 22);
+  assert.deepEqual(parseImageSize(bmp, "bmp"), { w: 100, h: 50 });
+
+  // ICO with 16x16 and 256x256 (0 byte) -> picks largest
+  const ico = Buffer.alloc(6 + 32);
+  ico.writeUInt16LE(1, 2);
+  ico.writeUInt16LE(2, 4);
+  ico[6] = 16; ico[7] = 16;
+  ico[22] = 0; ico[23] = 0;
+  assert.deepEqual(parseImageSize(ico, "ico"), { w: 256, h: 256 });
+
+  // SVG with explicit dimensions and SVG with viewBox only
+  assert.deepEqual(parseImageSize(Buffer.from('<svg width="48px" height="24px"></svg>'), "svg"), { w: 48, h: 24 });
+  assert.deepEqual(parseImageSize(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"></svg>'), "svg"), { w: 120, h: 60 });
 });

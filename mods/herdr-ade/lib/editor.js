@@ -33,6 +33,60 @@ export function pruneEditors() {
   const live = new Set(spaces().flatMap((s) => s.tabs.map((t) => t.id)));
   const all = editorTabs(), kept = Object.fromEntries(Object.entries(all).filter(([id]) => live.has(id)));
   if (Object.keys(kept).length !== Object.keys(all).length) setShared("herdr-ade.editors", kept);
+  const diffs = diffTabs(), keptDiffs = Object.fromEntries(Object.entries(diffs).filter(([id]) => live.has(id)));
+  if (Object.keys(keptDiffs).length !== Object.keys(diffs).length) setShared("herdr-ade.diffTabs", keptDiffs);
+}
+
+export function diffTabs() {
+  const v = shared("herdr-ade.diffTabs");
+  return v && typeof v === "object" ? v : {};
+}
+
+let diffSequence = 0;
+
+function recordDiffTab(tabId, { space = null, root = null, on = null }) {
+  const all = diffTabs(), old = all[tabId];
+  if (old && old.space === space && old.root === root && (old.on ?? null) === (on ?? null)) return;
+  setShared("herdr-ade.diffTabs", { ...all, [tabId]: { space, root, on } });
+}
+
+// Opens (or reuses) a Diff tab in the space's main panel for a changed file.
+export function openDiffTab({ space = null, root = null, on = null, file = null, staged = null } = {}) {
+  const targetSpace = spaceFor(space, on);
+  if (!targetSpace) return null;
+  const target = { space: targetSpace.id, root, on, file, staged, nonce: `${Date.now()}:${++diffSequence}` };
+  setShared("herdr-ade.diffTarget", target);
+  const mine = new Set(targetSpace.tabs.map((t) => t.id));
+  const existing = Object.entries(diffTabs()).find(([id, d]) => mine.has(id) && (d.space ?? targetSpace.id) === targetSpace.id)?.[0] ?? null;
+  if (existing) {
+    run("tab.select", { id: existing });
+    return { tab: existing, created: false, space: targetSpace.id };
+  }
+  const before = new Set(targetSpace.tabs.map((t) => t.id));
+  run("tab.new", {
+    space: targetSpace.id, name: "Diff", mod: "herdr-ade",
+    props: { part: "diff", mode: "tab", space: targetSpace.id, root, on, file, staged },
+  });
+  const created = spaces().find((s) => s.id === targetSpace.id)?.tabs.find((t) => !before.has(t.id));
+  if (created) recordDiffTab(created.id, { space: targetSpace.id, root, on });
+  return { tab: created?.id ?? null, created: true, space: targetSpace.id };
+}
+
+export function adoptDiffTab(cx, { space = null, root = null, on = null }) {
+  if (!space) return;
+  let tries = 20;
+  const attempt = () => {
+    const f = focused(), tab = f?.tab;
+    if (tab && (f.space ?? null) === space && !diffTabs()[tab]) {
+      const info = spaces().find((s) => s.id === space)?.tabs.find((t) => t.id === tab);
+      if (info?.name === "Diff" && panes().some((p) => p.tab === tab && p.mod === "herdr-ade")) {
+        recordDiffTab(tab, { space, root, on });
+        return;
+      }
+    }
+    if (--tries > 0) cx.timer.after(100, attempt);
+  };
+  attempt();
 }
 
 // A 1-based line/column as terminal links and diagnostics carry them. A column

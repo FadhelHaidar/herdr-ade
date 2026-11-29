@@ -1,25 +1,26 @@
 // A key or palette entry for a panel that is not on screen: main.js shows that
 // panel's tab and hands the command over, because a hidden part hears nothing.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 
-const calls = [], shared = {}, commands = ["search", "agents", "save"];
+const calls = [], shared = {}, commands = ["search", "save"];
 // One command per turn, then silence (a real loop parks on nextCommand).
 const nextCommand = () => (commands.length ? Promise.resolve(commands.shift()) : new Promise(() => {}));
 
-const { default: HerdrAde, PARTS, TAB_COMMANDS } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/main.js", {
+const { default: HerdrAde, PARTS, TAB_COMMANDS, nodeOf } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/main.js", {
   nextCommand,
   run: (name, args) => { calls.push([name, args]); return null; },
   setShared: (key, value) => { shared[key] = value; return null; },
   shared: (key) => shared[key],
   props: () => ({ part: "files" }),
   checking: () => false,
-  readTextFile: async () => "line1\nline2\nline3\n",
+  readTextFile: async (path) => (path.endsWith(".svg") ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>' : "line1\nline2\nline3\n"),
 }));
+const { walk } = await import("./panelHarness.mjs");
 
 test("a panel command from another tab shows that tab and hands the command over", async () => {
   const view = new HerdrAde();
@@ -27,11 +28,9 @@ test("a panel command from another tab shows that tab and hands the command over
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(calls, [
     ["layout.show", { id: "panel" }],
-    ["layout.select", { stack: "panel", child: "search" }],
-    ["layout.show", { id: "panel" }],
-    ["layout.select", { stack: "panel", child: "agents" }],
+    ["layout.select", { stack: "panel-body", child: "search" }],
   ]);
-  assert.equal(shared["herdr-ade.command"].name, "agents");
+  assert.equal(shared["herdr-ade.command"].name, "search");
   assert.ok(shared["herdr-ade.command"].nonce, "the handoff carries a nonce so it runs once");
 });
 
@@ -41,12 +40,21 @@ test("every palette entry, keybinding, and layout part resolves cleanly", async 
   const keys = JSON.parse(await readFile(join(root, "keys.json"), "utf8"));
   const layout = JSON.parse(await readFile(join(root, "layouts/herdr-ade.json"), "utf8"));
 
+  const shipped = new Set(["workspace-chrome"]);
+  const modChecks = [];
   const walkLayout = (node) => {
-    const part = node?.content?.props?.part;
-    if (part) assert.ok(PARTS[part], `layout references unknown part "${part}"`);
+    const modName = node?.content?.mod ?? node?.content?.pane?.header?.content?.mod;
+    if (modName && !shipped.has(modName)) {
+      modChecks.push(access(join(root, "mods", modName, "main.js")));
+    }
+    if (node?.content?.mod === "herdr-ade") {
+      const part = node.content.props?.part;
+      assert.ok(PARTS[part], `layout references unknown herdr-ade part "${part}"`);
+    }
     for (const child of node?.children ?? []) walkLayout(child);
   };
   walkLayout(layout);
+  await Promise.all(modChecks);
 
   const handled = new Set(Object.values(PARTS).flatMap((Part) => Part.COMMANDS ?? []));
   for (const [cmd, child] of Object.entries(TAB_COMMANDS)) {
@@ -106,4 +114,42 @@ test("EditorPart splitRight opens a split pane at the current caret line and col
   pendingTimer(cx);
   assert.deepEqual(part.state.selected_range(), { start: 13, end: 13 });
   assert.deepEqual(Object.keys(shared["herdr-ade.editorJump"]), [":/repo/other.js"]);
+});
+
+test("EditorPart previews SVG files with zoom, backdrop, and Edit/Split/Preview controls", async () => {
+  const EditorPart = PARTS.editor;
+  const part = new EditorPart();
+  const cx = {
+    notify() {},
+    spawn: (body) => { body(cx); },
+    timer: { after: () => ({ cancel() {} }), every: () => ({ cancel() {} }) },
+  };
+  part.init({ path: "/repo/logo.svg", on: null, root: "/repo", space: "s1" }, cx);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(part.kind, "svg");
+  assert.equal(part.mode, "preview");
+  assert.deepEqual(part.image.size, { w: 24, h: 24 });
+
+  const found = walk(nodeOf, part.render(cx));
+  const ids = found.map((entry) => entry.node.id).filter(Boolean);
+  for (const id of ["img-bg-canvas", "img-bg-dark", "img-bg-light", "img-zoom-out", "img-zoom-fit", "img-zoom-in", "m-edit", "m-split", "m-preview"]) {
+    assert.ok(ids.includes(id), `missing ${id}`);
+  }
+  part.stepZoom(1, cx);
+  assert.equal(part.zoom, 1.5);
+  part.toggleZoom(cx);
+  assert.equal(part.zoom, null);
+  part.setImgBg("light", cx);
+  assert.equal(part.imgBg, "light");
+});
+
+test("Host handles newTerminal and focusSidebar commands", () => {
+  calls.length = 0;
+  const host = new PARTS.host();
+  host.command("newTerminal");
+  host.command("focusSidebar");
+  assert.deepEqual(calls, [
+    ["tab.new", {}],
+    ["layout.show", { id: "sidebar" }],
+  ]);
 });

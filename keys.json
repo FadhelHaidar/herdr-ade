@@ -2,44 +2,50 @@
   "layout:herdr-ade": {
     "cmd-t": "herdr-ade.newTerminal",
     "ctrl-shift-t": "herdr-ade.newTerminal",
-    "cmd-e": {
+    "cmd-b": {
       "command": "layout.toggle",
       "args": {
-        "id": "panel"
+        "id": "sidebar"
       }
     },
-    "ctrl-shift-e": {
-      "command": "layout.toggle",
-      "args": {
-        "id": "panel"
-      }
-    },
-    "shift-enter": "send:\n",
-    "alt-left": "send:\u001bb",
-    "alt-right": "send:\u001bf",
-    "cmd-g": "herdr-ade.diff",
+    "ctrl-shift-b": "better-sidebar.toggle-panel",
+    "cmd-shift-b": "better-sidebar.toggle-panel",
     "ctrl-shift-g": {
       "command": "layout.toggle",
       "args": {
-        "id": "drawer"
+        "id": "panel"
       }
     },
-    "cmd-shift-e": "herdr-ade.focusSidebar",
-    "ctrl-shift-j": "herdr-ade.focusSidebar",
-    "cmd-k": "herdr-ade.find",
-    "ctrl-shift-k": "herdr-ade.find",
-    "ctrl-shift-f": "herdr-ade.search",
-    "cmd-shift-f": "herdr-ade.search",
-    "ctrl-shift-a": "herdr-ade.agents",
-    "cmd-shift-a": "herdr-ade.agents",
     "cmd-shift-g": {
       "command": "layout.toggle",
       "args": {
-        "id": "drawer"
+        "id": "panel"
       }
     },
+    "cmd-shift-a": "layout.toggle:agents",
+    "ctrl-shift-a": "layout.toggle:agents",
+    "cmd-alt-]": "better-sidebar.next-space",
+    "cmd-alt-[": "better-sidebar.prev-space",
+    "ctrl-alt-]": "better-sidebar.next-space",
+    "ctrl-alt-[": "better-sidebar.prev-space",
+    "cmd-]": "better-sidebar.next-agent",
+    "cmd-[": "better-sidebar.prev-agent",
+    "ctrl-]": "better-sidebar.next-agent",
+    "ctrl-[": "better-sidebar.prev-agent",
+    "cmd-w": "my-tabs.close-tab",
+    "cmd-shift-w": "my-tabs.close-pane",
+    "cmd-n": "mod.open:new-worktree",
+    "cmd-shift-n": "mod.open:new-project",
+    "cmd-k": "herdr-ade.find",
+    "ctrl-shift-k": "herdr-ade.find",
+    "cmd-shift-f": "herdr-ade.search",
+    "ctrl-shift-f": "herdr-ade.search",
+    "cmd-shift-d": "herdr-ade.diff",
     "ctrl-shift-d": "herdr-ade.diff",
-    "cmd-shift-d": "herdr-ade.diff"
+    "cmd-g": "herdr-ade.diff",
+    "shift-enter": "send:\n",
+    "alt-left": "send:\u001bb",
+    "alt-right": "send:\u001bf"
   },
   "mod:herdr-ade": {
     "cmd-s": "herdr-ade.save",

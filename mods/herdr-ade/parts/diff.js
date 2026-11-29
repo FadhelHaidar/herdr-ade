@@ -8,10 +8,11 @@ import { props, theme, settings, shared, setShared, openOverlay, closeOverlay } 
 import { t } from "../lib/i18n.js";
 import { git, here } from "../lib/git.js";
 import { fileDiff, commitFileDiff, unifiedRows, splitRows, commit, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
+import { fileDiff as scmFileDiff } from "../lib/scm.js";
+import { openFile as openEditorFile, adoptDiffTab } from "../lib/editor.js";
 import { readChangesCached, invalidate } from "../lib/repoCache.js";
 import { isImage, imageVersions, imageSize, fit } from "../lib/images.js";
-import { icon } from "../lib/ui.js";
-import { badge, checkbox } from "./changes.js";
+import { icon, badge, checkbox } from "../lib/ui.js";
 
 const ROW = 20;
 
@@ -27,8 +28,14 @@ export function setReviewList(root, list) {
 
 export class Diff {
   init(p, cx) {
-    const { cwd, on } = here();
-    this.cwd = cwd; this.on = on;
+    const current = here();
+    this.mode = p.mode === "tab" ? "tab" : "dialog";
+    this.space = p.space ?? current.space?.id ?? null;
+    this.cwd = p.root ?? current.cwd;
+    this.on = p.on !== undefined ? p.on : current.on;
+    this.askedFile = p.file ?? null;
+    this.staged = typeof p.staged === "boolean" ? p.staged : null;
+    this.targetNonce = shared("herdr-ade.diffTarget")?.nonce ?? null;
     this.tab = p.tab === "history" ? "history" : "changes";
     this.view = localStorage.getItem("view") === "split" ? "split" : "unified";
     this.files = []; this.excluded = new Set(); this.commits = []; this.commit = null; this.commitFiles = [];
@@ -41,17 +48,32 @@ export class Diff {
     this.comment = InputState.new({ placeholder: t("commentPlaceholder") });
     this.comment.on("submit", (_e, cx) => this.addComment(cx));
     // Shift-click extends a selection; virtual list clicks carry no modifiers,
-    // so the dialog keeps the keyboard and follows Shift itself.
+    // so the view keeps the keyboard and follows Shift itself.
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.shift = false;
+    if (this.mode === "tab" && this.space) adoptDiffTab(cx, { space: this.space, root: p.root ?? null, on: this.on });
     cx.spawn(async (cx) => {
-      const top = await git(cwd, ["rev-parse", "--show-toplevel"], on);
+      const top = await git(this.cwd, ["rev-parse", "--show-toplevel"], this.on);
       if (!top.ok) { this.error = t("notGit"); cx.notify(); return; }
       this.root = top.out;
-      this.branch = (await git(this.root, ["branch", "--show-current"], on)).out || "HEAD";
+      this.branch = (await git(this.root, ["branch", "--show-current"], this.on)).out || "HEAD";
       await this.reload(cx);
     });
+  }
+
+  takeTarget(cx) {
+    if (this.mode !== "tab") return;
+    const req = shared("herdr-ade.diffTarget");
+    if (!req || !req.nonce || req.nonce === this.targetNonce) return;
+    if (req.space != null && this.space != null && req.space !== this.space) return;
+    this.targetNonce = req.nonce;
+    this.tab = "changes";
+    this.commit = null;
+    this.askedFile = req.file ?? null;
+    this.staged = typeof req.staged === "boolean" ? req.staged : null;
+    this.showFile(null);
+    if (this.root) cx.spawn(async (cx) => { await this.reload(cx); });
   }
 
   async reload(cx) {
@@ -62,9 +84,9 @@ export class Diff {
       this.ahead = await ahead(this.root, this.on);
       if (this.tab === "history" && !this.commits.length) this.commits = await history(this.root, this.on);
       if (this.tab === "changes" && this.file && !this.commit && !files.some((f) => f.path === this.file.path)) this.showFile(null);
-      // A Source Control row opens this dialog at its own file; if that file is
+      // A Source Control row opens this view at its own file; if that file is
       // gone, show nothing rather than a different file's diff.
-      const asked = props().file ?? null;
+      const asked = this.askedFile ?? props().file ?? null;
       const wanted = asked ? files.find((f) => f.path === asked) : null;
       if (this.tab === "changes" && !this.file && !asked && files.length) await this.openFile(files[0], cx);
       else if (this.tab === "changes" && !this.file && wanted) await this.openFile(wanted, cx);
@@ -83,16 +105,18 @@ export class Diff {
     try {
       const commit = this.commit;
       const images = {};
-      // A historical image needs `git show` piped to a local cache file, which
-      // only works on this computer; the working-tree side works anywhere.
-      if (isImage(f.path) && !(this.on && commit)) {
+      if (isImage(f.path)) {
         const versions = commit
           ? await imageVersions(this.root, f, `${commit.hash}^`, commit.hash, this.on)
           : await imageVersions(this.root, f, "HEAD", null, this.on);
         for (const [key, rel] of Object.entries(versions)) images[key] = { rel, ...fit(await imageSize(rel), 360, 220) };
       }
       if (this.file !== f || this.commit !== commit) return;
-      const d = commit ? await commitFileDiff(this.root, this.on, commit.hash, f) : await fileDiff(this.root, this.on, f, this.hasHead);
+      const d = commit
+        ? await commitFileDiff(this.root, this.on, commit.hash, f)
+        : this.staged !== null
+          ? await scmFileDiff(this.root, this.on, { ...f, status: f.fresh ? "?" : f.status }, { staged: this.staged })
+          : await fileDiff(this.root, this.on, f, this.hasHead);
       if (this.file !== f || this.commit !== commit) return;
       this.images = images.before || images.after ? images : null;
       if (d.lines) {
@@ -312,17 +336,20 @@ export class Diff {
       .when(!this.commits.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(t("noCommits"))));
   }
 
-  render() {
+  render(cx) {
     const th = theme();
     shared("herdr-ade.locale"); shared("herdr-ade.review");
+    this.takeTarget(cx);
+    const inTab = this.mode === "tab";
+    const showList = !inTab || this.tab === "history";
     const queued = this.root ? reviewList(this.root).length : 0;
     const seg = (id, label, on, click, glyph) => h_flex().id(id).h(26).px(9).gap(5).items_center().rounded(5).cursor_pointer().text_size(12)
       .bg(on ? th.background : th.raised).text_color(on ? th.foreground : th.dim).when(on, (e) => e.shadow_sm())
       .on_click(click).when(Boolean(glyph), (e) => e.child(icon(glyph, 13))).child(label);
     const f = this.file;
-    return v_flex().id("diff-dialog").size_full().bg(th.popover).text_color(th.foreground).text_size(13)
+    return v_flex().id("diff-dialog").size_full().bg(inTab ? th.background : th.popover).text_color(th.foreground).text_size(13)
       .track_focus(this.handle).on_modifiers_changed((e) => { this.shift = Boolean(e.modifiers?.shift); })
-      .child(h_flex().h(46).flex_none().px(14).gap(10).items_center().border_b(1).border_color(th.border)
+      .child(h_flex().h(44).flex_none().px(14).gap(10).items_center().border_b(1).border_color(th.border)
         .child(icon("git-branch", 14).text_color(th.muted)).child(div().font_semibold().child(this.branch ?? ""))
         .child(h_flex().ml(8).p(3).gap(2).rounded(7).bg(th.raised)
           .child(seg("tab-changes", t("changes"), this.tab === "changes", (_e, cx) => this.setTab("changes", cx), "git-compare"))
@@ -335,15 +362,20 @@ export class Diff {
         .child(h_flex().p(3).gap(2).rounded(7).bg(th.raised)
           .child(seg("v-unified", t("unified"), this.view === "unified", (_e, cx) => { this.setView("unified"); cx.notify(); }, "rows"))
           .child(seg("v-split", t("split"), this.view === "split", (_e, cx) => { this.setView("split"); cx.notify(); }, "columns")))
-        .child(div().id("close").size(26).flex().items_center().justify_center().rounded(6).cursor_pointer().text_color(th.dim).hover((s) => s.bg(th.hover))
-          .on_click(() => closeOverlay(props().overlay)).child(icon("x", 14))))
+        .when(!inTab, (el) => el.child(div().id("close").size(26).flex().items_center().justify_center().rounded(6).cursor_pointer().text_color(th.dim).hover((s) => s.bg(th.hover))
+          .on_click(() => closeOverlay(props().overlay)).child(icon("x", 14)))))
       .child(h_flex().flex_1().min_h(0)
-        .child(v_flex().w(360).flex_none().h_full().border_r(1).border_color(th.border)
-          .child(this.tab === "changes" ? this.changesList(th) : this.historyList(th)))
+        .when(showList, (el) => el.child(v_flex().w(340).flex_none().h_full().border_r(1).border_color(th.border)
+          .child(this.tab === "changes" ? this.changesList(th) : this.historyList(th))))
         .child(v_flex().flex_1().min_w(0).h_full()
           .when(Boolean(f), (el) => el.child(h_flex().h(36).flex_none().px(12).gap(8).items_center().border_b(1).border_color(th.border)
             .child(badge(f.status, th)).child(div().flex_1().min_w(0).truncate().text_size(12.5).child(f.from ? `${f.from} → ${f.path}` : f.path))
-            .child(div().text_size(11).text_color(th.ansi2).child(`+${f.add}`)).child(div().text_size(11).text_color(th.ansi1).child(`-${f.del}`))))
+            .when(this.staged !== null && !this.commit, (el) => el.child(div().px(6).py(2).rounded(4).bg(th.raised).text_size(10.5).text_color(th.dim).child(this.staged ? t("stagedChanges") : t("unstagedChanges"))))
+            .child(div().text_size(11).text_color(th.ansi2).child(`+${f.add}`)).child(div().text_size(11).text_color(th.ansi1).child(`-${f.del}`))
+            .when(Boolean(this.root && f.status !== "D"), (el) => el.child(div().id("diff-open-file").size(24).flex().items_center().justify_center().rounded(5).cursor_pointer()
+              .text_color(th.dim).hover((s) => s.bg(th.hover).text_color(th.foreground)).tooltip(t("open"))
+              .on_click((_e, cx) => openEditorFile(cx, { space: this.space, path: `${this.root}/${f.path}`, on: this.on, root: this.root }))
+              .child(icon("file", 13))))))
           .child(this.diffBody(th))))
       .when(Boolean(this.error), (el) => el.child(div().px(14).py(8).border_t(1).border_color(th.border).text_size(12).text_color(th.ansi1).child(this.error)));
   }

@@ -33,7 +33,7 @@
       "title": "Herdr ADE: Source Control",
       "command": "layout.show",
       "args": {
-        "id": "drawer"
+        "id": "panel"
       },
       "words": "git index stage commit"
     }

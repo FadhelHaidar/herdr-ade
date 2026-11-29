@@ -33,7 +33,8 @@ class SyncTest(unittest.TestCase):
     def test_fresh_detached_deployment(self):
         self.sync()
         for name in ("layouts/herdr-ade.json", "layouts/herdr-ade.png", "mods/herdr-ade/main.js",
-                     "mods/herdr-ade/NOTICE", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json"):
+                     "mods/herdr-ade/NOTICE", "mods/better-sidebar/main.js", "mods/my-tabs/main.js",
+                     "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json"):
             self.assertEqual((self.dev / name).read_bytes(), (ROOT / name).read_bytes())
         self.assertEqual(json.loads((self.dev / "keys.json").read_bytes()),
                          json.loads((ROOT / "keys.json").read_bytes()))

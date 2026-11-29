@@ -1,22 +1,19 @@
 // The Source Control panel: the index the way VS Code draws it — staged and
-// working-tree sections, a commit box that commits what is staged, and the
-// branch's sync row (behind/ahead with Fetch, Pull, Push). Row actions open the
-// file, open the big diff at that file, stage, unstage, and discard working-tree
-// changes after a second click.
-//
-// The Changes panel beside it keeps 2code's shape (checkboxes, an inline diff
-// preview, everything against HEAD); this one is the index and the sync.
+// working-tree sections, total +/- line stats, a commit box that commits what
+// is staged, and the branch's sync row (behind/ahead with Fetch, Pull, Push).
+// Clicking a row opens the diff in the main panel (reusing one Diff tab per
+// space); row actions open the file in the editor, open the full diff dialog,
+// stage, unstage, and discard working-tree changes after a second click.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar } from "gpui-base";
 import { theme, settings, shared, openOverlay } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { readStatus, invalidate, poll } from "../lib/repoCache.js";
+import { readStatus, readDiffStat, invalidate, poll } from "../lib/repoCache.js";
 import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, aheadBehind, fetch, pull, push } from "../lib/scm.js";
 import { here, repoOf } from "../lib/git.js";
-import { openFile } from "../lib/editor.js";
-import { icon } from "../lib/ui.js";
-import { badge } from "./changes.js";
+import { openFile, openDiffTab } from "../lib/editor.js";
+import { icon, badge } from "../lib/ui.js";
 
 // The folder on its machine, like the top bar's key: a space object's own
 // timestamps change constantly, so JSON.stringify(here()) never settles.
@@ -49,6 +46,7 @@ export class Scm {
   init(_props, cx) {
     this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
     this.hasHead = true; this.limited = false; this.sync = { upstream: null, ahead: 0, behind: 0 };
+    this.stats = { add: 0, del: 0 };
     this.amend = false; this.busy = false; this.loading = false;
     this.note = null; this.error = null; this.confirm = null; this.hoverRow = null;
     this.root = null; this.on = null; this.context = null; this.focus = null;
@@ -88,6 +86,7 @@ export class Scm {
       this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
       this.error = null; this.note = null; this.confirm = null;
       this.sync = { upstream: null, ahead: 0, behind: 0 };
+      this.stats = { add: 0, del: 0 };
     }
     if (!cwd) return;
     this.loading = true;
@@ -95,20 +94,30 @@ export class Scm {
       try {
         const repo = await repoOf(cwd, on).catch(() => null);
         if (contextKey() !== context) return;
-        if (!repo) { this.root = null; this.error = t("notGit"); return; }
+        if (!repo) { this.root = null; this.stats = { add: 0, del: 0 }; this.error = t("notGit"); return; }
         this.root = repo.top; this.on = on;
-        const [status, sync] = await Promise.all([
+        const [status, sync, stats] = await Promise.all([
           readStatus(repo.top, on),
           aheadBehind(repo.top, on).catch(() => ({ upstream: null, ahead: 0, behind: 0 })),
+          readDiffStat(repo.top, on).catch(() => ({ add: 0, del: 0 })),
         ]);
         if (contextKey() !== context) return;
         this.staged = status.staged; this.unstaged = status.unstaged;
         this.untracked = status.untracked; this.conflicts = status.conflicts;
         this.hasHead = status.hasHead; this.limited = status.limited;
-        this.sync = sync; this.error = null;
+        this.sync = sync; this.stats = stats; this.error = null;
       } catch (e) { if (contextKey() === context) this.error = String(e?.message ?? e); }
       finally { this.loading = false; cx.notify(); }
     });
+  }
+
+  openMainDiff(entry, section) {
+    if (!this.root) return;
+    const opened = openDiffTab({
+      space: here().space?.id, root: this.root, on: this.on,
+      file: entry.path, staged: section === "conflict" ? null : section === "staged",
+    });
+    if (!opened) this.openDiff(entry);
   }
 
   // One action at a time; whatever it changed is re-read (the cache is dropped)
@@ -203,7 +212,7 @@ export class Scm {
       .when(!arming, (el) => el.child(icon("undo", 12)));
     const row = h_flex().id(`scm-row-${rowKey}`).h(28).flex_none().mx(4).px(6).gap(6).items_center().rounded(4).cursor_pointer()
       .hover((s) => s.bg(th.hover))
-      .on_click((_e, cx) => this.openPath(entry, cx))
+      .on_click(() => this.openMainDiff(entry, section))
       .on_hover((h, cx) => {
         if (h) this.hoverRow = rowKey;
         else if (this.hoverRow === rowKey) { this.hoverRow = null; if (this.confirm === rowKey) this.confirm = null; }
@@ -212,6 +221,7 @@ export class Scm {
       .child(image(fileIcon(entry.path, false, false, Boolean(settings().dark))).size(14).flex_none())
       .child(div().flex_none().max_w(150).truncate().text_color(th.foreground).child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(entry.from ? `← ${entry.from}` : dir));
+    row.child(glyph(`scm-open-${rowKey}`, th, "file", t("open"), (_e, cx) => this.openPath(entry, cx)));
     row.child(glyph(`scm-diff-${rowKey}`, th, "maximize", t("viewDiffRow"), () => this.openDiff(entry)));
     if (section === "staged") row.child(glyph(`scm-unstage-${rowKey}`, th, "undo", t("unstageFile"), (_e, cx) => this.unstageEntry(entry, cx)));
     else if (section !== "conflict") {
@@ -243,6 +253,9 @@ export class Scm {
     const header = h_flex().h(36).flex_none().px(10).gap(8).items_center().border_b(1).border_color(th.border)
       .child(icon("git-commit", 14).text_color(th.muted))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(th.muted).child(t("sourceControl")))
+      .when(Boolean(this.stats.add || this.stats.del), (el) => el
+        .child(div().text_size(11).text_color(th.ansi2).child(`+${this.stats.add}`))
+        .child(div().text_size(11).text_color(th.ansi1).child(`-${this.stats.del}`)))
       .child(div().text_size(11).text_color(th.dim).child(`${staged}/${staged + working}`))
       .child(glyph("scm-open-diff", th, "maximize", t("viewDiffRow"), () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", tab: "changes" } })));
 

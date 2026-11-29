@@ -21,7 +21,7 @@ export class Search {
   command(name, cx) {
     if (name !== "search") return;
     run("layout.show", { id: "panel" });
-    run("layout.select", { stack: "panel", child: "search" });
+    run("layout.select", { stack: "panel-body", child: "search" });
     this.input.focus();
     cx.timer.after(60, (cx) => { this.input.focus(); cx.notify(); });
   }
