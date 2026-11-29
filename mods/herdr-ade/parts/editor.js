@@ -6,13 +6,13 @@
 // go to a line (ctrl-g), soft wrap, auto-save (off until turned on), markdown
 // edit / split / preview, and images.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView, Scrollbar } from "gpui-base";
 import { theme, settings, shared, setShared, focused, panes, appHome, run } from "herdr";
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit } from "../lib/editor.js";
-import { cacheImage, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
+import { cacheImage, ensureDrawable, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
@@ -91,7 +91,7 @@ export class EditorPart {
     const rel = `mods/herdr-ade/.cache/view/${this.id}-${++this.imgGen}.svg`;
     const abs = `${appHome()}/${rel}`;
     await fs.mkdir(abs.slice(0, abs.lastIndexOf("/")), { recursive: true });
-    await fs.writeFile(abs, text, "utf8");
+    await fs.writeFile(abs, text);
     const size = parseImageSize(Array.from(text, (ch) => ch.charCodeAt(0) & 0xff), "svg");
     this.image = { rel, size, bytes: text.length, ext: "SVG" };
   }
@@ -113,9 +113,12 @@ export class EditorPart {
         return;
       }
       if (isImage(this.path)) {
-        const ext = this.path.split(".").pop(), rel = `mods/herdr-ade/.cache/view/${this.id}-${++this.imgGen}.${ext}`;
-        const bytes = await cacheImage(this.path, rel, this.on);
-        this.image = { rel, size: await imageSize(rel), bytes, ext: ext.toUpperCase() };
+        const ext = this.path.split(".").pop().toLowerCase();
+        const rawRel = `mods/herdr-ade/.cache/view/${this.id}-${++this.imgGen}.${ext}`;
+        const bytes = await cacheImage(this.path, rawRel, this.on);
+        const size = await imageSize(rawRel);
+        const rel = await ensureDrawable(rawRel);
+        this.image = { rel, size: size ?? await imageSize(rel), bytes, ext: ext.toUpperCase() };
         this.kind = "image";
         return;
       }
@@ -443,24 +446,31 @@ export class EditorPart {
     }
     const meta = [img?.ext, base ? `${base.w} × ${base.h}` : null, img?.bytes != null ? formatBytes(img.bytes) : null].filter(Boolean).join(" · ");
     return v_flex().flex_1().min_w(0).min_h(0).bg(th.background)
-      .child(div().id(`img-scroll-${this.id}`).flex_1().min_h(0).overflow_y_scrollbar().bg(bg)
-        .child(div().size_full().min_h(240).p(24).flex().items_center().justify_center()
-          .when(Boolean(img?.rel), (el) => el.child(image(img.rel).w(dims.w).h(dims.h).flex_none()))))
+      .child(div().flex_1().min_w(0).min_h(0).relative().bg(bg)
+        .child(v_flex().id(`img-scroll-${this.id}`).absolute().inset_0().overflow_scroll()
+          .child(div().min_w_full().min_h_full().flex_none().p(24).flex().items_center().justify_center()
+            .when(Boolean(img?.rel), (el) => el.child(image(img.rel).w(dims.w).h(dims.h).flex_none()))))
+        .child(Scrollbar.new(`img-scroll-${this.id}`).absolute().inset_0()))
       .when(Boolean(meta), (el) => el.child(h_flex().h(26).flex_none().px(12).items_center().justify_center().border_t(1).border_color(th.border).bg(th.chrome)
         .child(div().text_size(11).text_color(th.dim).child(meta))));
   }
 
   body(th) {
     const code = () => Editor.new(this.state).id(`ed-${this.id}`).absolute().inset_0();
-    const preview = () => div().id(`md-${this.id}`).absolute().inset_0().p(20).overflow_y_scrollbar()
-      .child(TextView.markdown(`mdv-${this.id}`, this.state.value()).selectable().on_link_click((url, cx) => cx.open_url(url)));
+    // overflow_y_scrollbar() wraps its child in a Scrollable container, which breaks
+    // absolute().inset_0() sizing inside a flex_1().min_h(0).relative() box.
+    const preview = () => div().flex_1().min_w(0).min_h(0).relative()
+      .child(v_flex().id(`md-${this.id}`).absolute().inset_0().overflow_y_scroll()
+        .child(div().w_full().flex_none().p(20)
+          .child(TextView.markdown(`mdv-${this.id}`, this.state.value()).w_full().selectable().on_link_click((url, cx) => cx.open_url(url)))))
+      .child(Scrollbar.vertical(`md-${this.id}`).absolute().inset_0());
     const box = (child) => div().flex_1().min_w(0).min_h(0).relative().child(child);
     if (this.kind === "text") return box(code());
     if (this.kind === "markdown") {
       if (this.mode === "edit") return box(code());
-      if (this.mode === "preview") return box(preview());
+      if (this.mode === "preview") return preview();
       // h_flex centers its children; the halves hold only absolute children, so give them the height.
-      return h_flex().flex_1().min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(box(preview()).h_full());
+      return h_flex().flex_1().min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(preview().h_full());
     }
     if (this.kind === "svg") {
       if (this.mode === "edit") return box(code());

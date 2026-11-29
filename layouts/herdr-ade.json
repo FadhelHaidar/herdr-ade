@@ -141,7 +141,8 @@
                     "mod": "better-sidebar",
                     "props": {
                       "view": "panel-toggle",
-                      "target": "panel"
+                      "target": "panel",
+                      "block": "panel-toggle"
                     }
                   }
                 }

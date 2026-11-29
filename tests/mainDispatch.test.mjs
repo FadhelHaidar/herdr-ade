@@ -143,6 +143,29 @@ test("EditorPart previews SVG files with zoom, backdrop, and Edit/Split/Preview 
   assert.equal(part.imgBg, "light");
 });
 
+test("EditorPart Markdown preview uses overflow_y_scroll with paired Scrollbar", async () => {
+  const EditorPart = PARTS.editor;
+  const part = new EditorPart();
+  const cx = {
+    notify() {},
+    spawn: (body) => { body(cx); },
+    timer: { after: () => ({ cancel() {} }), every: () => ({ cancel() {} }) },
+  };
+  part.init({ path: "/repo/README.md", on: null, root: "/repo", space: "s1" }, cx);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(part.kind, "markdown");
+  for (const mode of ["preview", "split"]) {
+    part.mode = mode;
+    const found = walk(nodeOf, part.render(cx));
+    const scrollArea = found.find((entry) => entry.node.id === `md-${part.id}`);
+    assert.ok(scrollArea, `missing md scroll container in ${mode}`);
+    const methods = scrollArea.node.calls.map(([name]) => name);
+    assert.ok(methods.includes("overflow_y_scroll"), `expected overflow_y_scroll in ${mode}`);
+    assert.ok(!methods.includes("overflow_y_scrollbar"), `must not wrap absolute inset_0 in overflow_y_scrollbar (${mode})`);
+    assert.ok(found.some((entry) => entry.node.tag === "scrollbar" && entry.node.id === `vertical:md-${part.id}`), `missing paired vertical Scrollbar in ${mode}`);
+  }
+});
+
 test("Host handles newTerminal and focusSidebar commands", () => {
   calls.length = 0;
   const host = new PARTS.host();

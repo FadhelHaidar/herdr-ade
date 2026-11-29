@@ -1,10 +1,13 @@
-import { appHome, exec } from "herdr";
+import { appHome, exec, window } from "herdr";
 import * as fs from "fs/promises";
 import { localWindows, powershell } from "./powershell.js";
 import { readBytes, decodeBase64 } from "./remoteFs.js";
 
 export const isImage = (path) => /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|tiff?)$/i.test(path);
 export const isSvg = (path) => /\.svg$/i.test(path);
+// Herdr's GPUI image() build renders PNG, GIF, WebP, and SVG natively; JPEG/BMP/ICO/TIFF/AVIF
+// need transcoding to PNG in the local cache so image() can draw them.
+const NATIVE_DRAWABLE = /\.(png|gif|webp|svg)$/i;
 const CACHE = "mods/herdr-ade/.cache";
 const MAX_REMOTE_BLOB_BYTES = 5 * 1024 * 1024;
 
@@ -43,6 +46,45 @@ export async function cacheImage(path, rel, on = null) {
   }
   const copied = await fs.readFile(abs).catch(() => null);
   return copied?.length ?? null;
+}
+
+// Converts non-native cached raster images (JPEG, BMP, ICO, TIFF, AVIF) to PNG
+// so GPUI image() can draw them. Returns the relative path to draw.
+export async function ensureDrawable(rel) {
+  if (!rel || NATIVE_DRAWABLE.test(rel)) return rel;
+  const pngRel = rel.replace(/\.[^.]+$/, ".png");
+  const src = `${appHome()}/${rel}`, dst = `${appHome()}/${pngRel}`;
+  try {
+    if (localWindows()) {
+      const winSrc = src.replace(/\//g, "\\"), winDst = dst.replace(/\//g, "\\");
+      await powershell(`param($src, $dst)
+        Add-Type -AssemblyName System.Drawing
+        try {
+          $img = [System.Drawing.Image]::FromFile($src)
+          try { $img.Save($dst, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $img.Dispose() }
+        } catch {
+          $ico = [System.Drawing.Icon]::new($src)
+          try {
+            $bmp = $ico.ToBitmap()
+            try { $bmp.Save($dst, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $bmp.Dispose() }
+          } finally { $ico.Dispose() }
+        }`, [winSrc, winDst]);
+    } else if (window()?.platform === "macos") {
+      const r = await exec("sips", ["-s", "format", "png", src, "--out", dst]);
+      if (r.code !== 0) return rel;
+    } else {
+      const script = 'if command -v convert >/dev/null 2>&1; then convert "$1" "png:$2"; elif command -v ffmpeg >/dev/null 2>&1; then ffmpeg -y -v error -i "$1" "$2"; elif command -v python3 >/dev/null 2>&1; then python3 -c "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], format=\\"PNG\\")" "$1" "$2"; else exit 1; fi';
+      const r = await exec("sh", ["-c", script, "herdr-ade", src, dst]);
+      if (r.code !== 0) return rel;
+    }
+    const out = await fs.readFile(dst).catch(() => null);
+    if (out && out.length > 0) {
+      await fs.unlink(src).catch(() => {});
+      return pngRel;
+    }
+  } catch {}
+  await fs.unlink(dst).catch(() => {});
+  return rel;
 }
 
 async function cacheBlob(root, rev, path, rel, on = null) {
@@ -86,14 +128,14 @@ async function cacheBlob(root, rev, path, rel, on = null) {
 
 export async function imageVersions(root, file, rev = "HEAD", next = null, on = null) {
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const ext = file.path.split(".").pop();
+  const ext = file.path.split(".").pop().toLowerCase();
   const before = `${CACHE}/diff/${id}-a.${ext}`, after = `${CACHE}/diff/${id}-b.${ext}`;
   const out = {};
-  if (file.status !== "A" && await cacheBlob(root, rev, file.from ?? file.path, before, on)) out.before = before;
+  if (file.status !== "A" && await cacheBlob(root, rev, file.from ?? file.path, before, on)) out.before = await ensureDrawable(before);
   if (file.status !== "D") {
     if (next === null) {
-      try { await cacheImage(`${root}/${file.path}`, after, on); out.after = after; } catch {}
-    } else if (await cacheBlob(root, next, file.path, after, on)) out.after = after;
+      try { await cacheImage(`${root}/${file.path}`, after, on); out.after = await ensureDrawable(after); } catch {}
+    } else if (await cacheBlob(root, next, file.path, after, on)) out.after = await ensureDrawable(after);
   }
   return out;
 }

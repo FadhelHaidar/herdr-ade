@@ -15,7 +15,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const window = () => ({ platform: "linux" });
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
-const { cacheImage, imageSize, imageVersions, isImage, isSvg, parseImageSize, formatBytes } = await import("../mods/herdr-ade/lib/images.js");
+const { cacheImage, ensureDrawable, imageSize, imageVersions, isImage, isSvg, parseImageSize, formatBytes } = await import("../mods/herdr-ade/lib/images.js");
 hook.deregister();
 
 const png = (width, height) => {
@@ -132,4 +132,34 @@ test("parseImageSize reads WebP, BMP, ICO, GIF, JPEG, and SVG dimensions", () =>
   // SVG with explicit dimensions and SVG with viewBox only
   assert.deepEqual(parseImageSize(Buffer.from('<svg width="48px" height="24px"></svg>'), "svg"), { w: 48, h: 24 });
   assert.deepEqual(parseImageSize(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"></svg>'), "svg"), { w: 120, h: 60 });
+});
+
+test("ensureDrawable converts non-native raster formats like JPEG to PNG and skips native formats", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "ade img "));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { writeFile, mkdir } = await import("node:fs/promises");
+  const calls = [];
+  useHost({
+    home,
+    exec: async (cmd, args) => {
+      calls.push([cmd, args]);
+      // Simulate the converter writing a PNG at args[4] (dst).
+      await writeFile(args[4], png(64, 32));
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+
+  // Native formats are untouched without running any converter.
+  assert.equal(await ensureDrawable("mods/herdr-ade/.cache/view/a.png"), "mods/herdr-ade/.cache/view/a.png");
+  assert.equal(await ensureDrawable("mods/herdr-ade/.cache/view/a.svg"), "mods/herdr-ade/.cache/view/a.svg");
+  assert.equal(calls.length, 0);
+
+  // JPEG is converted to PNG so GPUI image() can render it.
+  const jpgRel = "mods/herdr-ade/.cache/view/photo.jpg";
+  await mkdir(join(home, "mods/herdr-ade/.cache/view"), { recursive: true });
+  await writeFile(join(home, jpgRel), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  const outRel = await ensureDrawable(jpgRel);
+  assert.equal(outRel, "mods/herdr-ade/.cache/view/photo.png");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await imageSize(outRel), { w: 64, h: 32 });
 });

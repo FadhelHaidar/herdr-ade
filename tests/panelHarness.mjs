@@ -5,7 +5,7 @@
 import { registerHooks } from "node:module";
 
 const kit = `
-const node = (tag) => ({ tag, id: null, bg: null, onClick: null, children: [] });
+const node = (tag) => ({ tag, id: null, bg: null, onClick: null, calls: [], children: [] });
 const proxy = (n) => new Proxy({}, {
   get(_target, prop) {
     if (prop === "then") return undefined;
@@ -16,7 +16,7 @@ const proxy = (n) => new Proxy({}, {
     if (prop === "id") return (id) => { n.id = id; return proxy(n); };
     if (prop === "bg") return (bg) => { n.bg = bg; return proxy(n); };
     if (prop === "on_click") return (fn) => { n.onClick = fn; return proxy(n); };
-    return () => proxy(n);
+    return (...args) => { n.calls.push([String(prop), args]); return proxy(n); };
   },
 });
 export const nodeOf = (el) => (el ? el.__node : undefined);
@@ -38,7 +38,8 @@ export const v_flex = () => div();
 export const h_flex = () => div();
 export const Input = { new: () => div() };
 export const Textarea = { new: () => div() };
-export const Scrollbar = { vertical: () => div() };
+const scrollbar = (kind, id) => { const el = div(); el.__node.tag = "scrollbar"; el.__node.id = kind + ":" + id; return el; };
+export const Scrollbar = { new: (id) => scrollbar("both", id), vertical: (id) => scrollbar("vertical", id), horizontal: (id) => scrollbar("horizontal", id) };
 export const ScrollHandle = { new: () => ({ scroll_to: () => null, offset: () => 0 }) };
 export const EditorState = { new: (options = {}) => {
   let text = options.value ?? "", sel = { start: 0, end: 0 };
