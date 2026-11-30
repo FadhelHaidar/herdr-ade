@@ -4,13 +4,13 @@
 // ../NOTICE); changed to 2code's flat look and behavior, translated text.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
-import { spaces, panes, focused, exec, watchFolder, theme, settings, window, shared, openOverlay } from "herdr";
+import { spaces, panes, focused, exec, watchFolder, theme, settings, window, shared, openOverlay, checking } from "herdr";
 import { t } from "../lib/i18n.js";
-import { READ, place } from "../lib/git.js";
+import { READ, place, here } from "../lib/git.js";
 import { icon } from "../lib/ui.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
-import { poll, readStatus } from "../lib/repoCache.js";
+import { poll, readStatus, invalidate, paused } from "../lib/repoCache.js";
 
 function location() {
   const space = spaces().find((s) => s.active), f = focused();
@@ -21,7 +21,7 @@ function location() {
   return { cwd: (pane ? pane.cwd : f?.cwd) || place(space), on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
-const PER_FOLDER = 500, TOTAL = 5000, MAX_SAVED_CONTEXTS = 32;
+const PER_FOLDER = 500, TOTAL = 5000, MAX_SAVED_CONTEXTS = 32, WATCH_DEBOUNCE_MS = 300;
 const normPath = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 
 async function directory(path, on) {
@@ -53,12 +53,15 @@ export class Files {
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set();
-    this.watchHandle = null;
+    this.watchHandle = null; this.watchDebounce = null; this.watched = null;
+    this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingRefresh = false;
     this.refresh(cx);
     poll(cx, (cx) => this.refresh(cx));
   }
 
   stopWatch() {
+    this.watchDebounce?.cancel?.();
+    this.watchDebounce = null;
     this.watchHandle?.cancel?.();
     this.watchHandle = null;
     this.watched = null;
@@ -68,23 +71,69 @@ export class Files {
     this.stopWatch();
   }
 
+  snapshotPanes(space) {
+    const tabs = new Set((space?.tabs ?? []).map((tab) => tab.id));
+    const busy = {};
+    for (const pane of panes()) {
+      if (!pane.terminal || !tabs.has(pane.tab)) continue;
+      busy[pane.pane] = pane.status === "working" || Boolean(pane.program && !(pane.program.shell || pane.program.agent));
+    }
+    return busy;
+  }
+
+  invalidateAndRefresh(cx) {
+    if (this.context?.gitTop) invalidate(this.context.gitTop, this.on);
+    else if (this.root) invalidate(this.root, this.on);
+    else invalidate();
+    if (this.loading) {
+      this.pendingRefresh = true;
+      return;
+    }
+    this.refresh(cx);
+  }
+
+  // React to CLI file and Git changes (local, WSL and SSH) without waiting for
+  // the poll: live branch switches, finished terminal commands, and refocus.
+  detectExternalChanges(cx) {
+    let changed = false;
+    const { space, branch } = here();
+    if (branch !== this.branch) {
+      this.branch = branch;
+      changed = true;
+    }
+    const nextBusy = this.snapshotPanes(space);
+    for (const [id, busy] of Object.entries(nextBusy)) {
+      if (this.paneBusy[id] && !busy) changed = true;
+    }
+    this.paneBusy = nextBusy;
+    const isPaused = paused();
+    if (this.wasPaused && !isPaused) changed = true;
+    this.wasPaused = isPaused;
+    if (changed) this.invalidateAndRefresh(cx);
+  }
+
   watch(root, cx) {
-    if (this.on || this.watched === root) return;
+    if (this.on || checking() || !cx.spawn || this.watched === root) return;
     this.stopWatch();
     this.watched = root;
     const context = this.context;
     cx.spawn(async (cx) => {
       try {
-        while (this.context === context) {
+        while (this.context === context && this.watched === root) {
           const handle = watchFolder(root);
           this.watchHandle = handle;
           const batch = await handle;
           if (this.watchHandle === handle) this.watchHandle = null;
-          if (!this.current(context)) break;
-          if (batch?.length) this.refresh(cx);
+          if (!this.current(context) || this.watched !== root) break;
+          if (!batch?.length) { this.watched = null; break; }
+          this.watchDebounce?.cancel?.();
+          this.watchDebounce = cx.timer.after(WATCH_DEBOUNCE_MS, (nextCx) => {
+            this.watchDebounce = null;
+            if (this.current(context)) this.invalidateAndRefresh(nextCx);
+          });
         }
       } catch {
-        if (this.context === context) { this.watchHandle = null; this.watched = null; }
+        if (this.context === context && this.watched === root) { this.watchHandle = null; this.watched = null; }
       }
     });
   }
@@ -104,6 +153,7 @@ export class Files {
 
   refresh(cx) {
     const { cwd, on } = location(), next = key();
+    const { space, branch } = here();
     if (next !== this.context?.key) {
       this.stopWatch();
       if (this.context) {
@@ -113,8 +163,11 @@ export class Files {
       }
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on, gitTop: undefined }; this.root = cwd; this.normRoot = normPath(cwd); this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+      this.branch = branch; this.paneBusy = this.snapshotPanes(space); this.pendingRefresh = false;
       this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set(); this.error = null; this.limited = false;
       this.loading = false;
+    } else {
+      this.branch = branch;
     }
     if (!cwd || this.loading) return;
     const context = this.context;
@@ -158,7 +211,16 @@ export class Files {
         if (!this.current(context)) return;
         this.marks = marks; this.dirty = dirty; this.ignored = ignored; this.error = null; this.watch(cwd, cx);
       } catch (e) { if (this.current(context)) this.error = String(e); }
-      finally { if (this.context === context) this.loading = false; cx.notify(); }
+      finally {
+        if (this.context === context) {
+          this.loading = false;
+          if (this.pendingRefresh) {
+            this.pendingRefresh = false;
+            this.refresh(cx);
+          }
+        }
+        cx.notify();
+      }
     });
   }
 
@@ -225,9 +287,10 @@ export class Files {
 
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
+    else if (this.context) this.detectExternalChanges(cx);
     // File operations (menu, dialogs) ask for a refresh through shared state.
     const asked = shared("herdr-ade.filesRefresh");
-    if (asked && asked !== this.asked) { this.asked = asked; this.refresh(cx); }
+    if (asked && asked !== this.asked) { this.asked = asked; this.invalidateAndRefresh(cx); }
     const th = theme();
     shared("herdr-ade.locale");
     return v_flex().id("files").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
