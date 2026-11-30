@@ -1280,7 +1280,7 @@ export class Spaces {
     if (!showAgents) return wrap;
     // Unified Orca-style card enclosing both the space row and its inline agents.
     // Agents line up with the space's name: past the avatar, or past a worktree's branch icon.
-    return cardSurface(v_flex().id(`space-block-${w.id}`).flex_none().pb(4), t, w.active)
+    return cardSurface(v_flex().id(`space-block-${w.id}`).flex_none().mb(4).pb(4), t, w.active)
       .child(wrap)
       .children(this.agents.rows(w.id, t, tree ? 52 : 35));
   }
