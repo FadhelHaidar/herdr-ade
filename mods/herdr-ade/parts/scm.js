@@ -6,10 +6,10 @@
 // stage, unstage, and discard working-tree changes after a second click.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar } from "gpui-base";
-import { theme, settings, shared, openOverlay } from "herdr";
+import { theme, settings, shared, openOverlay, panes, watchFolder, checking } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { readStatus, readDiffStat, readGraphCached, invalidate, poll } from "../lib/repoCache.js";
+import { readStatus, readDiffStat, readGraphCached, invalidate, paused, poll } from "../lib/repoCache.js";
 import { assignLanes } from "../lib/graph.js";
 import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, aheadBehind, fetch, pull, push } from "../lib/scm.js";
 import { here, repoOf } from "../lib/git.js";
@@ -25,7 +25,7 @@ const contextKey = () => {
 const pathsOf = (entry) => (entry.from ? [entry.from, entry.path] : [entry.path]);
 
 // The graph rows: one 22 px line each, lanes drawn 10 px apart at the left.
-const LANE_W = 10, GRAPH_ROW = 22, GRAPH_MIN = 90, PAGE_MIN = 260;
+const LANE_W = 10, GRAPH_ROW = 22, GRAPH_MIN = 90, PAGE_MIN = 260, WATCH_DEBOUNCE_MS = 300;
 const laneColors = (th) => [th.ansi5, th.ansi4, th.ansi6, th.ansi2, th.ansi3, th.ansi1];
 
 const stored = (key, fallback) => {
@@ -67,15 +67,97 @@ export class Scm {
     this.amend = false; this.busy = false; this.loading = false;
     this.note = null; this.error = null; this.confirm = null; this.hoverRow = null;
     this.root = null; this.on = null; this.context = null; this.focus = null;
+    this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingRefresh = false;
+    this.watchHandle = null; this.watchDebounce = null; this.watched = null;
     this.repoKnown = false; this.rebuildingInputs = false;
     this.makeInputs();
     this.refresh(cx);
     poll(cx, (cx) => this.refresh(cx));
   }
 
+  stopWatch() {
+    this.watchDebounce?.cancel?.();
+    this.watchDebounce = null;
+    this.watchHandle?.cancel?.();
+    this.watchHandle = null;
+    this.watched = null;
+  }
+
   close() {
+    this.stopWatch();
     this.summaryState?.release();
     this.bodyState?.release();
+  }
+
+  snapshotPanes(space) {
+    const tabs = new Set((space?.tabs ?? []).map((tab) => tab.id));
+    const busy = {};
+    for (const pane of panes()) {
+      if (!pane.terminal || !tabs.has(pane.tab)) continue;
+      busy[pane.pane] = pane.status === "working" || Boolean(pane.program && !(pane.program.shell || pane.program.agent));
+    }
+    return busy;
+  }
+
+  // Invalidates the checkout's cache and refreshes now, or queues one fresh scan
+  // if another scan is already in flight (common on WSL/SSH round trips).
+  invalidateAndRefresh(cx) {
+    if (this.root) invalidate(this.root, this.on);
+    else invalidate();
+    if (this.busy || this.loading) {
+      this.pendingRefresh = true;
+      return;
+    }
+    this.refresh(cx);
+  }
+
+  // React to CLI Git actions (local, WSL and SSH) without waiting for the poll:
+  // live branch switches, finished terminal commands, and window refocus.
+  detectExternalChanges(cx) {
+    let changed = false;
+    const { space, branch } = here();
+    if (branch !== this.branch) {
+      this.branch = branch;
+      changed = true;
+    }
+    const nextBusy = this.snapshotPanes(space);
+    for (const [id, busy] of Object.entries(nextBusy)) {
+      if (this.paneBusy[id] && !busy) changed = true;
+    }
+    this.paneBusy = nextBusy;
+    const isPaused = paused();
+    if (this.wasPaused && !isPaused) changed = true;
+    this.wasPaused = isPaused;
+    if (changed) this.invalidateAndRefresh(cx);
+  }
+
+  watch(root, cx) {
+    if (this.on || checking() || !cx.spawn || this.watched === root) return;
+    this.stopWatch();
+    this.watched = root;
+    const context = this.context;
+    cx.spawn(async (cx) => {
+      try {
+        while (this.context === context && this.watched === root) {
+          const handle = watchFolder(root);
+          this.watchHandle = handle;
+          const batch = await handle;
+          if (this.watchHandle === handle) this.watchHandle = null;
+          if (this.context !== context || this.watched !== root) break;
+          if (!batch?.length) { this.watched = null; break; }
+          this.watchDebounce?.cancel?.();
+          this.watchDebounce = cx.timer.after(WATCH_DEBOUNCE_MS, (nextCx) => {
+            this.watchDebounce = null;
+            if (this.context === context) this.invalidateAndRefresh(nextCx);
+          });
+        }
+      } catch {
+        if (this.context === context && this.watched === root) {
+          this.watchHandle = null;
+          this.watched = null;
+        }
+      }
+    });
   }
 
   // Placeholders are fixed when an input is made, so they are made again (with
@@ -103,13 +185,17 @@ export class Scm {
   // Both sides of every change from the shared scan, with the branch's distance.
   refresh(cx) {
     if (this.busy || this.loading) return;
-    const { cwd, on } = here(), context = contextKey();
+    const { space, cwd, on, branch } = here(), context = contextKey();
     if (context !== this.context) {
+      this.stopWatch();
       this.context = context; this.root = null; this.repoKnown = false; this.on = on;
+      this.branch = branch; this.paneBusy = this.snapshotPanes(space); this.pendingRefresh = false;
       this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
       this.error = null; this.note = null; this.confirm = null; this.commits = [];
       this.sync = { upstream: null, ahead: 0, behind: 0 };
       this.stats = { add: 0, del: 0 };
+    } else {
+      this.branch = branch;
     }
     if (!cwd) return;
     this.loading = true;
@@ -123,6 +209,7 @@ export class Scm {
           this.root = top; this.on = on; this.repoKnown = Boolean(top);
         }
         if (!top) { this.root = null; this.stats = { add: 0, del: 0 }; this.error = t("notGit"); return; }
+        this.watch(top, cx);
         const [status, sync, stats, log] = await Promise.all([
           readStatus(top, on),
           aheadBehind(top, on).catch(() => ({ upstream: null, ahead: 0, behind: 0 })),
@@ -135,7 +222,14 @@ export class Scm {
         this.hasHead = status.hasHead; this.limited = status.limited;
         this.sync = sync; this.stats = stats; this.commits = assignLanes(log); this.error = null;
       } catch (e) { if (contextKey() === context) this.error = String(e?.message ?? e); }
-      finally { this.loading = false; cx.notify(); }
+      finally {
+        this.loading = false;
+        if (this.pendingRefresh && !this.busy) {
+          this.pendingRefresh = false;
+          this.refresh(cx);
+        }
+        cx.notify();
+      }
     });
   }
 
@@ -157,7 +251,7 @@ export class Scm {
       try { await work(); }
       catch (e) { if (contextKey() === context) this.note = String(e?.message ?? e); }
       finally {
-        this.busy = false; this.loading = false;
+        this.busy = false; this.loading = false; this.pendingRefresh = false;
         if (this.root) invalidate(this.root, this.on);
         this.refresh(cx);
         cx.notify();
@@ -375,7 +469,10 @@ export class Scm {
   }
 
   render(cx) {
-    if (this.context !== null && contextKey() !== this.context) this.refresh(cx);
+    if (this.context !== null) {
+      if (contextKey() !== this.context) this.refresh(cx);
+      else this.detectExternalChanges(cx);
+    }
     const th = theme();
     shared("herdr-ade.locale");
     if (locale() !== this.inputLocale && !this.rebuildingInputs) {

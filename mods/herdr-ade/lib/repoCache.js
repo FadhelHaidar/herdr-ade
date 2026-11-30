@@ -15,6 +15,9 @@ import { graphLog } from "./graph.js";
 
 export const FAST_MS = 2500;
 export const SLOW_MS = 10_000;
+// Keep cache TTL slightly shorter than the poll interval and stamp at scan start,
+// so a poll tick never hits the cache from the previous tick due to git latency.
+const TTL_MARGIN_MS = 500;
 const MAX_CACHE_ENTRIES = 16;
 
 const cache = new Map();
@@ -44,6 +47,8 @@ export function statusInterval() {
   return working ? FAST_MS : SLOW_MS;
 }
 
+const cacheTtl = () => Math.max(500, statusInterval() - TTL_MARGIN_MS);
+
 // Fresh for `ttl`, and one scan at a time per field: panels that ask together share one.
 function cached(key, field, scan, ttl) {
   let entry = cache.get(key);
@@ -59,11 +64,12 @@ function cached(key, field, scan, ttl) {
   if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.value);
   const running = entry[`${field}Task`];
   if (running) return running;
+  const startedAt = Date.now();
   const task = (async () => {
     try {
       const value = await scan();
       // A clear() during the scan (an agent finished) means this answer is stale on arrival.
-      if (cache.get(key) === entry) entry[field] = { value, at: Date.now() };
+      if (cache.get(key) === entry) entry[field] = { value, at: startedAt };
       return value;
     } finally {
       if (cache.get(key) === entry) delete entry[`${field}Task`];
@@ -79,7 +85,7 @@ function cached(key, field, scan, ttl) {
  * @param {string|null} [on]
  */
 export function readStatus(root, on = null) {
-  return cached(keyOf(root, on), "status", () => readScmStatus(root, on), statusInterval());
+  return cached(keyOf(root, on), "status", () => readScmStatus(root, on), cacheTtl());
 }
 
 async function scanDiffStat(root, on) {
@@ -111,7 +117,7 @@ async function scanDiffStat(root, on) {
 
 /** Added and deleted line counts for the top bar's `+n -n` chip. */
 export function readDiffStat(root, on = null) {
-  return cached(keyOf(root, on), "stat", () => scanDiffStat(root, on), statusInterval());
+  return cached(keyOf(root, on), "stat", () => scanDiffStat(root, on), cacheTtl());
 }
 
 /**
@@ -119,7 +125,7 @@ export function readDiffStat(root, on = null) {
  * added and deleted line counts, on the same scan and the same pace.
  */
 export function readChangesCached(root, on = null) {
-  return cached(keyOf(root, on), "changes", () => readChanges(root, on), statusInterval());
+  return cached(keyOf(root, on), "changes", () => readChanges(root, on), cacheTtl());
 }
 
 /**
@@ -127,7 +133,7 @@ export function readChangesCached(root, on = null) {
  * and the same pace as the status beside them.
  */
 export function readGraphCached(root, on = null) {
-  return cached(keyOf(root, on), "graph", () => graphLog(root, on), statusInterval());
+  return cached(keyOf(root, on), "graph", () => graphLog(root, on), cacheTtl());
 }
 
 /** Drops one checkout's cache, or every checkout's when `root` is left out. */

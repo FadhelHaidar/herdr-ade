@@ -3,9 +3,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const runCalls = [], sharedMap = {};
-const activeSpace = { id: "s1", active: true, machine: null, folder: "/repo", tabs: [] };
+const activeSpace = { id: "s1", active: true, machine: null, folder: "/repo", branch: "main", tabs: [] };
+const hostState = {
+  panes: [],
+  window: { platform: "linux", active: true },
+  exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+  watchFolder: async () => [],
+};
 const { Scm, nodeOf } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/parts/scm.js", {
   spaces: () => [activeSpace],
+  panes: () => hostState.panes,
+  window: () => hostState.window,
+  exec: (...args) => hostState.exec(...args),
+  watchFolder: (...args) => hostState.watchFolder(...args),
   run: (name, args) => { runCalls.push([name, args]); return null; },
   shared: (key) => sharedMap[key],
   setShared: (key, val) => { sharedMap[key] = val; return null; },
@@ -171,4 +181,152 @@ test("the graph collapses, keeps a resizable height, and the divider drags it", 
 
   ids = walk(nodeOf, part.render(cx)).map((entry) => entry.node.id).filter(Boolean);
   assert.ok(ids.includes("scm-graph-divider"), "the divider comes back with the section");
+});
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("SSH/WSL spaces refresh immediately on CLI branch switch, command completion, and window refocus", async (t) => {
+  const prevMachine = activeSpace.machine;
+  const prevBranch = activeSpace.branch;
+  const prevTabs = activeSpace.tabs;
+  const prevPanes = hostState.panes;
+  const prevWindow = hostState.window;
+  const prevExec = hostState.exec;
+  const prevWatch = hostState.watchFolder;
+  t.after(() => {
+    activeSpace.machine = prevMachine;
+    activeSpace.branch = prevBranch;
+    activeSpace.tabs = prevTabs;
+    hostState.panes = prevPanes;
+    hostState.window = prevWindow;
+    hostState.exec = prevExec;
+    hostState.watchFolder = prevWatch;
+  });
+
+  let logCalls = 0, watchCalls = 0, currentBranch = "main";
+  activeSpace.machine = "ssh-dev";
+  activeSpace.branch = "main";
+  activeSpace.tabs = [{ id: "t1" }];
+  hostState.panes = [{ pane: "p1", tab: "t1", terminal: "ssh-dev/t1", cwd: "/repo", branch: "main", status: "idle", program: { shell: true, agent: false } }];
+  hostState.window = { platform: "windows", active: true };
+  hostState.watchFolder = async () => { watchCalls++; return []; };
+  hostState.exec = async (_cmd, args) => {
+    if (args.includes("--show-toplevel")) return { code: 0, stdout: "/repo/.git\n/repo\n", stderr: "" };
+    if (args.includes("log")) {
+      logCalls++;
+      return { code: 0, stdout: `aaa111\x1faaa111\x1f\x1fAda\x1f1m ago\x1fHEAD -> ${currentBranch}\x1fcommit on ${currentBranch}\n`, stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+
+  const { part, cx } = panel();
+  await flush();
+  assert.equal(logCalls, 1);
+  assert.equal(watchCalls, 0, "remote SSH/WSL spaces do not start local watchFolder");
+  assert.equal(part.commits[0]?.subject, "commit on main");
+
+  // 1. Manual CLI checkout changes the live branch reported by Herdr.
+  currentBranch = "feat/remote";
+  hostState.panes[0].branch = "feat/remote";
+  part.render(cx);
+  await flush();
+  assert.equal(logCalls, 2, "branch switch invalidates cache and refreshes graph immediately");
+  assert.equal(part.commits[0]?.subject, "commit on feat/remote");
+
+  // 2. Manual CLI git commit on the same branch: terminal runs non-shell program then returns to shell.
+  hostState.panes[0].program = { shell: false, agent: false };
+  part.render(cx);
+  await flush();
+  assert.equal(logCalls, 2, "starting a command does not scan prematurely");
+
+  hostState.panes[0].program = { shell: true, agent: false };
+  part.render(cx);
+  await flush();
+  assert.equal(logCalls, 3, "command completion refreshes graph even when branch name is unchanged");
+
+  // 3. External terminal checkout while Herdr is inactive, then refocusing Herdr.
+  hostState.window = { platform: "windows", active: false };
+  part.render(cx);
+  await flush();
+  assert.equal(logCalls, 3);
+
+  hostState.window = { platform: "windows", active: true };
+  part.render(cx);
+  await flush();
+  assert.equal(logCalls, 4, "regaining window focus invalidates cache and refreshes");
+
+  // 4. Branch change arriving while a remote scan is already in flight queues one fresh scan.
+  part.loading = true;
+  currentBranch = "hotfix";
+  hostState.panes[0].branch = "hotfix";
+  part.render(cx);
+  assert.equal(part.pendingRefresh, true);
+  assert.equal(logCalls, 4);
+  part.loading = false;
+  part.refresh(cx);
+  await flush();
+  assert.equal(logCalls, 5);
+  assert.equal(part.commits[0]?.subject, "commit on hotfix");
+});
+
+test("local spaces debounce watchFolder events and refresh", async (t) => {
+  const prevMachine = activeSpace.machine;
+  const prevExec = hostState.exec;
+  const prevWatch = hostState.watchFolder;
+  t.after(() => {
+    activeSpace.machine = prevMachine;
+    hostState.exec = prevExec;
+    hostState.watchFolder = prevWatch;
+  });
+
+  let logCalls = 0, watchCount = 0;
+  let releaseWatch;
+  const timers = [];
+  activeSpace.machine = null;
+  hostState.exec = async (_cmd, args) => {
+    if (args.includes("--show-toplevel")) return { code: 0, stdout: "/repo/.git\n/repo\n", stderr: "" };
+    if (args.includes("log")) {
+      logCalls++;
+      return { code: 0, stdout: "bbb222\x1fbbb222\x1f\x1fAda\x1f1m ago\x1fHEAD -> main\x1flocal commit\n", stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  hostState.watchFolder = () => {
+    watchCount++;
+    if (watchCount === 1) {
+      const p = new Promise((resolve) => { releaseWatch = resolve; });
+      p.cancel = () => resolveWatch([]);
+      function resolveWatch(v) { releaseWatch?.(v); }
+      return p;
+    }
+    const p = Promise.resolve([]);
+    p.cancel = () => {};
+    return p;
+  };
+
+  const cx = context();
+  cx.timer = {
+    after: (ms, fn) => {
+      const handle = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } };
+      timers.push(handle);
+      return handle;
+    },
+    every: () => ({ cancel() {}, is_done: () => true }),
+  };
+
+  const part = new Scm();
+  part.init({}, cx);
+  await flush();
+  assert.equal(logCalls, 1);
+  assert.equal(watchCount, 1);
+
+  // Trigger a local filesystem change batch.
+  releaseWatch(["/repo/.git/HEAD"]);
+  await flush();
+  const debounce = timers.find((entry) => entry.ms === 300 && !entry.cancelled);
+  assert.ok(debounce, "watchFolder schedules a 300 ms debounce timer");
+  debounce.fn(cx);
+  await flush();
+  assert.equal(logCalls, 2, "debounced watchFolder invalidates cache and refreshes graph");
+  part.close();
 });

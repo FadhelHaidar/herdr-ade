@@ -21,7 +21,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
-  readStatus, readDiffStat, readChangesCached, statusInterval, agentWorking, paused, invalidate, poll,
+  readStatus, readDiffStat, readChangesCached, readGraphCached, statusInterval, agentWorking, paused, invalidate, poll,
   FAST_MS, SLOW_MS,
 } = await import("../mods/herdr-ade/lib/repoCache.js");
 hook.deregister();
@@ -189,4 +189,45 @@ test("a mutation drops the scan instead of waiting out the pace", posix, async (
   const after = await readStatus(repo.root, null);
   assert.equal(scans(), 2);
   assert.deepEqual(after.untracked.map((f) => f.path).sort(), ["a.txt", "b.txt"]);
+});
+
+test("a poll tick after statusInterval() does not hit the previous tick's graph cache", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "first");
+  const { calls } = useHost({ status: "idle" });
+  invalidate();
+
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  t.after(() => { Date.now = realNow; });
+
+  // Simulate a slow git log (e.g. over SSH/WSL) finishing 200 ms after it started.
+  const realExec = globalThis.adeCacheHost.exec;
+  globalThis.adeCacheHost.exec = async (...args) => {
+    const res = await realExec(...args);
+    now += 200;
+    return res;
+  };
+
+  const first = await readGraphCached(repo.root, "ssh-box");
+  assert.equal(first.length, 1);
+  assert.equal(calls.filter(([, args]) => args.includes("log")).length, 1);
+
+  // Immediately after, another caller still shares the cached graph.
+  await readGraphCached(repo.root, "ssh-box");
+  assert.equal(calls.filter(([, args]) => args.includes("log")).length, 1);
+
+  // A new commit lands, and the next poll tick fires SLOW_MS after the first scan started.
+  await writeFile(join(repo.root, "b.txt"), "two\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "second");
+  now = 1_000_000 + SLOW_MS;
+
+  const second = await readGraphCached(repo.root, "ssh-box");
+  assert.equal(second.length, 2);
+  assert.equal(second[0].subject, "second");
+  assert.equal(calls.filter(([, args]) => args.includes("log")).length, 2);
 });
