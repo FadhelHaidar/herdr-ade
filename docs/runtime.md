@@ -1,90 +1,90 @@
-# The mod runtime
+# The Mod Runtime
 
-Herdr runs mods inside **embedded QuickJS** — plain ES Modules, zero build step —
-rendered through Rust/GPUI. Not Electron, not a DOM, not Node. Almost every rule
-below exists because one of those three is missing where you expect it.
+Herdr runs mods inside **embedded QuickJS** as plain ES Modules with zero build step.
+Rust/GPUI renders them.
+It is not Electron, not a DOM, not Node.
+Almost each rule below exists because one of those three is absent.
 
-## Timers, spawning and talking to other mods
+## Timers, Spawning and Talk to Other Mods
 
-| You want | You cannot | Use |
+| Objective | Forbidden Form | Approved Form |
 |---|---|---|
 | a delay | `setTimeout` / `setInterval` | `cx.timer.after(...)`, `cx.timer.every(...)` |
 | async work | `await` at module top level | `cx.spawn(...)` |
-| another mod's function | `import "../other-mod/main.js"` | `shared()` / `setShared()` |
-| opening a mod's UI | mounting it yourself | `run(...)`, `openOverlay(...)` |
+| use a function from a different mod | `import "../other-mod/main.js"` | `shared()` / `setShared()` |
+| open UI from a different mod | mount it directly | `run(...)`, `openOverlay(...)` |
 
-Cross-mod communication is one-way in practice: publish state with `setShared` and
-read it with `shared`. That is how `live-ports` hands its scan to `my-status`, how
-`project-settings` reaches `better-sidebar` and `new-worktree`, and how the panel
-receives `{ name, nonce }` on `shared("herdr-ade.command")`.
+Cross-mod communication is one-way in practice:
+publish state with `setShared` and read it with `shared`.
+This is how `live-ports` sends its scan to `my-status`,
+how `project-settings` reaches `better-sidebar` and `new-worktree`,
+and how the panel receives `{ name, nonce }` on `shared("herdr-ade.command")`.
 
-## A hidden part sees no `nextCommand()`
+## A Hidden Part Receives No `nextCommand()`
 
-A part that is not drawn is never asked to act. So the layout keeps a 0 px
-`ade-host` block (`part: "host"`) mounted at all times: it is what makes the
-global `herdr-ade.*` commands (`newTerminal`, `focusSidebar`, `find`, `diff`,
-`search`, `agents`) work while the right panel is hidden.
+A part that is not drawn never receives a request to act.
+Thus the layout keeps a 0 px `ade-host` block (`part: "host"`) mounted at all times.
+It makes the global `herdr-ade.*` commands (`newTerminal`, `focusSidebar`, `find`, `diff`, `search`, `agents`) operate while the right panel is hidden.
 
-Panel-owned commands cannot rely on that: `TAB_COMMANDS` in `main.js` must show
-the `panel` block, select the right child in `panel-body`, *then* hand off focus.
-Writing a panel entry point that assumes it is already visible produces the
-"command does nothing the first time" bug.
+Panel-owned commands cannot use that host alone:
+`TAB_COMMANDS` in `main.js` must show the `panel` block,
+select the correct child in `panel-body`,
+*then* transfer focus.
+A panel entry point that assumes it is already visible causes the fault "command does nothing on first use".
 
-## QuickJS `buffer` and `crypto` are stubs
+## QuickJS `buffer` and `crypto` Are Stubs
 
 - `Buffer.from(x, "utf8").toString("base64")` returns `""`.
-- `createHash().update()` ignores byte arrays; it only accepts strings.
+- `createHash().update()` ignores byte arrays; it accepts strings only.
 
-So `lib/remoteFs.js` encodes UTF-8 and base64 itself, and hashes through a
-string. Both were checked inside the real runtime with `herdr-app check`, byte
-for byte against Node. Keep every UTF-8/base64 encode and decode in that module —
-and keep the validation (encoded length `% 4 == 0`, trailing `={0,2}` padding) that
-makes a truncated remote read fail loudly instead of decoding garbage.
+Thus `lib/remoteFs.js` encodes UTF-8 and base64 itself, and hashes through a string.
+Both functions were checked inside the real runtime with `herdr-app check`, byte for byte against Node.
+Keep all UTF-8/base64 encode and decode operations in that module.
+Keep the validation (encoded length `% 4 == 0`, trailing `={0,2}` padding).
+It makes a truncated remote read fail clearly and not decode bad data.
 
 ## `checking()`
 
-`herdr-app check` loads the mod for real. `init()` runs, shared state starts empty
-and stays in memory (your `shared.json` is untouched), and `exec`, `hc` and
-`writeTextFile` still execute — with a warning. `checking()` is true for the whole
-check and false in a live window, so guard both kinds of "only in a real window":
+`herdr-app check` loads the mod for real.
+`init()` runs, shared state starts empty and stays in memory (your `shared.json` stays untouched), and `exec`, `hc` and `writeTextFile` still run, with a warning.
+`checking()` is true for the full check and false in a live window.
+Thus guard both types of "only in a real window" operations:
 
 ```js
 if (checking()) return;                     // side effects in init(): spawning, writing
 if (cx.spawn && !checking()) { /* loop */ }  // an endless nextCommand() loop
 ```
 
-Without the first, merely checking a mod starts agents and writes files. Without
-the second, a correct loop looks like a hang at check time.
+Without the first guard, a check of a mod starts agents and writes files.
+Without the second guard, a correct loop looks like a hang at check time.
 
-## Windows host, WSL and SSH spaces
+## Windows Host, WSL and SSH Spaces
 
-The UI often runs as `herdr-app.exe` on Windows while spaces live on `machine:
-"wsl"` or an SSH host. Never assume `pbcopy`, `osascript`, `sysctl` or a local
-`sh`:
+The UI often runs as `herdr-app.exe` on Windows while spaces are on `machine: "wsl"` or an SSH host.
+Never assume `pbcopy`, `osascript`, `sysctl` or a local `sh`:
 
 - clipboard → `cx.write_to_clipboard(...)`
 - local Windows operations → `lib/powershell.js`
-- anything on the other machine → POSIX `sh` with positional argv (`"$1"`) via
-  `{ on }`, never string interpolation into the script
+- operations on the other machine → POSIX `sh` with positional argv (`"$1"`) through `{ on }`, never string interpolation into the script
 
-**PowerShell curly quotes:** `lib/powershell.js` intentionally doubles ASCII `'`
-**and** typographic `‘’‚‛` inside single-quoted PowerShell literals, because
-PowerShell parses typographic quotes as string delimiters. Do not "simplify" it to
-`'` only — that was verified against a real `powershell.exe`, and the finding is
-recorded in `plans/review-results.md`.
+**PowerShell curly quotes:**
+`lib/powershell.js` intentionally doubles ASCII `'` **and** typographic `‘’‚‛` inside single-quoted PowerShell literals, because PowerShell reads typographic quotes as string limits.
+Do not simplify it to `'` only.
+That behavior was verified against a real `powershell.exe`, and the finding is recorded in `plans/review-results.md`.
 
-## GPUI images
+## GPUI Images
 
-| Call | Renders |
+| Call | Function |
 |---|---|
-| `image(path)` | full colour: PNG, JPEG, GIF, WebP, SVG, BMP, ICO, AVIF, TIFF — colours preserved |
-| `svg(path)` | a monochrome UI icon, tinted by `text_color(...)` |
+| `image(path)` | Shows full colour: PNG, JPEG, GIF, WebP, SVG, BMP, ICO, AVIF, TIFF. Colours stay intact. |
+| `svg(path)` | Shows a monochrome UI icon, tinted by `text_color(...)` |
 
-Using `svg()` for a user asset silently flattens it to a single tint; using
-`image()` for a toolbar glyph ignores your theme.
+Use of `svg()` for a user asset silently flattens it to a single tint.
+Use of `image()` for a toolbar glyph ignores your theme.
 
-## Builder chains fail quietly
+## Builder Chains Fail Silently
 
-A GPUI builder chain that loses a closing paren still parses and still runs — it
-just nests one block inside another. That happened once, which is why
-`tests/panelHarness.mjs` exists; see [`testing.md`](testing.md).
+A GPUI builder chain that misses a closing paren still parses and still runs.
+It only nests one block inside a different block.
+That occurred once, which is why `tests/panelHarness.mjs` exists.
+See [`testing.md`](testing.md).

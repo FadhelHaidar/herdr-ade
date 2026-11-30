@@ -1,55 +1,59 @@
-# Developing Herdr ADE
+# Develop Herdr ADE
 
-These pages are for people who build, test or ship the layout and its mods.
-Everything a user needs is in [`../README.md`](../README.md). The rules a coding
-agent must follow are in [`../AGENTS.md`](../AGENTS.md) — read those first, then
-come back here for the reasoning.
+These pages are for persons who build, test or ship the layout and its mods.
+[`../README.md`](../README.md) contains all data for users.
+[`../AGENTS.md`](../AGENTS.md) contains the rules for coding agents.
+Read those rules first, then return here for background data.
 
-| Page | Covers |
+| Page | Content |
 |---|---|
-| [`runtime.md`](runtime.md) | what the mod runtime allows: no DOM, no `setTimeout`, QuickJS `buffer`/`crypto` stubs, GPUI `image()` vs `svg()` |
-| [`architecture.md`](architecture.md) | the mod map, the layout geometry, and the invariants that keep the pieces coherent |
-| [`remote-files.md`](remote-files.md) | the single write path, the SHA-256 save protocol, size caps, image decoding |
-| [`testing.md`](testing.md) | test suites, the headless panel harness, the live smoke checklist |
-| [`release.md`](release.md) | app homes, `sync.sh` flags (`--dev`, `--launch`), promoting a verified dev build |
+| [`runtime.md`](runtime.md) | What the mod runtime permits: no DOM, no `setTimeout`, QuickJS `buffer`/`crypto` stubs, GPUI `image()` against `svg()` |
+| [`architecture.md`](architecture.md) | The mod map, the layout geometry, and the rules that keep the parts coherent |
+| [`remote-files.md`](remote-files.md) | The single write path, the SHA-256 save protocol, size limits, image decoding |
+| [`testing.md`](testing.md) | Test suites, the headless panel harness, the live smoke checklist |
+| [`release.md`](release.md) | App homes, `sync.sh` flags (`--dev`, `--launch`), promotion of a verified dev build |
 
 ## Prerequisites
 
-- Herdr installed. On Windows/WSL the UI runs as `herdr-app.exe` while spaces
-  live on `wsl` or SSH hosts. Set `HERDR_APP_EXE` when the app is not on `PATH`.
-- `bash` and `python3` for `scripts/sync.sh` and the Python tests; `node` for the
-  `.mjs` tests.
-- Editor type hints: copy `herdr.d.ts` and `gpui-kit.d.ts` from your installed
-  app home into `mods/herdr-ade/`. They are version-specific and deliberately
-  ignored by Git and by sync.
+- Install Herdr.
+  On Windows/WSL the UI runs as `herdr-app.exe` while spaces are on `wsl` or SSH hosts.
+  Set `HERDR_APP_EXE` when the app is not on `PATH`.
+- Install `bash` and `python3` for `scripts/sync.sh` and the Python tests.
+  Install `node` for the `.mjs` tests.
+- For editor type hints: copy `herdr.d.ts` and `gpui-kit.d.ts` from your installed app home into `mods/herdr-ade/`.
+  They are version-specific.
+  Git and sync ignore them by design.
 
-## The dev loop
+## The Dev Loop
 
-Always develop in this checkout and sync into a **detached** app home:
+Always develop in this checkout.
+Sync into a **detached** app home:
 
 ```sh
 ./scripts/sync.sh --dev            # sync mods, layout, themes, keys -> herdr-app-dev
 ./scripts/sync.sh --dev --launch   # sync, then start the detached dev window
 ```
 
-The dev window is a second app home (`.config/herdr-app-dev`): its own layouts,
-keys, mods, shared state and window size. The primary config is untouched, so
-the two never collide.
+The dev window is a second app home (`.config/herdr-app-dev`).
+It has its own layouts, keys, mods, shared state and window size.
+The primary config stays untouched, so the two homes never interfere.
 
-`--launch` (which requires `--dev`) starts it with `HERDR_APP_HOME` set (on WSL
-it adds `WSLENV=HERDR_APP_HOME`, the only way a Win32 child sees that variable)
-and prints the launched executable, app home, and switch shortcut; without
-`--launch`, `sync.sh --dev` prints the PowerShell to run by hand. Switch the dev
-window with `Ctrl+Shift+L` → `herdr-ade`.
+`--launch` (which requires `--dev`) starts the window with `HERDR_APP_HOME` set.
+On WSL it adds `WSLENV=HERDR_APP_HOME`.
+This is the only way a Win32 child sees that variable.
+It prints the launched program, app home, and switch shortcut.
+Without `--launch`, `sync.sh --dev` prints the PowerShell commands for manual start.
+Switch the dev window with `Ctrl+Shift+L` → `herdr-ade`.
 
-**What is *not* separate: herdr-core.** Both windows attach to the same core, so
-they show the same spaces and terminals (`HERDR_APP_HOME` picks a window's
-config, not its core; the app does not read `HC_SOCKET`). Test edits in a
-throwaway space (`Ctrl+Shift+N`) over a throwaway repo; your daily spaces and
-layout stay as they are.
+**What is *not* separate: herdr-core.**
+Both windows use the same core, so they show the same spaces and terminals.
+`HERDR_APP_HOME` selects a window config, not its core.
+The app does not read `HC_SOCKET`.
+Test edits in a temporary space (`Ctrl+Shift+N`) over a temporary repo.
+Your daily spaces and layout stay unchanged.
 
 Run the check and launch commands printed by `sync.sh` in **Windows PowerShell**.
-Once the dev window opens:
+After the dev window opens, run:
 
 ```powershell
 & $app status
@@ -57,39 +61,40 @@ Once the dev window opens:
 Get-ChildItem $env:HERDR_APP_HOME -Filter '*.error' -Recurse
 ```
 
-## What Herdr gives you
+## What Herdr Gives You
 
-There is no `herdr-app dev` command — `herdr-app dev` answers *unknown argument*.
-But mod and layout development is a default feature of the stock app:
+There is no `herdr-app dev` command.
+`herdr-app dev` returns *unknown argument*.
+But mod and layout development is a default function of the stock app:
 
-| Command | Does |
+| Command | Function |
 |---|---|
-| *save* | **Save to reload.** A saved change under the app home's `mods/` reloads in the window; a broken save keeps the old version running and reports the error. |
-| `herdr-app check <mod dir>` | loads the mod, builds it and materializes its eager elements in a hidden window; exits nonzero with the exact error, and validates link rules and `handleLink`. `--print-spec` also dumps the element tree it built. |
-| `herdr-app status` | current layout, focus, overlays, zoom, and file/mod errors. |
-| `herdr-app shot /tmp/mod.png` | saves the window frame — the only visual check that counts. |
-| `herdr-app commands` | every command with its arguments (`layout.*`, `mod.*`, …). |
-| `mod.clone` / `layout.clone` | copy a shipped mod or layout before editing it; shipped ones belong to Herdr. |
-| `layout.set` / `toggle` / `show` / `hide` / `resize` / `select` / `reset` | live layout surgery; `reset` keeps the old file aside. |
+| *save* | **Save to reload.** A saved change below the app home `mods/` reloads in the window. A broken save keeps the old version and reports the error. |
+| `herdr-app check <mod dir>` | Loads the mod, builds it and makes its eager elements in a hidden window. Exits with non-zero status and the exact error. Validates link rules and `handleLink`. `--print-spec` also shows the element tree it made. |
+| `herdr-app status` | Shows current layout, focus, overlays, zoom, and file/mod errors. |
+| `herdr-app shot /tmp/mod.png` | Saves the window frame. This is the only visual check that counts. |
+| `herdr-app commands` | Lists all commands with arguments (`layout.*`, `mod.*`, …). |
+| `mod.clone` / `layout.clone` | Copies a shipped mod or layout before you edit it. Shipped mods belong to Herdr. |
+| `layout.set` / `toggle` / `show` / `hide` / `resize` / `select` / `reset` | Live layout operations. `reset` keeps the old file aside. |
 
-`check` only covers load and eager materialization — not layout, paint, deferred
-slots, nested view renders, later interaction or async state. So the loop is
-`check` → sync → look at `shot` → confirm in the window.
+`check` covers load and eager materialization only.
+It does not cover layout, paint, deferred slots, nested view renders, later interaction or async state.
+So use this loop: `check` → sync → look at `shot` → confirm in the window.
 
-Two files are generated, so they are never part of this repo: Herdr rewrites
-`$HERDR_APP_HOME/AGENTS.md` (1300 lines on settings, layouts, commands and the
-`herdr` module) and the `.d.ts` files beside it on every start. Do not edit them;
+Two files are generated, so they are never in this repo:
+Herdr rewrites `$HERDR_APP_HOME/AGENTS.md` (1300 lines about settings, layouts, commands and the `herdr` module) and the `.d.ts` files adjacent to it on each start.
+Do not edit them.
 `sync.sh` skips `*.d.ts` for the same reason.
 
-**Two files named `AGENTS.md`:** the one at this repo's root holds the rules for
-working on *this* checkout; `$HERDR_APP_HOME/AGENTS.md` is Herdr's installed guide
-to *its own* APIs. Read that one before writing a timer, a `watchFolder`, or a
-layout block.
+**Two files named `AGENTS.md`:**
+The file at the root of this repo contains the rules to work on *this* checkout.
+`$HERDR_APP_HOME/AGENTS.md` is the installed Herdr guide to *its own* APIs.
+Read that file before you write a timer, a `watchFolder`, or a layout block.
 
-`Ctrl+Alt+Shift+Escape` is the escape hatch: it brings back the `main` layout and
-sets a broken `keys.json` aside.
+`Ctrl+Alt+Shift+Escape` is the escape procedure:
+it restores the `main` layout and moves a broken `keys.json` aside.
 
-## Verify before every commit
+## Verify Before Each Commit
 
 ```sh
 python3 -m unittest discover -s tests -v
@@ -98,11 +103,16 @@ find mods -name '*.js' -print0 | xargs -0 -n1 node --check
 python3 -c 'import json, glob; [json.load(open(f)) for f in glob.glob("**/*.json", recursive=True)]'
 ```
 
-Passing tests does not replace the live smoke test in
-[`testing.md`](testing.md) — the Node suites run POSIX fixtures against a mocked
-Herdr host API.
+Run all four commands before each commit.
+The last two are fast.
+They find the two failures that are invisible in a diff:
+a syntax error in a mod that Herdr refuses to load,
+and an unbalanced brace in a JSON layout.
 
-## Where things live
+Passing tests does not replace the live smoke test in [`testing.md`](testing.md).
+The Node suites run POSIX fixtures against a mocked Herdr host API.
+
+## Where Files Are
 
 ```
 layouts/herdr-ade.json     the 3-column layout, theme binding, the 0 px ade-host block
@@ -115,8 +125,9 @@ tests/                     node --test suites + the panel harness, Python sync t
 plans/                     planning notes and per-commit reviews (historical)
 ```
 
-`mods/` here is **only** the ADE's own mods. The app home additionally holds
-Herdr's shipped mods (`workspace-chrome`, `menu`, `new-menu`, `pane`, `tabs`,
-`worktree`, `workspace-status`, …), which are neither in this repo nor synced.
-They matter: the layout mounts `workspace-chrome` as its brand block and the shell
-mods load 10 of its SVGs — see [`architecture.md`](architecture.md).
+`mods/` here contains **only** the ADE mods.
+The app home also contains Herdr shipped mods (`workspace-chrome`, `menu`, `new-menu`, `pane`, `tabs`, `worktree`, `workspace-status`, …).
+They are not in this repo and sync does not copy them.
+They are still necessary:
+the layout mounts `workspace-chrome` as its brand block and the shell mods load 10 of its SVGs.
+See [`architecture.md`](architecture.md).

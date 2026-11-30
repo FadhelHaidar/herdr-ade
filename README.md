@@ -1,18 +1,19 @@
 # Herdr ADE
 
-An Agent Development Environment for [Herdr](https://herdr.app): **Orca's UI
-shell** (forked from [VladTemp27/herdr-orca](https://github.com/VladTemp27/herdr-orca),
-Apache-2.0) combined with an IDE right panel (**Files**, **Source Control**,
-**Project Search**), **main-panel Git diff & agent review**, terminal `Ctrl+Click`
-file links, and an editor that saves to whichever machine a file lives on.
+Herdr ADE is an Agent Development Environment for [Herdr](https://herdr.app).
+It uses the Orca UI shell (forked from [VladTemp27/herdr-orca](https://github.com/VladTemp27/herdr-orca), Apache-2.0).
+It adds an IDE right panel (**Files**, **Source Control**, **Project Search**).
+It adds main-panel Git diff and agent review.
+It adds terminal `Ctrl+Click` file links.
+It adds an editor that saves files on any machine.
 
 ![The Herdr ADE window](layouts/herdr-ade.png)
 
-IDE parts originated from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9).
+The IDE parts come from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9).
 See [`NOTICE`](NOTICE) and [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE).
 
-Building on it, testing it, or changing a mod? That lives in **[`docs/`](docs/index.md)**;
-[`AGENTS.md`](AGENTS.md) holds the rules a coding agent must follow.
+To build, test, or change a mod, read **[`docs/`](docs/index.md)**.
+[`AGENTS.md`](AGENTS.md) contains the rules for coding agents.
 
 ## Install
 
@@ -21,156 +22,183 @@ Building on it, testing it, or changing a mod? That lives in **[`docs/`](docs/in
 ./scripts/sync.sh --dev      # into ~/.config/herdr-app-dev (a second window)
 ```
 
-`sync.sh` copies `mods/` (the 13 Orca shell mods and `herdr-ade`),
-`themes/herdr-ade-*.json` and `layouts/herdr-ade.json`, and adds the
-`layout:herdr-ade` / `mod:herdr-ade` bindings to `keys.json` (backing it up
-first). Then switch with `Ctrl+Shift+L` → `herdr-ade`. For `--dev`, launch
-the detached window with `--dev --launch` (or set `HERDR_APP_HOME` to the same
-folder; on Windows from WSL add `WSLENV=HERDR_APP_HOME` or the child process
-won't see it). Details in [`docs/release.md`](docs/release.md).
+`sync.sh` copies these files:
 
-`herdr-app check <app home>/mods/herdr-ade` reports what a bad edit broke before
-the window is restarted; `Ctrl+Alt+Shift+Escape` always brings back the `main`
-layout and sets a broken `keys.json` aside.
+- `mods/` (the 13 Orca shell mods and `herdr-ade`)
+- `themes/herdr-ade-*.json` and `layouts/herdr-ade.json`
+- The `layout:herdr-ade` / `mod:herdr-ade` bindings in `keys.json`
 
-## The window
+The script makes a backup of `keys.json` before it changes it.
+Then press `Ctrl+Shift+L` and select `herdr-ade`.
 
-| Where | What |
+For `--dev`, add `--launch` to start the detached window.
+Or set `HERDR_APP_HOME` to the same folder.
+On Windows from WSL, also set `WSLENV=HERDR_APP_HOME`.
+If you do not set it, the child process does not see the variable.
+For more data, read [`docs/release.md`](docs/release.md).
+
+`herdr-app check <app home>/mods/herdr-ade` finds errors before you restart the window.
+`Ctrl+Alt+Shift+Escape` restores the `main` layout.
+It also moves a broken `keys.json` aside.
+
+## The Window
+
+| Area | Content |
 |---|---|
-| Left sidebar (268 px) | Orca's `better-sidebar`: machines, folders, projects with nested worktrees and inline agents & sub-agents, hover cards (PR, issue, live ports), worktree notes, and a footer (`Ctrl+Shift+A` toggles the Agents panel). |
-| Center workspace | Pill tab bar (`my-tabs`, with Windows window controls, editor dirty dots and unsaved-close confirmation) + run actions (`t3-actions`) + right-panel toggle; framed terminal, editor and Diff tabs with `my-pane` headers; 28 px bottom status bar (`my-status` + `live-ports`). |
-| Right panel (368 px) | Mode bar switching between **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). `Ctrl+Shift+G` or `Ctrl+Shift+B` toggles it. |
+| Left sidebar (268 px) | Orca `better-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (PR, issue, live ports), worktree notes, and a footer (`Ctrl+Shift+A` shows the Agents panel). |
+| Center workspace | Pill tab bar (`my-tabs`, with Windows window controls, editor dirty dots and unsaved-close confirmation) and run actions (`t3-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `my-pane` headers. Bottom status bar, 28 px (`my-status` and `live-ports`). |
+| Right panel (368 px) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 
-A 0 px command host is mounted at all times, so the global commands
-(`newTerminal`, `find`, `diff`, `search`, `agents`, `focusSidebar`) work even
-while the right panel is hidden.
+A 0 px command host is always mounted.
+Thus the global commands (`newTerminal`, `find`, `diff`, `search`, `agents`, `focusSidebar`) operate even when the right panel is hidden.
 
 ## Keys
 
-| Key | Does |
+| Key | Function |
 |---|---|
-| `Ctrl+S` | save (any machine; a stale file is a conflict, not a clobber) |
-| `Ctrl+F` / `Ctrl+G` | find in the file (Enter next, `Shift+Enter` previous) / go to `line[:column]` |
-| `Ctrl+Shift+O` | split the current file beside its terminal |
-| `Ctrl+Shift+K` | find file |
-| `Ctrl+Shift+F` | project search |
-| `Ctrl+Shift+A` | agents |
-| `Ctrl+Shift+G` / `Ctrl+Shift+B` | right drawer (Source Control) |
-| `Ctrl+Shift+D` | diff dialog (select lines → review comments → send to an agent) |
-| `Ctrl+Shift+T` | new terminal |
-| `Ctrl+Shift+L` | switch layout |
+| `Ctrl+S` | Save the file (on any machine; a stale file causes a conflict, not data loss) |
+| `Ctrl+F` / `Ctrl+G` | Find in the file (Enter for next, `Shift+Enter` for previous) / go to `line[:column]` |
+| `Ctrl+Shift+O` | Open the current file beside its terminal |
+| `Ctrl+Shift+K` | Find a file |
+| `Ctrl+Shift+F` | Search the project |
+| `Ctrl+Shift+A` | Show agents |
+| `Ctrl+Shift+G` / `Ctrl+Shift+B` | Show or hide the right drawer (Source Control) |
+| `Ctrl+Shift+D` | Open the diff dialog (select lines, add review comments, send to an agent) |
+| `Ctrl+Shift+T` | Open a new terminal |
+| `Ctrl+Shift+L` | Change the layout |
 
-In a terminal `Ctrl+G` also opens the diff dialog; in the editor the same key goes
-to a line, so the dialog has its own `Ctrl+Shift+D`. macOS uses `Cmd` where `Ctrl`
-is written.
+In a terminal, `Ctrl+G` opens the diff dialog.
+In the editor, the same key goes to a line.
+Thus the dialog also uses `Ctrl+Shift+D`.
+On macOS, use `Cmd` where this document writes `Ctrl`.
 
 ## Screenshots
 
-Source Control in the drawer: merge conflicts, staged and changed files,
-`+add -del` stats, the staged-only commit box and branch sync. The whole window
-is the image at the top of this page.
+The Source Control drawer shows merge conflicts, staged files and changed files.
+It shows `+add -del` stats, the staged-only commit box and branch sync.
+The full window is the image at the top of this page.
 
 ![Source Control panel](docs/images/source-control.png)
 
 ## Editor
 
-Tabs are remote-writable: text, Markdown, SVG, and images open from any machine a
-space lives on. Soft wrap and auto-save are toolbar toggles kept in
-`localStorage`; auto-save ships **off** and stops itself after a failed save.
+Tabs can show writable files from any machine in the space.
+Supported types: text, Markdown, SVG, and images.
+Soft wrap and auto-save are toolbar switches.
+The editor stores them in `localStorage`.
+Auto-save is **off** at install.
+Auto-save stops after a failed save.
 
-- `Ctrl+S` re-reads the hash before writing, so a file an agent changed in the
-  meantime comes back as a conflict with an **Overwrite** button, not a silent
-  loss of their work.
-- Files, Search hits, Source Control rows and terminal links all open through the
-  same entry point, so a click on a terminal link lands in the tab that is already
-  open instead of a second copy.
+- `Ctrl+S` reads the hash before it writes.
+  If an agent changed the file in the same time, the editor shows a conflict with an **Overwrite** button.
+  It never overwrites the agent work silently.
+- Files, Search hits, Source Control rows and terminal links use the same open function.
+  Thus a terminal link opens the tab that is already open.
+  It does not make a second copy.
 
-## Images & previews
+## Images and Previews
 
-Raster and vector previews work wherever the file lives: `png`, `jpg`/`jpeg`,
-`gif`, `webp`, `svg`, `bmp`, `ico`, `avif`, `tif`/`tiff` — this computer reads
-bytes directly, another machine sends them as base64 over one `exec` (capped at
-5 MiB). Images keep their true aspect ratio, and the viewer offers:
+Raster and vector previews operate on any machine:
 
-- **Zoom** (`−` / `Fit` ↔ `100%` / `+`, 25 %–400 %), cache-busted reload.
-- A **Backdrop** toggle (`Canvas` | `Dark` | `Light`) for transparent assets.
-- Format, dimension and size metadata.
-- `.svg` gets **`Edit | Split | Preview`** (defaulting to Preview) with live visual
-  updates as you edit the XML.
-- Before/after image diffs, on local and remote/WSL repositories alike.
+- Types: `png`, `jpg`/`jpeg`, `gif`, `webp`, `svg`, `bmp`, `ico`, `avif`, `tif`/`tiff`
+- This computer reads bytes directly.
+- A different machine sends bytes as base64 through one `exec` (limit 5 MiB).
+
+Images keep their true aspect ratio.
+The viewer gives:
+
+- **Zoom** (`−` / `Fit` ↔ `100%` / `+`, 25% to 400 %), reload without cache.
+- A **Backdrop** switch (`Canvas` | `Dark` | `Light`) for transparent images.
+- Format, dimension and size data.
+- `.svg` gets **`Edit | Split | Preview`** (default is Preview) with live visual updates when you edit the XML.
+- Before/after image diffs, on local and remote/WSL repositories.
 
 ## Source Control
 
-Sections in Git's order: **Merge Conflicts**, **Staged Changes**, **Changes**
-(working tree plus untracked, marked `U`), each with Material file icons and
-`+add -del` stats.
+Sections follow Git order: **Merge Conflicts**, **Staged Changes**, **Changes** (worktree and untracked, marked `U`).
+Each section shows Material file icons and `+add -del` stats.
 
-- Clicking a changed file opens its full Unified/Split diff (staged vs. working
-  tree) in a reusable **Diff** tab in the main panel — with review comments
-  (→ `hc send`), History, and Open File. It does not squeeze an inline diff into
-  the narrow right panel.
-- Staged rows offer unstage; working-tree rows offer stage and discard (a second
-  click arms it); conflict rows offer neither. `Stage all` / `Unstage all` sit in
-  the group headers.
-- The commit box commits **what is staged**. No summary means no commit, an empty
-  index is an error rather than a commit of everything, and `Commit & Push`
-  pushes after the commit. `Amend` rewrites the last commit instead of adding one.
+- Select a changed file to open its full Unified/Split diff (staged against worktree) in a reusable **Diff** tab in the main panel.
+  The Diff tab gives review comments (→ `hc send`), History, and Open File.
+  It does not put an inline diff in the narrow right panel.
+- Staged rows give unstage.
+  Worktree rows give stage and discard (press a second time to arm it).
+  Conflict rows give neither.
+  `Stage all` / `Unstage all` are in the group headers.
+- The commit box commits **only staged files**.
+  No summary means no commit.
+  An empty index causes an error, not a commit of all files.
+  `Commit & Push` pushes after the commit.
+  `Amend` changes the last commit; it does not add a new commit.
 - The sync row shows the upstream and `↓behind ↑ahead` with Fetch, Pull and Push.
-  A diverged branch makes a plain `git pull` refuse (Git's own rule) and the
-  message appears under the box — resolve it in a terminal.
-- `Discard` throws away working-tree changes only: an untracked file is deleted, a
-  tracked one goes back to the index, so anything staged stays staged.
+  A diverged branch causes plain `git pull` to refuse (this is a Git rule).
+  The message shows below the box.
+  Resolve it in a terminal.
+- `Discard` removes worktree changes only:
+  it deletes an untracked file,
+  it restores a tracked file to the index state.
+  Thus staged data stays staged.
 
-## Project search
+## Project Search
 
-A Search tab next to Files and Source Control. Typing waits 250 ms, then
-`rg --vimgrep --smart-case` searches the checkout; when `rg` is missing or refuses
-(exit 2), `git grep -n -I` answers instead and the header says which tool did.
-Hits are grouped by file; a click opens that file at that line. The box stops at
-300 hits and says so. `Ctrl+Shift+F` brings the tab forward and focuses the field.
+A Search tab is adjacent to Files and Source Control.
+Type text and wait 250 ms.
+Then `rg --vimgrep --smart-case` searches the checkout.
+When `rg` is absent or refuses (exit 2), `git grep -n -I` searches instead.
+The header shows which tool responded.
+Hits are grouped by file.
+Select a hit to open that file at that line.
+The box stops at 300 hits and tells you.
+`Ctrl+Shift+F` shows the tab and puts focus in the field.
 
-## Agents & review
+## Agents and Review
 
-Live agents and sub-agents appear nested under each project and worktree, and the
-Agents view (`Ctrl+Shift+A`) lists them across the fleet. Selecting changed lines
-in a diff and sending review notes targets the agent that is actually running in
-that space (`hc send`), so review lands in the terminal that can act on it.
+Live agents and sub-agents show below each project and worktree.
+The Agents view (`Ctrl+Shift+A`) lists them for all spaces.
+Select changed lines in a diff and send review notes.
+The notes go to the agent that runs in that space (`hc send).
+Thus review reaches the terminal that can act on it.
 
-## Files on another machine
+## Files on a Different Machine
 
-A space can live on WSL, an SSH box, or a cloud VM. Files there are read with
-Herdr's own calls and written with one `exec`'d shell script: it checks the
-SHA-256 of the text the editor loaded, writes a temp file beside the target and
-renames it, so a save lands whole or not at all, and an agent's edit becomes a
-conflict. Paths and text travel as argv and base64, so quotes, newlines, `$`,
-globs and non-ASCII names never reach the shell's parser, and CRLF/BOM bytes
-survive byte for byte. A saved file keeps its mode, so `chmod +x` survives.
+A space can be on WSL, an SSH host, or a cloud VM.
+Herdr calls read the files there.
+One `exec` shell script writes them.
+The script does these steps:
 
-Saves stop at **512 KiB** and previews at **5 MiB**. How that protocol is built,
-and why it is the only write path in the codebase, is in
-[`docs/remote-files.md`](docs/remote-files.md).
+1. It checks the SHA-256 of the text that the editor loaded.
+2. It writes a temporary file adjacent to the target.
+3. It renames the temporary file to the target.
 
-## Limits worth knowing
+Thus a save is complete or it does not occur.
+An agent edit causes a conflict.
+Paths and text go as argv and base64.
+Thus quotes, newlines, `$`, globs and non-ASCII names never enter the shell parser.
+CRLF/BOM bytes stay identical.
+A saved file keeps its mode, so `chmod +x` remains.
 
-- **No LSP.** Herdr's editor highlights and folds, but offers no completion or
-  go-to-definition. Find in file, go to line, soft wrap, auto-save and the
-  terminal-link jump are the ergonomics on offer.
-- **One scan per checkout.** `git status` and `--numstat` run every 2.5 s while an
-  agent is working, every 10 s when none is, and not at all while the window is
-  away — the Explorer, Source Control and Diff views all read that one scan.
-- **Size caps.** 512 KiB per save, 5 MiB per image.
-- **Attribution:** the Orca shell and the IDE parts keep their notices in `NOTICE`
-  and `mods/herdr-ade/NOTICE`.
+Saves stop at **512 KiB** and previews stop at **5 MiB**.
+[`docs/remote-files.md`](docs/remote-files.md) describes the protocol.
+It is the only write path in the code.
+
+## Limits
+
+- **No LSP.** The Herdr editor highlights and folds code, but it gives no completion or go-to-definition.
+  Available functions: find in file, go to line, soft wrap, auto-save and terminal-link jump.
+- **One scan per checkout.** `git status` and `--numstat` run each 2.5 s while an agent works, each 10 s when no agent works, and never when the window is away.
+  Explorer, Source Control and Diff views all read that one scan.
+- **Size limits.** 512 KiB per save, 5 MiB per image.
+- **Attribution:** The Orca shell and the IDE parts keep their notices in `NOTICE` and `mods/herdr-ade/NOTICE`.
 
 ## Development
 
-Everything about building, testing and shipping lives in [`docs/`](docs/index.md):
+Data about build, test and ship operations is in [`docs/`](docs/index.md):
 
-| Page | Covers |
+| Page | Content |
 |---|---|
-| [`docs/index.md`](docs/index.md) | prerequisites, the dev window loop, verification commands |
-| [`docs/runtime.md`](docs/runtime.md) | what the QuickJS/GPUI mod runtime does and does not allow |
-| [`docs/architecture.md`](docs/architecture.md) | mod map, layout geometry, the rules that keep it coherent |
-| [`docs/remote-files.md`](docs/remote-files.md) | the one write path, size caps, image decoding |
-| [`docs/testing.md`](docs/testing.md) | test suites, the panel harness, the live smoke checklist |
-| [`docs/release.md`](docs/release.md) | `sync.sh` app homes, `--dev` testing, and promoting a dev build |
+| [`docs/index.md`](docs/index.md) | Prerequisites, the dev window loop, verification commands |
+| [`docs/runtime.md`](docs/runtime.md) | What the QuickJS/GPUI mod runtime permits and forbids |
+| [`docs/architecture.md`](docs/architecture.md) | Mod map, layout geometry, rules for coherence |
+| [`docs/remote-files.md`](docs/remote-files.md) | The one write path, size limits, image decoding |
+| [`docs/testing.md`](docs/testing.md) | Test suites, panel harness, live smoke checklist |
+| [`docs/release.md`](docs/release.md) | `sync.sh` app homes, `--dev` test, promotion of a dev build |
