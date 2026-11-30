@@ -210,8 +210,8 @@ export default class Tabs extends View {
         });
       })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
-      .when(Boolean(sidebar), el => el.child(button("sidebar-toggle", svg("mods/workspace-chrome/sidebar.svg").size(15), () => run("layout.toggle", { id: "sidebar" }))
-        .tooltip(sidebar.hidden ? "Show sidebar" : "Hide sidebar")))
+      .when(Boolean(sidebar?.hidden), el => el.child(button("sidebar-toggle", svg("mods/workspace-chrome/sidebar.svg").size(15), () => run("layout.toggle", { id: "sidebar" }))
+        .tooltip("Show sidebar")))
       .child(div().flex_1().min_w(0).h_full().relative()
         .child(h_flex().id("tab-scroll").absolute().inset_0().items_center().gap(3).overflow_x_scroll().children(shown.map(item))))
       .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })));
