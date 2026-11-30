@@ -9,7 +9,8 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar }
 import { theme, settings, shared, openOverlay } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { readStatus, readDiffStat, invalidate, poll } from "../lib/repoCache.js";
+import { readStatus, readDiffStat, readGraphCached, invalidate, poll } from "../lib/repoCache.js";
+import { assignLanes } from "../lib/graph.js";
 import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, aheadBehind, fetch, pull, push } from "../lib/scm.js";
 import { here, repoOf } from "../lib/git.js";
 import { openFile, openDiffTab } from "../lib/editor.js";
@@ -22,6 +23,17 @@ const contextKey = () => {
   return `${on ?? ""}:${cwd ?? ""}`;
 };
 const pathsOf = (entry) => (entry.from ? [entry.from, entry.path] : [entry.path]);
+
+// The graph rows: one 22 px line each, lanes drawn 10 px apart at the left.
+const LANE_W = 10, GRAPH_ROW = 22, GRAPH_MIN = 90, PAGE_MIN = 260;
+const laneColors = (th) => [th.ansi5, th.ansi4, th.ansi6, th.ansi2, th.ansi3, th.ansi1];
+
+const stored = (key, fallback) => {
+  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+};
+const store = (key, value) => {
+  try { localStorage.setItem(key, String(value)); } catch { /* no storage in this host: the panel just forgets */ }
+};
 
 // A small square button for a row or a group header.
 function glyph(id, th, name, label, onClick) {
@@ -47,6 +59,11 @@ export class Scm {
     this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
     this.hasHead = true; this.limited = false; this.sync = { upstream: null, ahead: 0, behind: 0 };
     this.stats = { add: 0, del: 0 };
+    this.commits = [];
+    const height = Number(stored("scmGraphHeight", 200));
+    this.graphHeight = Number.isFinite(height) && height >= GRAPH_MIN ? height : 200;
+    this.graphOpen = stored("scmGraphOpen", "1") !== "0";
+    this.drag = null; this.panelHeight = null;
     this.amend = false; this.busy = false; this.loading = false;
     this.note = null; this.error = null; this.confirm = null; this.hoverRow = null;
     this.root = null; this.on = null; this.context = null; this.focus = null;
@@ -90,7 +107,7 @@ export class Scm {
     if (context !== this.context) {
       this.context = context; this.root = null; this.repoKnown = false; this.on = on;
       this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
-      this.error = null; this.note = null; this.confirm = null;
+      this.error = null; this.note = null; this.confirm = null; this.commits = [];
       this.sync = { upstream: null, ahead: 0, behind: 0 };
       this.stats = { add: 0, del: 0 };
     }
@@ -106,16 +123,17 @@ export class Scm {
           this.root = top; this.on = on; this.repoKnown = Boolean(top);
         }
         if (!top) { this.root = null; this.stats = { add: 0, del: 0 }; this.error = t("notGit"); return; }
-        const [status, sync, stats] = await Promise.all([
+        const [status, sync, stats, log] = await Promise.all([
           readStatus(top, on),
           aheadBehind(top, on).catch(() => ({ upstream: null, ahead: 0, behind: 0 })),
           readDiffStat(top, on).catch(() => ({ add: 0, del: 0 })),
+          readGraphCached(top, on).catch(() => []),
         ]);
         if (contextKey() !== context) return;
         this.staged = status.staged; this.unstaged = status.unstaged;
         this.untracked = status.untracked; this.conflicts = status.conflicts;
         this.hasHead = status.hasHead; this.limited = status.limited;
-        this.sync = sync; this.stats = stats; this.error = null;
+        this.sync = sync; this.stats = stats; this.commits = assignLanes(log); this.error = null;
       } catch (e) { if (contextKey() === context) this.error = String(e?.message ?? e); }
       finally { this.loading = false; cx.notify(); }
     });
@@ -154,6 +172,57 @@ export class Scm {
 
   openDiff(entry) {
     openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", tab: "changes", file: entry.path } });
+  }
+
+  // A graph row or the section's clock: the main-panel Diff tab, on History,
+  // at that commit's files when one was picked.
+  openCommit(commit) {
+    if (!this.root) return;
+    const pick = { root: this.root, on: this.on, commit: commit.hash, tab: "history" };
+    if (!openDiffTab({ space: here().space?.id, ...pick })) this.openDiffDialog(pick);
+  }
+
+  openHistory() {
+    if (!this.root) return;
+    const pick = { root: this.root, on: this.on, tab: "history" };
+    if (!openDiffTab({ space: here().space?.id, ...pick })) this.openDiffDialog(pick);
+  }
+
+  openDiffDialog({ root, on, commit, tab }) {
+    openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", root, on, tab, ...(commit ? { commit } : {}) } });
+  }
+
+  toggleGraph(cx) {
+    this.graphOpen = !this.graphOpen;
+    store("scmGraphOpen", this.graphOpen ? "1" : "0");
+    cx.notify();
+  }
+
+  // The divider above the graph: a press starts the drag, the window's moves
+  // follow it (so it keeps working past the 5 px handle), the release saves.
+  startDrag(e, cx) {
+    cx.stop_propagation();
+    this.drag = { startY: e.position.y, startHeight: this.graphHeight };
+    cx.notify();
+  }
+
+  dragTo(e, cx) {
+    if (!this.drag) return;
+    // A release outside the window never reaches the panel: a move with no
+    // button held ends the drag instead of letting it follow the pointer.
+    if (e.pressed_button !== "left") { this.endDrag(cx); return; }
+    const max = Math.max(GRAPH_MIN, (this.panelHeight ?? 900) - PAGE_MIN);
+    const height = Math.round(Math.min(max, Math.max(GRAPH_MIN, this.drag.startHeight + this.drag.startY - e.position.y)));
+    if (height === this.graphHeight) return;
+    this.graphHeight = height;
+    cx.notify();
+  }
+
+  endDrag(cx) {
+    if (!this.drag) return;
+    this.drag = null;
+    store("scmGraphHeight", this.graphHeight);
+    cx.notify();
   }
 
   stageEntry(entry, cx) { const root = this.root, on = this.on; this.act(cx, () => stage(root, on, pathsOf(entry))); }
@@ -241,6 +310,64 @@ export class Scm {
     return row.child(badge(status, th));
   }
 
+  // The commit graph under the changed files: a section whose height is dragged
+  // by the divider on top of it, and remembered between runs.
+  divider(th) {
+    return div().id("scm-graph-divider").w_full().h(5).flex_none().cursor_ns_resize()
+      .when(Boolean(this.drag), (el) => el.bg(th.accent))
+      .hover((s) => s.bg(th.border))
+      .on_mouse_down("left", (e, cx) => this.startDrag(e, cx));
+  }
+
+  graphSection(th) {
+    const header = h_flex().id("scm-graph-header").h(26).flex_none().px(10).gap(6).items_center().cursor_pointer()
+      .hover((s) => s.bg(th.hover))
+      .on_click((_e, cx) => this.toggleGraph(cx))
+      .child(icon(this.graphOpen ? "chevron-down" : "chevron-right", 12).text_color(th.dim))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(th.dim)
+        .child(this.commits.length ? `${t("graph").toUpperCase()} · ${this.commits.length}` : t("graph").toUpperCase()))
+      .child(glyph("scm-graph-history", th, "clock", t("history"), () => this.openHistory()));
+    if (!this.graphOpen) return v_flex().flex_none().child(header);
+    return v_flex().flex_none().min_h(0)
+      .child(this.divider(th))
+      .child(header)
+      .child(div().flex_none().h(this.graphHeight).min_h(0).relative()
+        .child(v_flex().id("scm-graph").absolute().inset_0().overflow_y_scroll().py(2)
+          .children(this.commits.map((commit) => this.commitRow(commit, th)))
+          .when(!this.commits.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(t("noCommits")))))
+        .child(Scrollbar.vertical("scm-graph").absolute().inset_0()));
+  }
+
+  commitRow(commit, th) {
+    const colors = laneColors(th);
+    const head = commit.refs.find((ref) => ref.head) ?? null;
+    const label = head ?? commit.refs.find((ref) => ref.kind !== "remote") ?? null;
+    const cell = div().relative().flex_none().w(commit.cols * LANE_W + 4).h(GRAPH_ROW);
+    for (const line of commit.lines) {
+      const color = colors[line.c % colors.length] + "80", x = 3 + line.c * LANE_W;
+      if (line.top) cell.child(div().absolute().left(x).top(0).w(2).h(GRAPH_ROW / 2).bg(color));
+      if (line.bottom) cell.child(div().absolute().left(x).top(GRAPH_ROW / 2).w(2).h(GRAPH_ROW / 2).bg(color));
+    }
+    for (const c of commit.joins) {
+      const left = 3 + Math.min(c, commit.lane) * LANE_W;
+      cell.child(div().absolute().left(left).top(GRAPH_ROW / 2 - 1).w(Math.abs(c - commit.lane) * LANE_W + 2).h(2)
+        .bg(colors[c % colors.length] + "80"));
+    }
+    const color = colors[commit.lane % colors.length];
+    const dot = div().absolute().left(3 + commit.lane * LANE_W - 3).top(GRAPH_ROW / 2 - 4).size(8).rounded(4);
+    cell.child(head ? dot.bg(th.background).border_1().border_color(color) : dot.bg(color));
+    return h_flex().id(`scm-graph-${commit.short}`).h(GRAPH_ROW).flex_none().mx(4).px(4).gap(6).items_center().rounded(4).cursor_pointer()
+      .hover((s) => s.bg(th.hover))
+      .on_click(() => this.openCommit(commit))
+      .child(cell)
+      .child(div().flex_1().min_w(0).truncate().text_color(th.foreground).child(commit.subject))
+      .when(Boolean(label), (el) => el.child(div().flex_none().max_w(96).truncate().h(15).px(5).flex().items_center().rounded(3).text_size(10)
+        .bg((label.kind === "tag" ? th.ansi3 : th.ansi5) + "22")
+        .text_color(label.kind === "tag" ? th.ansi3 : th.ansi5)
+        .child(label.name)))
+      .child(div().flex_none().max_w(88).truncate().text_size(10.5).text_color(th.dim).child(commit.author));
+  }
+
   field(id, focused, child) {
     const th = theme();
     return div().id(id).w_full().px(10).rounded(6).border_1().border_color(focused ? th.accent : th.input).bg(th.background).cursor_text()
@@ -300,10 +427,14 @@ export class Scm {
         .child(chip("scm-commit", th, this.busy ? t("committing") : t("commit"), enabled ? (_e, cx) => this.commit(cx) : null, { primary: true, disabled: !enabled })));
 
     return v_flex().id("scm").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
+      .on_size_change((size) => { this.panelHeight = size.height; })
+      .on_window_mouse_move((e, cx) => this.dragTo(e, cx))
+      .on_window_mouse_up("left", (_e, cx) => this.endDrag(cx))
       .child(header)
       .child(syncRow)
       .child(list)
       .when(this.limited, (el) => el.child(div().px(12).py(4).text_size(11).text_color(th.dim).child(t("changesLimited"))))
+      .child(this.graphSection(th))
       .child(commitBox)
       .when(Boolean(this.note), (el) => el.child(div().px(12).py(6).text_size(11).text_color(th.ansi1).child(this.note)));
   }

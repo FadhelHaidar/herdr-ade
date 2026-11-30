@@ -36,9 +36,11 @@ export class Diff {
     this.cwd = p.root ?? current.cwd;
     this.on = p.on !== undefined ? p.on : current.on;
     this.askedFile = p.file ?? null;
+    this.askedCommit = p.commit ?? null;
+    this.pendingCommit = null;
     this.staged = typeof p.staged === "boolean" ? p.staged : null;
     this.targetNonce = shared("herdr-ade.diffTarget")?.nonce ?? null;
-    this.tab = p.tab === "history" ? "history" : "changes";
+    this.tab = p.commit || p.tab === "history" ? "history" : "changes";
     this.view = localStorage.getItem("view") === "split" ? "split" : "unified";
     this.files = []; this.excluded = new Set(); this.commits = []; this.commit = null; this.commitFiles = [];
     this.file = null; this.rows = []; this.split = []; this.maxRowWidth = 400; this.note = null; this.images = null; this.sel = null;
@@ -60,6 +62,7 @@ export class Diff {
       if (!top.ok) { this.error = t("notGit"); cx.notify(); return; }
       this.root = top.out;
       this.branch = (await git(this.root, ["branch", "--show-current"], this.on)).out || "HEAD";
+      this.pendingCommit = this.askedCommit;
       await this.reload(cx);
     });
   }
@@ -77,8 +80,10 @@ export class Diff {
     if (!req || !req.nonce || req.nonce === this.targetNonce) return;
     if (req.space != null && this.space != null && req.space !== this.space) return;
     this.targetNonce = req.nonce;
-    this.tab = "changes";
+    this.tab = req.commit || req.tab === "history" ? "history" : "changes";
     this.commit = null;
+    this.commitFiles = [];
+    this.pendingCommit = req.commit ?? null;
     this.askedFile = req.file ?? null;
     this.staged = typeof req.staged === "boolean" ? req.staged : null;
     this.showFile(null);
@@ -91,7 +96,14 @@ export class Diff {
       this.files = files; this.hasHead = hasHead;
       for (const path of [...this.excluded]) if (!files.some((f) => f.path === path)) this.excluded.delete(path);
       this.ahead = await ahead(this.root, this.on);
-      if (this.tab === "history" && !this.commits.length) this.commits = await history(this.root, this.on);
+      if (this.tab === "history" && (this.pendingCommit || !this.commits.length)) this.commits = await history(this.root, this.on);
+      // A graph row asks for one commit: open it once the list it lives in has arrived.
+      if (this.tab === "history" && this.pendingCommit) {
+        const wanted = this.pendingCommit;
+        this.pendingCommit = null;
+        const found = this.commits.find((c) => c.hash === wanted || c.hash.startsWith(wanted));
+        if (found) this.pickCommit(found, cx);
+      }
       if (this.tab === "changes" && this.file && !this.commit && !files.some((f) => f.path === this.file.path)) this.showFile(null);
       // A Source Control row opens this view at its own file; if that file is
       // gone, show nothing rather than a different file's diff.

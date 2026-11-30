@@ -19,6 +19,7 @@ and an unbalanced brace in a JSON layout.
 | `remoteFs.test.mjs` | Tests the save protocol against real files through the real POSIX shell: hash mismatch, missing file, Unicode, chunk limits, size cap, mode preservation |
 | `scm.test.mjs` | Tests staging, unstaging, index-only commit, index against worktree diffs, `--` and leading-dash guards, against real checkouts |
 | `scmStatus.test.mjs` | Tests the `X`/`Y` parser: both sides kept, unmerged codes first, literal NUL paths untrimmed |
+| `graph.test.mjs` | Tests the graph's log parsing, refs, and `assignLanes` against real checkouts: merges, a lane cap, a windowed history |
 | `repoCache.test.mjs` | Tests one `git status` per checkout, one scan at a time, faster while an agent works, none while the window is away |
 | `search.test.mjs` | Tests `rg --vimgrep` and `git grep` output, grouping, and which tool answers when `rg` is absent or refuses |
 | `panelHarness.mjs` + `scmPanel` / `searchPanel` / `drawerTabs` | Tests the panel element trees, headless |
@@ -38,7 +39,7 @@ It renders a part and returns the element tree.
 Panels use chain-heavy builders, and a lost closing paren still parses.
 It only nests one block quietly inside a different block.
 That occurred once, so the shape is asserted and not eyeballed:
-four parts side by side below the root, the summary inside the commit box, one row per side of each change, hits below their file header.
+five parts side by side below the root, the summary inside the commit box, one row per side of each change, one row per commit in the graph, hits below their file header.
 
 When you add a panel, assert its *shape* here, not its style.
 

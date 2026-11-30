@@ -86,7 +86,7 @@ export const PARTS = { host: Host, files: Files, scm: Scm, search: Search,
 |---|---|
 | `host` | 0 px command host: locale detection, closed-tab removal, global command dispatch |
 | `files` | Shows the file tree |
-| `scm` | Shows Source Control rows, commit box, sync row |
+| `scm` | Shows Source Control rows, commit graph, commit box, sync row |
 | `search` | Shows project search field and grouped hits |
 | `editor` | Shows a code/Markdown/SVG/image tab |
 | `diff` | Shows the reusable main-panel Diff tab (Unified/Split, History, review) |
@@ -107,6 +107,7 @@ Libraries (`lib/`) that are not a UI:
 | `editor.js` | The only open-file entry point: `openFile`, `openEditor`, `openInSplit`, `openDiffTab` |
 | `repoCache.js` | The only `git status` / `--numstat` scan |
 | `scm.js` / `scmStatus.js` | Git writes and the two-sided read of each changed path |
+| `graph.js` | The commit graph's `git log` read and its lane layout (`assignLanes`) |
 | `search.js` | `rg` / `git grep` parsing and the fallback decision |
 | `changes.js`, `fileops.js`, `fileLink.js`, `fileIcons.js`, `images.js` | Change aggregation, CRUD, link parsing, icon map, image dimension parsing |
 | `agents.js` | Pure agent grouping/selection (`groupAgents`, `agentOrder`, `pickAgent`) |

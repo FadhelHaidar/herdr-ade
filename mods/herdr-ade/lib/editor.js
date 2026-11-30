@@ -50,11 +50,12 @@ function recordDiffTab(tabId, { space = null, root = null, on = null }) {
   setShared("herdr-ade.diffTabs", { ...all, [tabId]: { space, root, on } });
 }
 
-// Opens (or reuses) a Diff tab in the space's main panel for a changed file.
-export function openDiffTab({ space = null, root = null, on = null, file = null, staged = null } = {}) {
+// Opens (or reuses) a Diff tab in the space's main panel for a changed file, a
+// commit (on the History tab), or the History tab alone.
+export function openDiffTab({ space = null, root = null, on = null, file = null, staged = null, commit = null, tab = null } = {}) {
   const targetSpace = spaceFor(space, on);
   if (!targetSpace) return null;
-  const target = { space: targetSpace.id, root, on, file, staged, nonce: `${Date.now()}:${++diffSequence}` };
+  const target = { space: targetSpace.id, root, on, file, staged, commit, tab, nonce: `${Date.now()}:${++diffSequence}` };
   setShared("herdr-ade.diffTarget", target);
   const mine = new Set(targetSpace.tabs.map((t) => t.id));
   const existing = Object.entries(diffTabs()).find(([id, d]) => mine.has(id) && (d.space ?? targetSpace.id) === targetSpace.id)?.[0] ?? null;
@@ -65,7 +66,7 @@ export function openDiffTab({ space = null, root = null, on = null, file = null,
   const before = new Set(targetSpace.tabs.map((t) => t.id));
   run("tab.new", {
     space: targetSpace.id, name: "Diff", mod: "herdr-ade",
-    props: { part: "diff", mode: "tab", space: targetSpace.id, root, on, file, staged },
+    props: { part: "diff", mode: "tab", space: targetSpace.id, root, on, file, staged, ...(commit ? { commit } : {}), ...(tab ? { tab } : {}) },
   });
   const created = spaces().find((s) => s.id === targetSpace.id)?.tabs.find((t) => !before.has(t.id));
   if (created) recordDiffTab(created.id, { space: targetSpace.id, root, on });

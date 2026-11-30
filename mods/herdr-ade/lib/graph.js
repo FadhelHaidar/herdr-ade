@@ -1,0 +1,105 @@
+// The Source Control panel's commit graph: the last commits, the refs that point
+// at them, and the lane layout drawn beside each row. Reading only — `graphLog`
+// runs one `git log`, and the lane layout is pure so a test needs no repository.
+import { exec } from "herdr";
+import { READ } from "./git.js";
+
+export const GRAPH_COUNT = 30;
+export const MAX_LANES = 6;
+const SEP = "\x1f";
+
+/**
+ * Recent commits, newest first.
+ * @returns {Promise<Array<{ hash: string, short: string, parents: string[], author: string, when: string, subject: string, refs: Array<{ name: string, kind: "branch"|"remote"|"tag", head: boolean }> }>>}
+ */
+export async function graphLog(root, on = null, count = GRAPH_COUNT) {
+  if (!root) return [];
+  const r = await exec("git", [...READ, "log", `-${Math.max(1, count)}`, "--date-order", "--decorate=short",
+    `--pretty=format:%H${SEP}%h${SEP}%P${SEP}%an${SEP}%cr${SEP}%D${SEP}%s`], { cwd: root, on });
+  if (r.code !== 0) return [];
+  return r.stdout.split("\n").filter(Boolean).map(parseCommit);
+}
+
+/** One `%x1f`-separated log line; a subject may itself contain the separator. */
+export function parseCommit(line) {
+  const [hash = "", short = "", parents = "", author = "", when = "", refs = "", ...subject] = String(line).split(SEP);
+  return {
+    hash, short,
+    parents: parents ? parents.split(" ").filter(Boolean) : [],
+    author, when,
+    subject: subject.join(SEP),
+    refs: parseRefs(refs),
+  };
+}
+
+/** `HEAD -> main, origin/main, tag: v1` → the refs as badges. */
+export function parseRefs(text) {
+  return String(text ?? "").split(", ").filter(Boolean).map((raw) => {
+    const head = raw.startsWith("HEAD -> ");
+    const name = head ? raw.slice(8) : raw;
+    const tag = name.startsWith("tag: ");
+    const plain = tag ? name.slice(5) : name;
+    return { name: plain, kind: tag ? "tag" : plain.includes("/") ? "remote" : "branch", head };
+  });
+}
+
+/**
+ * Walks the commits newest-first keeping one column per open branch, so a row
+ * knows its dot's column and which columns continue above and below it. A parent
+ * outside the shown window ends its line instead of leaving a line running off
+ * the bottom of a preview, and columns past `max` are dropped.
+ *
+ * Each returned row keeps the commit's fields and adds:
+ * `lane` (the dot's column), `cols` (the width every row draws), `lines`
+ * (`{ c, top, bottom }` per column) and `joins` (merge columns joined to the dot).
+ */
+export function assignLanes(commits, max = MAX_LANES) {
+  const list = Array.isArray(commits) ? commits : [];
+  const visible = new Set(list.map((c) => c.hash));
+  const lanes = [];
+  const rows = [];
+  for (const commit of list) {
+    const before = lanes.slice();
+    let lane = lanes.indexOf(commit.hash);
+    if (lane < 0) {
+      lane = lanes.indexOf(null);
+      if (lane < 0) lane = Math.min(lanes.length, max - 1);
+      lanes[lane] = commit.hash;
+      before[lane] = null; // this row starts its column, so no line above the dot
+    }
+    const [first, ...rest] = commit.parents ?? [];
+    // A first parent another column already carries ends this lane and joins the
+    // column that has it: that is a branch's line running back into main.
+    const joins = [];
+    const firstAt = first ? lanes.indexOf(first) : -1;
+    if (firstAt >= 0 && firstAt !== lane) {
+      lanes[lane] = null;
+      joins.push(firstAt);
+    } else {
+      lanes[lane] = first && visible.has(first) ? first : null;
+    }
+    for (const parent of rest) {
+      let at = lanes.indexOf(parent);
+      if (at < 0) {
+        if (!visible.has(parent)) continue;
+        at = lanes.indexOf(null);
+        if (at < 0) {
+          if (lanes.length >= max) continue;
+          at = lanes.length;
+        }
+        lanes[at] = parent;
+      }
+      if (at !== lane) joins.push(at);
+    }
+    while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop();
+    const after = lanes.slice();
+    rows.push({ commit, lane, before, after, joins });
+  }
+  const cols = Math.max(1, ...rows.map((row) => Math.min(max, Math.max(row.lane + 1, row.after.length, ...row.joins.map((c) => c + 1)))));
+  return rows.map(({ commit, lane, before, after, joins }) => ({
+    ...commit,
+    lane, cols, joins,
+    lines: Array.from({ length: cols }, (_unused, c) => ({ c, top: Boolean(before[c]), bottom: Boolean(after[c]) }))
+      .filter((line) => line.top || line.bottom),
+  }));
+}

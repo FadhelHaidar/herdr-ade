@@ -1,0 +1,146 @@
+// The commit graph's reading and lane math, without a window.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const mock = "data:text/javascript," + encodeURIComponent(`
+  export const exec = (...args) => globalThis.adeGraphHost.exec(...args);
+  export const spaces = () => [];
+  export const panes = () => [];
+  export const focused = () => null;
+`);
+const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
+const { graphLog, assignLanes, parseCommit, parseRefs } = await import("../mods/herdr-ade/lib/graph.js");
+hook.deregister();
+
+const run = (cmd, args, { cwd } = {}) => new Promise((resolve, reject) => {
+  execFile(cmd, args, { cwd }, (error, stdout, stderr) => {
+    if (error && typeof error.code !== "number") reject(error);
+    else resolve({ code: error?.code ?? 0, stdout, stderr });
+  });
+});
+
+async function repository(t) {
+  const root = await mkdtemp(join(tmpdir(), "ade graph "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => run("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd: root });
+  const ok = async (...args) => {
+    const r = await git(...args);
+    assert.equal(r.code, 0, r.stderr || r.stdout);
+    return r;
+  };
+  await ok("init", "-q", "-b", "main");
+  await ok("config", "user.name", "Fixture");
+  await ok("config", "user.email", "fixture@example.com");
+  const commit = async (message, file) => {
+    await writeFile(join(root, file), `${message}\n`);
+    await ok("add", "-A");
+    await ok("commit", "-q", "-m", message);
+  };
+  return { root, ok, commit };
+}
+
+test("a log line becomes hash, parents, refs and a subject that may hold the separator", () => {
+  const line = ["abc123", "abc1234", "p1 p2", "Ada", "2 hours ago", "HEAD -> main, origin/main, tag: v1", "fix: a\u001fb"].join("\u001f");
+  const commit = parseCommit(line);
+  assert.equal(commit.hash, "abc123");
+  assert.equal(commit.short, "abc1234");
+  assert.deepEqual(commit.parents, ["p1", "p2"]);
+  assert.equal(commit.author, "Ada");
+  assert.equal(commit.when, "2 hours ago");
+  assert.equal(commit.subject, "fix: a\u001fb");
+  assert.deepEqual(commit.refs, [
+    { name: "main", kind: "branch", head: true },
+    { name: "origin/main", kind: "remote", head: false },
+    { name: "v1", kind: "tag", head: false },
+  ]);
+});
+
+test("a root commit and a remote-only ref are read without inventing a parent", () => {
+  const commit = parseCommit(["a", "a", "", "Ada", "now", "origin/only", "first"].join("\u001f"));
+  assert.deepEqual(commit.parents, []);
+  assert.deepEqual(commit.refs, [{ name: "origin/only", kind: "remote", head: false }]);
+  assert.deepEqual(parseRefs(""), []);
+});
+
+test("a straight history stays in one lane with a line straight through", () => {
+  const rows = assignLanes([
+    { hash: "c", short: "c", subject: "c", author: "a", when: "", refs: [], parents: ["b"] },
+    { hash: "b", short: "b", subject: "b", author: "a", when: "", refs: [], parents: ["a"] },
+    { hash: "a", short: "a", subject: "a", author: "a", when: "", refs: [], parents: [] },
+  ]);
+  assert.deepEqual(rows.map((row) => row.lane), [0, 0, 0]);
+  assert.deepEqual(rows.map((row) => row.cols), [1, 1, 1]);
+  // The first dot has no line above it; the last commit (a root) has none below.
+  assert.deepEqual(rows[0].lines, [{ c: 0, top: false, bottom: true }]);
+  assert.deepEqual(rows[1].lines, [{ c: 0, top: true, bottom: true }]);
+  assert.deepEqual(rows[2].lines, [{ c: 0, top: true, bottom: false }]);
+  assert.deepEqual(rows.flatMap((row) => row.joins), []);
+});
+
+test("a merge opens a second lane, and the branch's line runs back into main", () => {
+  // main: m ← b ← a, feature: d ← c branched at b, merged at m. Newest first,
+  // which is the order `git log` itself hands over: a child before its parents.
+  const rows = assignLanes([
+    { hash: "m", short: "m", subject: "merge", author: "a", when: "", refs: [], parents: ["b", "d"] },
+    { hash: "d", short: "d", subject: "d", author: "a", when: "", refs: [], parents: ["c"] },
+    { hash: "c", short: "c", subject: "c", author: "a", when: "", refs: [], parents: ["b"] },
+    { hash: "b", short: "b", subject: "b", author: "a", when: "", refs: [], parents: ["a"] },
+    { hash: "a", short: "a", subject: "a", author: "a", when: "", refs: [], parents: [] },
+  ]);
+  assert.deepEqual(rows.map((row) => row.lane), [0, 1, 1, 0, 0]);
+  assert.ok(rows.every((row) => row.cols === 2), "every row draws the same width");
+  assert.deepEqual(rows[0].joins, [1], "the merge joins the feature lane it brought in");
+  assert.deepEqual(rows[2].joins, [0], "the branch's first commit joins main where it started");
+  // Below the join the right-hand lane is gone: nothing is drawn at column 1.
+  for (const row of rows.slice(3)) {
+    assert.ok(row.lines.every((line) => line.c !== 1), "the merged lane ends");
+  }
+  for (const row of rows) {
+    for (const line of row.lines) assert.ok(line.c < row.cols, "a drawn column is inside the width");
+    for (const join of row.joins) assert.ok(join < row.cols, "a join is inside the width");
+  }
+});
+
+test("a lane is capped and a parent outside the window does not run off the bottom", () => {
+  const commits = Array.from({ length: 4 }, (_unused, i) => ({
+    hash: `h${i}`, short: `h${i}`, subject: `h${i}`, author: "a", when: "", refs: [], parents: [`h${i + 1}`, `gone${i}`],
+  }));
+  const rows = assignLanes(commits, 2);
+  assert.ok(rows.every((row) => row.cols <= 2), "no more lanes than the cap");
+  assert.ok(rows.every((row) => row.joins.every((c) => c < 2)), "no join past the cap");
+  const last = rows[rows.length - 1];
+  assert.ok(last.lines.every((line) => !line.bottom), "the oldest shown commit ends the lines");
+});
+
+test("graphLog reads a repository newest first, with the branch on the newest commit", async (t) => {
+  const { root, ok, commit } = await repository(t);
+  await commit("first", "a.txt");
+  await commit("second", "b.txt");
+  await ok("checkout", "-q", "-b", "feature");
+  await commit("feature work", "c.txt");
+  await ok("checkout", "-q", "main");
+  await ok("merge", "-q", "--no-ff", "-m", "merge feature", "feature");
+
+  const calls = [];
+  globalThis.adeGraphHost = { exec: (cmd, args, opts = {}) => { calls.push([cmd, args]); return run(cmd, args, opts); } };
+  const commits = await graphLog(root, null, 10);
+  assert.ok(calls.length === 1 && calls[0][1].includes("log"), "one git log");
+  assert.equal(commits.length, 4);
+  assert.equal(commits[0].subject, "merge feature");
+  assert.deepEqual(commits.map((c) => c.subject).sort(), ["feature work", "first", "merge feature", "second"]);
+  const head = commits[0].refs.find((ref) => ref.head);
+  assert.equal(head?.name, "main");
+  assert.equal(commits[0].parents.length, 2, "a merge has two parents");
+
+  const rows = assignLanes(commits);
+  assert.equal(rows[0].joins.length, 1, "the merge in the real repository joins a lane");
+  assert.ok(rows.every((row) => row.lane < row.cols));
+
+  const window = await graphLog(root, null, 2);
+  assert.equal(window.length, 2, "the window is what was asked for");
+});

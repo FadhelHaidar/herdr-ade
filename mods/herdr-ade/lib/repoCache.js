@@ -11,6 +11,7 @@ import { agents, exec, readTextFile, window, checking } from "herdr";
 import { READ } from "./git.js";
 import { readScmStatus } from "./scmStatus.js";
 import { readChanges, countLines } from "./changes.js";
+import { graphLog } from "./graph.js";
 
 export const FAST_MS = 2500;
 export const SLOW_MS = 10_000;
@@ -119,6 +120,14 @@ export function readDiffStat(root, on = null) {
  */
 export function readChangesCached(root, on = null) {
   return cached(keyOf(root, on), "changes", () => readChanges(root, on), statusInterval());
+}
+
+/**
+ * The Source Control panel's graph preview: the last commits, on the same scan
+ * and the same pace as the status beside them.
+ */
+export function readGraphCached(root, on = null) {
+  return cached(keyOf(root, on), "graph", () => graphLog(root, on), statusInterval());
 }
 
 /** Drops one checkout's cache, or every checkout's when `root` is left out. */

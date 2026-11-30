@@ -19,11 +19,12 @@ function panel() {
   return { part, cx };
 }
 
-test("the panel puts its four parts side by side, not inside each other", () => {
+test("the panel stacks its parts as siblings, not inside each other", () => {
   const { part, cx } = panel();
   const root = nodeOf(part.render(cx));
   assert.equal(root.id, "scm");
-  assert.deepEqual(children(nodeOf, root).map((child) => child.tag), ["div", "div", "div", "div"]);
+  // header, sync row, changed files, graph section, commit box.
+  assert.deepEqual(children(nodeOf, root).map((child) => child.tag), ["div", "div", "div", "div", "div"]);
 
   const found = walk(nodeOf, part.render(cx));
   for (const id of ["scm-summary", "scm-body", "scm-fetch", "scm-pull", "scm-push", "scm-list", "scm-commit"]) {
@@ -98,4 +99,76 @@ test("clicking a row opens the diff in the main panel and header shows +/- line 
   assert.equal(sharedMap["herdr-ade.diffTarget"].file, "src/a.ts");
   assert.equal(sharedMap["herdr-ade.diffTarget"].staged, true);
   activeSpace.tabs = [];
+});
+
+// The shape `assignLanes` hands the panel: a branch that is merged at its second commit.
+const commits = [
+  {
+    hash: "aaa111", short: "aaa111", subject: "Refresh README and docs wording", author: "Ada", when: "1 hour ago",
+    parents: ["bbb222"], refs: [{ name: "main", kind: "branch", head: true }],
+    lane: 0, cols: 2, joins: [], lines: [{ c: 0, top: false, bottom: true }, { c: 1, top: true, bottom: true }],
+  },
+  {
+    hash: "bbb222", short: "bbb222", subject: "Merge the sidebar work", author: "Ada", when: "2 hours ago",
+    parents: ["ccc333", "ddd444"], refs: [],
+    lane: 0, cols: 2, joins: [1], lines: [{ c: 0, top: true, bottom: true }, { c: 1, top: true, bottom: true }],
+  },
+];
+
+test("the graph section lists commits with their lanes, refs and a way into History", () => {
+  runCalls.length = 0;
+  const { part, cx } = panel();
+  part.root = "/repo";
+  part.on = null;
+  part.commits = commits;
+  const found = walk(nodeOf, part.render(cx));
+  const ids = found.map((entry) => entry.node.id).filter(Boolean);
+  assert.ok(ids.includes("scm-graph-header"), "section header");
+  assert.ok(ids.includes("scm-graph"), "scrolling list");
+  assert.ok(ids.includes("scm-graph-aaa111") && ids.includes("scm-graph-bbb222"), "one row per commit");
+  // The merged commit's lane cell carries the lines, the join and the dot.
+  const merged = found.find((entry) => entry.node.id === "scm-graph-bbb222");
+  const cell = children(nodeOf, merged.node)[0];
+  assert.ok(cell.children.length >= 5, `merged row draws lines, a join and a dot (${cell.children.length})`);
+
+  found.find((entry) => entry.node.id === "scm-graph-bbb222").node.onClick({}, cx);
+  assert.equal(runCalls[0][0], "tab.new");
+  assert.equal(runCalls[0][1].props.commit, "bbb222");
+  assert.equal(runCalls[0][1].props.tab, "history");
+  assert.equal(sharedMap["herdr-ade.diffTarget"].commit, "bbb222");
+  assert.equal(sharedMap["herdr-ade.diffTarget"].tab, "history");
+});
+
+test("the graph collapses, keeps a resizable height, and the divider drags it", () => {
+  runCalls.length = 0;
+  const { part, cx } = panel();
+  part.root = "/repo";
+  part.commits = commits;
+  part.panelHeight = 800;
+
+  // Collapsed: the header stays, the rows and the divider go.
+  part.graphOpen = false;
+  let ids = walk(nodeOf, part.render(cx)).map((entry) => entry.node.id).filter(Boolean);
+  assert.ok(ids.includes("scm-graph-header"));
+  assert.ok(!ids.includes("scm-graph") && !ids.includes("scm-graph-divider"));
+
+  // Clicking the header opens it again.
+  walk(nodeOf, part.render(cx)).find((entry) => entry.node.id === "scm-graph-header").node.onClick({}, cx);
+  assert.equal(part.graphOpen, true);
+
+  // Dragging the divider up grows the graph, and it is clamped to the panel.
+  const before = part.graphHeight;
+  const drag = (y, held = true) => part.dragTo({ position: { y }, ...(held ? { pressed_button: "left" } : {}) }, cx);
+  part.startDrag({ position: { y: 400 } }, cx);
+  drag(300);
+  assert.equal(part.graphHeight, before + 100);
+  drag(5000);
+  assert.equal(part.graphHeight, 90, "never taller than the panel allows, never below the minimum");
+  drag(-5000);
+  assert.equal(part.graphHeight, 800 - 260, "leaves room for the changed files and the commit box");
+  drag(700, false);
+  assert.equal(part.drag, null, "a move with nothing held ends a drag whose release the window never saw");
+
+  ids = walk(nodeOf, part.render(cx)).map((entry) => entry.node.id).filter(Boolean);
+  assert.ok(ids.includes("scm-graph-divider"), "the divider comes back with the section");
 });

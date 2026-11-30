@@ -47,7 +47,7 @@ It also moves a broken `keys.json` aside.
 |---|---|
 | Left sidebar (268 px) | Orca `better-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (PR, issue, live ports), worktree notes, and a footer (`Ctrl+Shift+A` shows the Agents panel). |
 | Center workspace | Pill tab bar (`my-tabs`, with Windows window controls, editor dirty dots and unsaved-close confirmation) and run actions (`t3-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `my-pane` headers. Bottom status bar, 28 px (`my-status` and `live-ports`). |
-| Right panel (368 px) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
+| Right panel (368 px) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 
 A 0 px command host is always mounted.
 Thus the global commands (`newTerminal`, `find`, `diff`, `search`, `agents`, `focusSidebar`) operate even when the right panel is hidden.
@@ -138,6 +138,19 @@ Each section shows Material file icons and `+add -del` stats.
   it deletes an untracked file,
   it restores a tracked file to the index state.
   Thus staged data stays staged.
+
+### Commit Graph
+
+Below the changed files, **Graph** shows the last 30 commits, newest first.
+Each row draws the commit on its lane: merges open a second lane and join it where the branch started.
+A branch or tag badge sits next to the subject, and the author's name sits at the right.
+Select a commit to open it in the **Diff** tab's History, with its files already listed.
+The clock in the section header opens History without a commit.
+
+Drag the divider above **Graph** to make the section taller or shorter.
+It stops so the changed files and the commit box keep their room.
+Select the header to collapse the section.
+Both the height and the collapsed state are remembered.
 
 ## Project Search
 
