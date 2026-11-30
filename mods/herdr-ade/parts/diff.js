@@ -279,8 +279,13 @@ export class Diff {
           ? v_virtual_list(splitId, this.split.length, ROW, (i) => `s:${i}`, (range) => this.split.slice(range.start, range.end).map((x) =>
             x.hunk ? div().w_full().px(10).h(ROW).flex_none().truncate().bg(th.raised).text_color(th.dim).child(x.hunk.text)
               : h_flex().w_full().h(ROW).flex_none().child(this.splitCell(x.left, "left", th, inSel(x.left))).child(div().w(1).h_full().bg(th.border)).child(this.splitCell(x.right, "right", th, inSel(x.right))))).on_item_click((key, cx) => this.selectKey(key, cx)).absolute().inset_0()
-          // Avoid overflow_x_scrollbar() wrapper which breaks absolute().inset_0() definite height for v_virtual_list.
-          : div().id(xId).absolute().inset_0().overflow_x_scroll().child(div().w_full().min_w(this.maxRowWidth).h_full()
+          // Avoid overflow_x_scrollbar() wrapper which breaks absolute().inset_0() definite height for v_virtual_list,
+          // and use overflow_scroll() + vertical wheel stop_propagation on the inner wrapper so GPUI doesn't map
+          // vertical wheel/trackpad deltas onto horizontal scrolling (which causes diagonal scrolling).
+          : div().id(xId).absolute().inset_0().overflow_scroll().child(div().w_full().min_w(this.maxRowWidth).h_full()
+            .on_scroll_wheel((e, cx) => {
+              if (!e.modifiers?.shift && Math.abs(e.delta.y) > Math.abs(e.delta.x)) cx.stop_propagation();
+            })
             .child(v_virtual_list(unifiedId, this.rows.length, ROW, (i) => `u:${i}`, (range) => this.rows.slice(range.start, range.end).map((r) => this.lineRow(r, th, inSel(r)))).on_item_click((key, cx) => this.selectKey(key, cx)).size_full())))
         .when(this.view !== "split", (x) => x.child(Scrollbar.horizontal(xId).absolute().inset_0()))
         .child(Scrollbar.vertical(this.view === "split" ? splitId : unifiedId).viewport_from_layout().absolute().inset_0())))

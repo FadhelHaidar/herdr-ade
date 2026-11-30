@@ -92,7 +92,10 @@ assets = [p for p in sorted(mods_dir.rglob("*")) if p.is_file()
           and not any(part.startswith(".") for part in p.relative_to(mods_dir).parts)
           and not p.name.endswith((".d.ts", ".error"))]
 assets += sorted((root / "themes").glob("herdr-ade-*.json"))
-assets += [root / "layouts/herdr-ade.png", root / "layouts/herdr-ade.json"]
+preview = root / "layouts/herdr-ade.png"
+if preview.is_file():
+    assets.append(preview)
+assets.append(root / "layouts/herdr-ade.json")
 keys = home / "keys.json"
 def has_symlink_under(base, target):
     cur = target

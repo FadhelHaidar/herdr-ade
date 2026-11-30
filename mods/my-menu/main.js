@@ -142,8 +142,9 @@ export default class Menu extends View {
       const s = spaces().find((x) => x.id === it[2].space);
       const key = shared("better-sidebar.space-parents")?.[it[2].space]?.key ?? `space:${it[2].space}`;
       const count = (shared("better-sidebar.groups")?.groups ?? []).length;
-      openOverlay({ mod: "better-sidebar", kind: "popup", width: 260, height: Math.min(460, 112 + (count + 1) * 31),
-        props: { view: "groups", mode: "move", key, name: s?.name, machine: s?.machine ?? null } });
+      const height = Math.min(460, 112 + (count + 1) * 31);
+      openOverlay({ mod: "better-sidebar", kind: "popup", width: 260, height,
+        props: { view: "groups", mode: "move", height, key, name: s?.name, machine: s?.machine ?? null } });
     }
     else if (it[1] === "note") openOverlay({ mod: "better-sidebar", kind: "dialog", width: 460, height: 290, props: { view: "note", space: it[2].space } });
     else run(it[1], it[2]);

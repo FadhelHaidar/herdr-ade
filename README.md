@@ -64,6 +64,14 @@ In a terminal `Ctrl+G` also opens the diff dialog; in the editor the same key go
 to a line, so the dialog has its own `Ctrl+Shift+D`. macOS uses `Cmd` where `Ctrl`
 is written.
 
+## Screenshots
+
+Source Control in the drawer: merge conflicts, staged and changed files,
+`+add -del` stats, the staged-only commit box and branch sync. The whole window
+is the image at the top of this page.
+
+![Source Control panel](docs/images/source-control.png)
+
 ## Editor
 
 Tabs are remote-writable: text, Markdown, SVG, and images open from any machine a

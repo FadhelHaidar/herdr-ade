@@ -30,14 +30,20 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(run.returncode == 0, succeed, run.stdout + run.stderr)
         return run
 
+    def expected_assets(self):
+        names = ["layouts/herdr-ade.json", "mods/herdr-ade/main.js",
+                 "mods/herdr-ade/NOTICE", "mods/better-sidebar/main.js", "mods/my-tabs/main.js",
+                 "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json"]
+        if (ROOT / "layouts/herdr-ade.png").is_file():
+            names.append("layouts/herdr-ade.png")
+        return names
+
     def test_default_installs_to_existing_primary(self):
         run = self.sync(succeed=False)
         self.assertIn("could not find the existing primary app home", run.stderr)
         self.primary.mkdir(parents=True)
         run = self.sync()
-        for name in ("layouts/herdr-ade.json", "layouts/herdr-ade.png", "mods/herdr-ade/main.js",
-                     "mods/herdr-ade/NOTICE", "mods/better-sidebar/main.js", "mods/my-tabs/main.js",
-                     "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json"):
+        for name in self.expected_assets():
             self.assertEqual((self.primary / name).read_bytes(), (ROOT / name).read_bytes())
         self.assertEqual(json.loads((self.primary / "keys.json").read_bytes()),
                          json.loads((ROOT / "keys.json").read_bytes()))
@@ -47,9 +53,7 @@ class SyncTest(unittest.TestCase):
 
     def test_fresh_detached_dev_deployment(self):
         self.sync("--dev")
-        for name in ("layouts/herdr-ade.json", "layouts/herdr-ade.png", "mods/herdr-ade/main.js",
-                     "mods/herdr-ade/NOTICE", "mods/better-sidebar/main.js", "mods/my-tabs/main.js",
-                     "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json"):
+        for name in self.expected_assets():
             self.assertEqual((self.dev / name).read_bytes(), (ROOT / name).read_bytes())
         self.assertEqual(json.loads((self.dev / "keys.json").read_bytes()),
                          json.loads((ROOT / "keys.json").read_bytes()))

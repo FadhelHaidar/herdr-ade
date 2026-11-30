@@ -533,3 +533,112 @@ test("FileMenu and reveal open folders and select files in OS file explorer, inc
   await macReveal[2]();
   assert.deepEqual(execCalls, [["open", ["-R", "/Users/dev/repo/app.js"], undefined]]);
 });
+
+test("popup overlays with absolute scroll areas set explicit heights so they do not collapse", async () => {
+  const hasExplicitHeight = (node) => node.calls.some(([m, a]) => m === "h" && typeof a[0] === "number" && a[0] > 0);
+  const assertScrollHasSizedAncestor = (nodeOf, tree, scrollId, label) => {
+    const entries = walk(nodeOf, tree);
+    const parentOf = new Map();
+    for (const { node } of entries) {
+      for (const ch of node.children) {
+        const cn = nodeOf(ch);
+        if (cn) parentOf.set(cn, node);
+      }
+    }
+    const scroller = entries.find((x) => x.node.id === scrollId)?.node;
+    assert.ok(scroller, `${label}: expected scroll container #${scrollId}`);
+    assert.ok(scroller.calls.some(([m]) => m === "overflow_y_scroll"), `${label}: expected overflow_y_scroll`);
+    let cur = scroller;
+    let found = false;
+    while (cur) {
+      if (hasExplicitHeight(cur)) { found = true; break; }
+      cur = parentOf.get(cur);
+    }
+    assert.ok(found, `${label}: #${scrollId} must have an ancestor with explicit numeric .h(...) inside kind: "popup"`);
+  };
+
+  const cx = context();
+
+  // 1. live-ports popup
+  const { default: LivePorts, nodeOf: lpNode } = await loadPanel("../mods/live-ports/main.js?popup=1", {
+    props: () => ({ view: "popup", overlay: "ov-ports", height: 290 }),
+    spaces: () => [{ id: "s1", name: "herdr-ade", active: true }],
+    shared: (k) => k === "live-ports" ? {
+      bySpace: { s1: [{ pid: 100, port: 3000, name: "node", address: "127.0.0.1:3000", machine: null }] },
+      external: [],
+    } : undefined,
+  });
+  const lp = new LivePorts();
+  lp.init({}, cx);
+  assertScrollHasSizedAncestor(lpNode, lp.render(cx), "ports-list", "live-ports");
+
+  // 2. better-sidebar Groups popups (projects, move, menu)
+  for (const [mode, scrollId, extra] of [
+    ["projects", "groups-projects-list", { group: "g1", projects: [{ key: "space:s1", name: "app" }] }],
+    ["move", "groups-move-list", { key: "space:s1", name: "app", machine: null }],
+    ["menu", "groups-menu-list", { group: "g1", projects: [], machine: null, shown: ["g1"] }],
+  ]) {
+    const { Groups, nodeOf: grNode } = await loadPanel(`../mods/better-sidebar/views/groups.js?popup=${mode}`, {
+      props: () => ({ view: "groups", mode, overlay: "ov-g", ...extra }),
+      spaces: () => [{ id: "s1", name: "app", active: true }],
+      shared: (k) => k === "better-sidebar.groups" ? { groups: [{ id: "g1", name: "Work", color: "ansi4" }], projects: {}, folds: {} } : undefined,
+    });
+    const g = new Groups();
+    g.init({}, cx);
+    assertScrollHasSizedAncestor(grNode, g.render(cx), scrollId, `groups:${mode}`);
+  }
+
+  // 3. my-new-menu popup
+  const { default: NewMenu, nodeOf: nmNode } = await loadPanel("../mods/my-new-menu/main.js?popup=1", {
+    props: () => ({ overlay: "ov-nm" }),
+    keys: () => [],
+    spaces: () => [{ id: "s1", name: "app", active: true }],
+    shared: (k) => k === "new-menu.agents" ? { "": [{ key: "claude", name: "Claude", installed: true, icon: "icons/claude.svg", run: ["claude"] }] } : undefined,
+  });
+  const nm = new NewMenu();
+  nm.init({}, cx);
+  assertScrollHasSizedAncestor(nmNode, nm.render(cx), "new-menu-agents", "my-new-menu");
+
+  // 4. t3-actions menu popup
+  const { default: Actions, nodeOf: actNode } = await loadPanel("../mods/t3-actions/main.js?popup=1", {
+    props: () => ({ actions: "menu", overlay: "ov-act" }),
+    shared: (k) => k === "t3-actions" ? { list: [{ id: "a1", name: "Dev", command: "npm run dev", icon: "play", place: "tab" }] } : undefined,
+  });
+  const act = new Actions();
+  act.init({}, cx);
+  assertScrollHasSizedAncestor(actNode, act.render(cx), "actions-list", "t3-actions");
+});
+
+test("unified Diff prevents vertical trackpad scrolls from scrolling horizontally (diagonal scroll)", async () => {
+  const { Diff, nodeOf } = await loadPanel("../mods/herdr-ade/parts/diff.js?scrollaxis=1", {
+    spaces: () => [{ id: "s1", name: "app", active: true, folder: "/repo", tabs: [] }],
+    props: () => ({ mode: "tab" }),
+  });
+  const cx = context();
+  const diff = new Diff();
+  diff.init({ mode: "tab" }, cx);
+  diff.view = "unified";
+  diff.file = { path: "src/app.js", status: "M", add: 1, del: 0 };
+  diff.rows = [{ idx: 0, kind: "+", new: 1, text: "const x = 1;" }];
+  diff.maxRowWidth = 1200;
+
+  const nodes = walk(nodeOf, diff.render(cx));
+  const xWrap = nodes.find((x) => x.node.id === `diff-x-${diff.uid}`)?.node;
+  assert.ok(xWrap, "expected unified horizontal scroll container");
+  assert.ok(xWrap.calls.some(([m]) => m === "overflow_scroll"), "uses overflow_scroll() so GPUI does not map delta.y to x");
+  assert.ok(!xWrap.calls.some(([m]) => m === "overflow_x_scroll"), "must not use overflow_x_scroll() around v_virtual_list");
+
+  const wheelNode = nodes.find((x) => x.node.calls.some(([m]) => m === "on_scroll_wheel"))?.node;
+  assert.ok(wheelNode, "expected inner wrapper with on_scroll_wheel axis lock");
+  const handler = wheelNode.calls.find(([m]) => m === "on_scroll_wheel")[1][0];
+
+  const runWheel = (delta, shift = false) => {
+    let stopped = false;
+    handler({ delta, modifiers: { shift } }, { stop_propagation() { stopped = true; } });
+    return stopped;
+  };
+  assert.equal(runWheel({ x: 2, y: -24 }), true, "vertical trackpad scroll stops before outer horizontal container");
+  assert.equal(runWheel({ x: 0, y: 18 }), true, "vertical mouse wheel stops before outer horizontal container");
+  assert.equal(runWheel({ x: -24, y: 2 }), false, "horizontal trackpad scroll bubbles to outer horizontal container");
+  assert.equal(runWheel({ x: 0, y: -24 }, true), false, "Shift+wheel bubbles for horizontal scrolling");
+});

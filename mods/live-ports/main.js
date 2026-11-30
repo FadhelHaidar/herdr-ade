@@ -94,7 +94,10 @@ export default class LivePorts extends View {
     const d = data();
     const groups = groupsOf(d);
     const count = groups.reduce((n, g) => n + g.ports.length, 0);
-    return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
+    // A popup overlay sizes to its content (max_h), so give the root an explicit height
+    // matching `open()`'s placement instead of size_full(), or the absolute scroll list collapses to 0px.
+    const height = props()?.height ?? popupHeight(d);
+    return v_flex().w_full().h(height).min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
       .child(h_flex().h(SIZE.head).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(icon("plug", 14).text_color(t.muted))
         .child(div().font_medium().child("Ports"))

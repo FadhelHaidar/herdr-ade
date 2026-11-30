@@ -99,7 +99,8 @@ function menu(view) {
     .on_hover((on, cx) => { if (on && view.at !== at) { view.at = at; cx.notify(); } })
     .on_click(() => { done(); picks[at](); })
     .child(i).child(div().flex_1().min_w(0).truncate().child(label));
-  return v_flex().id("actions-menu").size_full().min_h(0).p(6).bg(t.popover).text_size(13)
+  const listH = Math.min(352, list.length * 32);
+  return v_flex().id("actions-menu").w_full().min_h(0).p(6).bg(t.popover).text_size(13)
     .track_focus(view.keys).on_key_down((e, cx) => {
       if (e.key === "down") view.at = (view.at + 1) % picks.length;
       else if (e.key === "up") view.at = (view.at + picks.length - 1) % picks.length;
@@ -109,14 +110,14 @@ function menu(view) {
       cx.stop_propagation();
       cx.notify();
     })
-    .child(div().flex_1().min_w(0).min_h(0).relative()
+    .when(listH > 0, el => el.child(div().h(listH).flex_none().min_w(0).relative()
       .child(v_flex().id("actions-list").absolute().inset_0().overflow_y_scroll().children(list.map((a, at) =>
         row(`action-${a.id}`, at, icon(a.icon).size(14).text_color(t.muted), a.name)
           .child(tip(view.hot, t, `edit-${a.id}`, `Edit ${a.name}`, div().id(`edit-${a.id}`).size(20).flex_none().flex().items_center().justify_center().rounded(4).text_color(lit(view, t, `edit-${a.id}`)).cursor_pointer()
             .hover(s => s.bg(t.raised)).on_hover(glow(view, `edit-${a.id}`)).role("button").accessibility_label(`Edit ${a.name}`)
             .on_click((_e, cx) => { cx.stop_propagation(); done(); editor(a.id); })
             .child(svg("mods/workspace-chrome/settings.svg").size(14)), { below: true })))))
-      .child(Scrollbar.vertical("actions-list").absolute().inset_0()))
+      .child(Scrollbar.vertical("actions-list").absolute().inset_0())))
     .child(div().h(1).mx(6).my(4).flex_none().bg(t.border))
     .child(row("action-new", list.length, svg("mods/workspace-chrome/plus.svg").size(14).text_color(t.muted), "Add action"));
 }

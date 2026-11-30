@@ -56,7 +56,8 @@ export default class NewMenu extends View {
     const space = spaces().find(s => s.active);
     const installed = this.agents.filter(a => a.installed);
     const choices = [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
-    return v_flex().size_full().min_h(0).bg(t.popover).p(5).text_size(12.8)
+    const listH = Math.min(280, Math.max(36, choices.length * 31));
+    return v_flex().w_full().min_h(0).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -68,7 +69,7 @@ export default class NewMenu extends View {
       .child(this.row(t, "terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new", allKeys)))
       .child(this.row(t, "vscode", svg("mods/open-vscode/vscode.svg").size(14), "Open in VS Code", () => run("mod.open", { name: "open-vscode" }), shortcut("mod.open:open-vscode", allKeys), Boolean(space)))
       .child(div().flex_none().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
-      .child(div().flex_1().min_w(0).min_h(0).relative()
+      .child(div().h(listH).flex_none().min_w(0).relative()
         .child(v_flex().id("new-menu-agents").absolute().inset_0().overflow_y_scroll()
           .children(choices.map((a, i) => this.row(t, `agent-${a.key}`, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
             () => run("tab.new", { name: a.name, space: space?.id, argv: a.run }), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)))

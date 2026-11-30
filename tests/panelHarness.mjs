@@ -39,6 +39,7 @@ export const h_flex = () => div();
 export const Input = { new: () => div() };
 export const Textarea = { new: () => div() };
 export const Popover = { new: () => div() };
+export const HoverCard = { new: () => div() };
 const scrollbar = (kind, id) => { const el = div(); el.__node.tag = "scrollbar"; el.__node.id = kind + ":" + id; return el; };
 export const Scrollbar = { new: (id) => scrollbar("both", id), vertical: (id) => scrollbar("vertical", id), horizontal: (id) => scrollbar("horizontal", id) };
 export const ScrollHandle = { new: () => ({ scroll_to: () => null, scroll_to_item: () => null, offset: () => 0, release() {} }) };

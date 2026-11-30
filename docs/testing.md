@@ -59,6 +59,20 @@ space over a throwaway repo:
    it jumps to the right spot — both when the file is closed and when its tab is
    already open.
 
+## Screenshots in the README
+
+The README shows two shots of the real window, both taken with `herdr-app shot`
+from the dev app home: the full window at the top (`layouts/herdr-ade.png`, which
+is also the layout switcher's `preview`) and the Source Control drawer
+(`docs/images/source-control.png`). Retake them after a visible change —
+`app.theme` cannot force the light theme, so both are dark (`atom-one-dark`) —
+then resize to 1600 px before committing:
+
+```sh
+convert shot.png -resize 1600x -strip -colors 192 -depth 8 \
+  -define png:compression-level=9 docs/images/source-control.png
+```
+
 ## When a mod fails to load
 
 ```powershell

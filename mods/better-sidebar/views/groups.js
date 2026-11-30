@@ -91,7 +91,7 @@ export function deleteGroup(id) {
 }
 
 const popup = (mode, extra, height = 220) =>
-  openOverlay({ mod: "better-sidebar", kind: "popup", width: 260, height, props: { view: "groups", mode, ...extra } });
+  openOverlay({ mod: "better-sidebar", kind: "popup", width: 260, height, props: { view: "groups", mode, height, ...extra } });
 
 // Names a new folder (made on machine `home`), or renames `group`.
 export const openNameDialog = (group = null, home = null) =>
@@ -193,10 +193,11 @@ export class Groups {
   // Click a project to put it in this folder, or take it back out.
   projectsView() {
     const t = theme();
-    const { group, projects } = props();
+    const { group, projects, height } = props();
     const s = readGroups();
     const name = (id) => s.groups.find((g) => g.id === id)?.name;
-    return v_flex().size_full().min_h(0).p(5).gap(1).bg(t.popover).text_color(t.foreground)
+    const h = height ?? Math.min(420, 70 + Math.max(1, projects.length) * SIZE.menu);
+    return v_flex().w_full().h(h).min_h(0).p(5).gap(1).bg(t.popover).text_color(t.foreground)
       .child(div().flex_none().px(8).pt(6).pb(4).text_size(TEXT.caption).font_medium().text_color(t.dim)
         .child(`In ${name(group) ?? "folder"}`))
       .child(div().flex_1().min_w(0).min_h(0).relative()
@@ -222,12 +223,13 @@ export class Groups {
   // Every folder, the unit's own checked; "new here" marks one with nothing on its machine yet.
   moveView() {
     const t = theme();
-    const { key, name, machine } = props();
+    const { key, name, machine, height } = props();
     const s = readGroups();
     const sp = spaces();
     const owner = s.projects[key];
     const here = (id) => Object.keys(s.projects).some((k) => s.projects[k] === id && k !== key && machineOfKey(k, sp) === (machine ?? null));
-    return v_flex().size_full().min_h(0).p(5).gap(1).bg(t.popover).text_color(t.foreground)
+    const h = height ?? Math.min(460, 112 + (s.groups.length + 1) * SIZE.menu);
+    return v_flex().w_full().h(h).min_h(0).p(5).gap(1).bg(t.popover).text_color(t.foreground)
       .child(div().flex_none().px(8).pt(6).pb(3).text_size(TEXT.caption).font_medium().text_color(t.dim).truncate().child(`Move ${name ?? "space"} to`))
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(v_flex().id("groups-move-list").absolute().inset_0().overflow_y_scroll().gap(1)
@@ -259,7 +261,8 @@ export class Groups {
       .tooltip(color ? "Background" : "No background")
       .on_click((_e, cx) => { setColor(color); cx.notify(); });
     const on = new Set(Object.keys(s.projects).filter((k) => s.projects[k] === group).map((k) => machineOfKey(k, sp))).size;
-    return div().size_full().min_h(0).relative().bg(t.popover)
+    const h = props().height ?? 255;
+    return div().w_full().h(h).min_h(0).relative().bg(t.popover)
       .child(v_flex().id("groups-menu-list").absolute().inset_0().overflow_y_scroll().p(5).gap(1)
         .child(h_flex().h(SIZE.menu + 6).flex_none().px(8).gap(7).items_center()
           .children([null, ...GROUP_COLORS].map(swatch)))
