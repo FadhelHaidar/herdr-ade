@@ -7,13 +7,14 @@
 // is, and no scanning at all while the window is inactive. A scan is also
 // thrown away the moment the last working agent stops, because that is when its
 // edits are done and the panels should show them.
-import { agents, exec, readTextFile, window } from "herdr";
+import { agents, exec, readTextFile, window, checking } from "herdr";
 import { READ } from "./git.js";
 import { readScmStatus } from "./scmStatus.js";
-import { readChanges } from "./changes.js";
+import { readChanges, countLines } from "./changes.js";
 
 export const FAST_MS = 2500;
 export const SLOW_MS = 10_000;
+const MAX_CACHE_ENTRIES = 16;
 
 const cache = new Map();
 let lastWorking = false;
@@ -45,7 +46,14 @@ export function statusInterval() {
 // Fresh for `ttl`, and one scan at a time per field: panels that ask together share one.
 function cached(key, field, scan, ttl) {
   let entry = cache.get(key);
-  if (!entry) { entry = {}; cache.set(key, entry); }
+  if (!entry) {
+    entry = {};
+    cache.set(key, entry);
+    if (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+  } else {
+    cache.delete(key);
+    cache.set(key, entry);
+  }
   const hit = entry[field];
   if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.value);
   const running = entry[`${field}Task`];
@@ -74,20 +82,27 @@ export function readStatus(root, on = null) {
 }
 
 async function scanDiffStat(root, on) {
-  const head = await exec("git", [...READ, "rev-parse", "--verify", "HEAD"], { cwd: root, on });
-  const num = await exec("git", [...READ, "diff", ...(head.code === 0 ? ["HEAD"] : ["--cached"]), "--numstat"], { cwd: root, on });
+  const cachedStatus = cache.get(keyOf(root, on))?.status?.value;
+  const hasHead = cachedStatus ? cachedStatus.hasHead : (await exec("git", [...READ, "rev-parse", "--verify", "HEAD"], { cwd: root, on })).code === 0;
+  const [num, fresh] = await Promise.all([
+    exec("git", [...READ, "diff", ...(hasHead ? ["HEAD"] : ["--cached"]), "--numstat"], { cwd: root, on }),
+    exec("git", [...READ, "ls-files", "--others", "--exclude-standard"], { cwd: root, on }),
+  ]);
   if (num.code !== 0) throw new Error((num.stderr || num.stdout).trim());
   let add = 0, del = 0;
   for (const line of num.stdout.split("\n")) {
     const [a, d] = line.split("\t");
     add += Number(a) || 0; del += Number(d) || 0;
   }
-  // Untracked files are not in any diff; count their lines, cheaply bounded.
-  const fresh = await exec("git", [...READ, "ls-files", "--others", "--exclude-standard"], { cwd: root, on });
+  // Untracked files are not in any diff; count their lines, cheaply bounded in parallel batches.
   if (fresh.code === 0) {
-    for (const path of fresh.stdout.split("\n").filter(Boolean).slice(0, 50)) {
-      const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
-      if (text && !text.includes("\0")) add += text.split("\n").length - Number(text.endsWith("\n"));
+    const paths = fresh.stdout.split("\n").filter(Boolean).slice(0, 50);
+    for (let i = 0; i < paths.length; i += 8) {
+      const counts = await Promise.all(paths.slice(i, i + 8).map(async (path) => {
+        const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
+        return text && !text.includes("\0") ? countLines(text) : 0;
+      }));
+      for (const n of counts) add += n;
     }
   }
   return { add, del };
@@ -118,6 +133,7 @@ export function invalidate(root, on = null) {
  * themselves for the first frame.
  */
 export function poll(cx, fn) {
+  if (checking()) return;
   const step = (cx) => cx.timer.after(statusInterval(), (next) => {
     if (!paused()) fn(next);
     step(next);

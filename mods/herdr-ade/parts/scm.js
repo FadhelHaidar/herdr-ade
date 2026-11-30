@@ -50,9 +50,15 @@ export class Scm {
     this.amend = false; this.busy = false; this.loading = false;
     this.note = null; this.error = null; this.confirm = null; this.hoverRow = null;
     this.root = null; this.on = null; this.context = null; this.focus = null;
+    this.repoKnown = false; this.rebuildingInputs = false;
     this.makeInputs();
     this.refresh(cx);
     poll(cx, (cx) => this.refresh(cx));
+  }
+
+  close() {
+    this.summaryState?.release();
+    this.bodyState?.release();
   }
 
   // Placeholders are fixed when an input is made, so they are made again (with
@@ -82,7 +88,7 @@ export class Scm {
     if (this.busy || this.loading) return;
     const { cwd, on } = here(), context = contextKey();
     if (context !== this.context) {
-      this.context = context; this.root = null; this.on = on;
+      this.context = context; this.root = null; this.repoKnown = false; this.on = on;
       this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
       this.error = null; this.note = null; this.confirm = null;
       this.sync = { upstream: null, ahead: 0, behind: 0 };
@@ -92,14 +98,18 @@ export class Scm {
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
-        const repo = await repoOf(cwd, on).catch(() => null);
-        if (contextKey() !== context) return;
-        if (!repo) { this.root = null; this.stats = { add: 0, del: 0 }; this.error = t("notGit"); return; }
-        this.root = repo.top; this.on = on;
+        let top = this.repoKnown ? this.root : null;
+        if (!this.repoKnown) {
+          const repo = await repoOf(cwd, on).catch(() => null);
+          if (contextKey() !== context) return;
+          top = repo?.top ?? null;
+          this.root = top; this.on = on; this.repoKnown = Boolean(top);
+        }
+        if (!top) { this.root = null; this.stats = { add: 0, del: 0 }; this.error = t("notGit"); return; }
         const [status, sync, stats] = await Promise.all([
-          readStatus(repo.top, on),
-          aheadBehind(repo.top, on).catch(() => ({ upstream: null, ahead: 0, behind: 0 })),
-          readDiffStat(repo.top, on).catch(() => ({ add: 0, del: 0 })),
+          readStatus(top, on),
+          aheadBehind(top, on).catch(() => ({ upstream: null, ahead: 0, behind: 0 })),
+          readDiffStat(top, on).catch(() => ({ add: 0, del: 0 })),
         ]);
         if (contextKey() !== context) return;
         this.staged = status.staged; this.unstaged = status.unstaged;
@@ -214,9 +224,10 @@ export class Scm {
       .hover((s) => s.bg(th.hover))
       .on_click(() => this.openMainDiff(entry, section))
       .on_hover((h, cx) => {
+        const prevHover = this.hoverRow, prevConfirm = this.confirm;
         if (h) this.hoverRow = rowKey;
         else if (this.hoverRow === rowKey) { this.hoverRow = null; if (this.confirm === rowKey) this.confirm = null; }
-        cx.notify();
+        if (this.hoverRow !== prevHover || this.confirm !== prevConfirm) cx.notify();
       })
       .child(image(fileIcon(entry.path, false, false, Boolean(settings().dark))).size(14).flex_none())
       .child(div().flex_none().max_w(150).truncate().text_color(th.foreground).child(name))
@@ -240,7 +251,10 @@ export class Scm {
     if (this.context !== null && contextKey() !== this.context) this.refresh(cx);
     const th = theme();
     shared("herdr-ade.locale");
-    if (locale() !== this.inputLocale) this.makeInputs();
+    if (locale() !== this.inputLocale && !this.rebuildingInputs) {
+      this.rebuildingInputs = true;
+      cx.timer.after(0, (cx) => { this.rebuildingInputs = false; this.makeInputs(); cx.notify(); });
+    }
     const staged = this.staged.length, working = this.unstaged.length + this.untracked.length;
     const enabled = Boolean(this.summaryState?.value().trim() && staged && this.root && !this.busy);
     const since = this.sync.upstream ? `${this.sync.upstream}  ↓${this.sync.behind} ↑${this.sync.ahead}` : t("noUpstream");

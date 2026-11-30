@@ -233,6 +233,19 @@ export async function imageSize(rel) {
   return parseImageSize(b, ext);
 }
 
+export async function pruneImageCache(maxFiles = 40) {
+  for (const sub of ["view", "diff"]) {
+    const dir = `${appHome()}/${CACHE}/${sub}`;
+    try {
+      const names = await fs.readdir(dir);
+      if (names.length <= maxFiles) continue;
+      // Remove oldest entries (sorted lexicographically; view uses id-gen and diff uses base36 timestamp).
+      const drop = [...names].sort().slice(0, names.length - maxFiles);
+      await Promise.all(drop.map((name) => fs.unlink(`${dir}/${name}`).catch(() => {})));
+    } catch {}
+  }
+}
+
 export function fit(size, maxW, maxH) {
   if (!size?.w || !size?.h) return { w: maxW, h: maxH };
   const k = Math.min(1, maxW / size.w, maxH / size.h);

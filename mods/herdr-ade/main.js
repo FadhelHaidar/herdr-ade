@@ -3,10 +3,12 @@
 // Editor, Diff, Review, Finder, FileMenu, DrawerTabs, and the 0px Host) live
 // here and the layout picks a part with `props.part`.
 import { View, div } from "gpui-kit";
-import { props, nextCommand, run, setShared, checking, openOverlay } from "herdr";
+import { props, nextCommand, run, setShared, checking, openOverlay, layout, window } from "herdr";
 import { resolveLocale } from "./lib/i18n.js";
 import { here } from "./lib/git.js";
 import { openDiffTab, pruneEditors } from "./lib/editor.js";
+import { pruneImageCache } from "./lib/images.js";
+import { find } from "./lib/ui.js";
 import { Diff } from "./parts/diff.js";
 import { Review } from "./parts/review.js";
 import { EditorPart } from "./parts/editor.js";
@@ -24,8 +26,11 @@ class Host {
   static COMMANDS = ["newTerminal", "focusSidebar", "find", "diff", "search", "agents"];
 
   init(_p, cx) {
-    if (cx.spawn && !checking()) cx.spawn(async () => { await resolveLocale(); });
-    cx.timer?.every?.(5000, () => pruneEditors());
+    if (cx.spawn && !checking()) {
+      cx.spawn(async () => { await resolveLocale(); });
+      cx.spawn(async () => { await pruneImageCache(); });
+    }
+    if (!checking()) cx.timer?.every?.(5000, () => { if (window()?.visible !== false) pruneEditors(); });
   }
 
   command(name) {
@@ -99,7 +104,7 @@ export default class HerdrAde extends View {
         const name = await nextCommand();
         if (this.part.constructor.COMMANDS?.includes(name)) {
           this.part.command?.(name, cx);
-        } else if (TAB_COMMANDS[name]) {
+        } else if (TAB_COMMANDS[name] && !find(layout(), "ade-host")) {
           run("layout.show", { id: "panel" });
           run("layout.select", { stack: "panel-body", child: TAB_COMMANDS[name] });
           setShared("herdr-ade.command", { name, nonce: `${Date.now()}:${++commandSeq}` });

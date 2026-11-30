@@ -2,7 +2,7 @@
 // shared state. They can go to a running agent as its next message (`hc send`),
 // or to the clipboard in herdr-ade's format when nobody is running.
 import { div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, Scrollbar } from "gpui-base";
 import { props, theme, shared, closeOverlay, agents } from "herdr";
 import { t } from "../lib/i18n.js";
 import { button, icon, dot } from "../lib/ui.js";
@@ -99,18 +99,20 @@ export class Review {
       .child(h_flex().px(18).pt(16).pb(10).gap(8).items_center().border_b(1).border_color(th.border)
         .child(icon("message", 15).text_color(th.muted))
         .child(div().flex_1().text_size(15).font_semibold().child(t("reviewTitle", { count: list.length }))))
-      .child(v_flex().id("review-list").flex_1().min_h(0).p(14).gap(10).overflow_y_scrollbar()
-        .children(list.map((c, i) => v_flex().id(`rc-${i}`).p(10).gap(6).rounded(8).border_1().border_color(th.border)
-          .child(h_flex().gap(8).items_center()
-            .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().child(`${c.file}:${c.range}`))
-            .child(div().id(`rc-del-${i}`).size(22).flex().items_center().justify_center().rounded(5).cursor_pointer().text_color(th.dim)
-              .hover((s) => s.bg(th.hover).text_color(th.ansi1))
-              .on_click((_e, cx) => { setReviewList(this.root, list.filter((_x, j) => j !== i)); cx.notify(); })
-              .child(icon("x", 12))))
-          .child(div().p(8).rounded(6).bg(th.raised).font_family("JetBrains Mono").text_size(11.5).text_color(th.muted)
-            .children(block(c.code).split("\n").slice(0, 12).map((l) => div().truncate().child(l || " "))))
-          .child(div().child(c.body))))
-        .when(!list.length, (el) => el.child(div().text_color(th.dim).child(t("reviewEmpty")))))
+      .child(div().flex_1().min_w(0).min_h(0).relative()
+        .child(v_flex().id("review-list").absolute().inset_0().p(14).gap(10).overflow_y_scroll()
+          .children(list.map((c, i) => v_flex().id(`rc-${i}`).flex_none().p(10).gap(6).rounded(8).border_1().border_color(th.border)
+            .child(h_flex().gap(8).items_center()
+              .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().child(`${c.file}:${c.range}`))
+              .child(div().id(`rc-del-${i}`).size(22).flex().items_center().justify_center().rounded(5).cursor_pointer().text_color(th.dim)
+                .hover((s) => s.bg(th.hover).text_color(th.ansi1))
+                .on_click((_e, cx) => { setReviewList(this.root, list.filter((_x, j) => j !== i)); cx.notify(); })
+                .child(icon("x", 12))))
+            .child(div().p(8).rounded(6).bg(th.raised).font_family("JetBrains Mono").text_size(11.5).text_color(th.muted)
+              .children(block(c.code).split("\n").slice(0, 12).map((l) => div().truncate().child(l || " "))))
+            .child(div().child(c.body))))
+          .when(!list.length, (el) => el.child(div().text_color(th.dim).child(t("reviewEmpty")))))
+        .child(Scrollbar.vertical("review-list").absolute().inset_0()))
       .child(this.agentRow(th, running))
       .child(h_flex().px(18).py(12).gap(8).items_center().border_t(1).border_color(th.border)
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(this.error ? th.ansi1 : th.dim).child(this.error ?? (this.copied ? t("copied") : "")))

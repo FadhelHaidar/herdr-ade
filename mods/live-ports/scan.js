@@ -5,9 +5,17 @@ export const SHARED_KEY = "live-ports";
 
 // Keyed by machine as well: pids and folders mean different things on different machines.
 const key = (on, x) => JSON.stringify([on, x]);
-const cwds = new Map(); // [machine, pid] -> cwd; a server's folder doesn't change while it runs
-const roots = new Map(); // [machine, folder] -> git toplevel, or null outside a repo
+const cwdsByMachine = new Map(); // machine -> Map<pid, cwd>
+const roots = new Map(); // [machine, folder] -> { value, at }
+const MAX_ROOTS = 200;
+const ROOT_TTL_MS = 5 * 60 * 1000;
 const wsl = new Map(); // machine -> whether it is WSL (its localhost reaches Windows' localhost)
+
+function machineCwds(on) {
+  let m = cwdsByMachine.get(on);
+  if (!m) { m = new Map(); cwdsByMachine.set(on, m); }
+  return m;
+}
 
 // `lsof -F` records: p<pid>, c<command>, n<address>.
 function parseListeners(out) {
@@ -49,7 +57,8 @@ async function listeners(on) {
 }
 
 async function loadCwds(on, pids) {
-  const missing = pids.filter((p) => !cwds.has(key(on, p)));
+  const map = machineCwds(on);
+  const missing = pids.filter((p) => !map.has(p));
   if (!missing.length) return;
   const r = await exec("lsof", ["-a", "-d", "cwd", "-F", "n", "-p", missing.join(",")], { on })
     // No lsof: the same records from /proc.
@@ -57,17 +66,20 @@ async function loadCwds(on, pids) {
   let pid = null;
   for (const line of r.stdout.split(/\r?\n/)) {
     if (line[0] === "p") pid = Number(line.slice(1));
-    else if (line[0] === "n" && pid && line.length > 1) cwds.set(key(on, pid), line.slice(1));
+    else if (line[0] === "n" && pid && line.length > 1) map.set(pid, line.slice(1));
   }
-  for (const p of missing) if (!cwds.has(key(on, p))) cwds.set(key(on, p), null);
+  for (const p of missing) if (!map.has(p)) map.set(p, null);
 }
 
 async function gitRoot(on, folder) {
   const k = key(on, folder);
-  if (roots.has(k)) return roots.get(k);
+  const hit = roots.get(k);
+  if (hit && Date.now() - hit.at < ROOT_TTL_MS) return hit.value;
   const r = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: folder, on }).catch(() => null);
   const root = r?.code === 0 ? r.stdout.trim() : null;
-  roots.set(k, root);
+  roots.delete(k);
+  roots.set(k, { value: root, at: Date.now() });
+  if (roots.size > MAX_ROOTS) roots.delete(roots.keys().next().value);
   return root;
 }
 
@@ -86,14 +98,26 @@ const inside = (path, root) => path === root || path.startsWith(`${root}/`);
 
 // Every space on machine `on` whose terminals sit in a git checkout, by checkout root.
 async function spaceRoots(on, spaceList, paneList) {
-  const out = [];
+  const folderSet = new Set();
+  const spaceFolders = [];
   for (const s of spaceList) {
     if ((s.machine ?? null) !== on) continue;
     const tabs = new Set((s.tabs ?? []).map((t) => t.id));
-    const folders = new Set([s.folder, ...paneList.filter((p) => tabs.has(p.tab)).map((p) => p.cwd)]);
+    const folders = [...new Set([s.folder, ...paneList.filter((p) => tabs.has(p.tab)).map((p) => p.cwd)].filter(Boolean))];
+    for (const f of folders) folderSet.add(f);
+    spaceFolders.push({ s, folders });
+  }
+  const uniqueFolders = [...folderSet];
+  const resolved = new Map(await Promise.all(uniqueFolders.map(async (f) => [f, await gitRoot(on, f)])));
+  const out = [];
+  const seenRoots = new Set();
+  for (const { s, folders } of spaceFolders) {
     for (const f of folders) {
-      const root = f && (await gitRoot(on, f));
-      if (root && !out.some((o) => o.root === root)) out.push({ space: s.id, name: s.name, root });
+      const root = resolved.get(f);
+      if (root && !seenRoots.has(root)) {
+        seenRoots.add(root);
+        out.push({ space: s.id, name: s.name, root });
+      }
     }
   }
   return out.sort((a, b) => b.root.length - a.root.length); // deepest checkout wins
@@ -103,14 +127,15 @@ async function scanMachine(on, spaceList, paneList, appOnWindows) {
   const bySpace = {};
   const external = [];
   const found = await listeners(on);
-  const live = new Set(found.map((l) => key(on, l.pid)));
-  for (const k of cwds.keys()) if (JSON.parse(k)[0] === on && !live.has(k)) cwds.delete(k);
-  await loadCwds(on, [...new Set(found.map((l) => l.pid))]);
+  const map = machineCwds(on);
+  const live = new Set(found.map((l) => l.pid));
+  for (const pid of map.keys()) if (!live.has(pid)) map.delete(pid);
+  await loadCwds(on, [...live]);
 
   const owners = await spaceRoots(on, spaceList, paneList);
   const reachable = on === null || (appOnWindows && (await isWsl(on)));
   for (const l of found) {
-    const cwd = cwds.get(key(on, l.pid));
+    const cwd = map.get(l.pid);
     const owner = cwd && owners.find((o) => inside(cwd, o.root));
     const port = { port: l.port, pid: l.pid, name: l.name ?? `PID ${l.pid}`, address: `localhost:${l.port}`, machine: on, reachable };
     if (owner) (bySpace[owner.space] ??= []).push(port);
@@ -126,6 +151,7 @@ export async function scanPorts(spaceList, paneList, machineList, platform, prev
   const down = new Set(machineList.filter((m) => m.layout === "unavailable").map((m) => m.name));
   const targets = new Set(spaceList.map((s) => s.machine ?? null).filter((on) => on !== null && !down.has(on)));
   if (platform !== "windows") targets.add(null);
+  for (const m of cwdsByMachine.keys()) if (!targets.has(m)) cwdsByMachine.delete(m);
   const order = [null, ...[...targets].filter(Boolean).sort()].filter((on) => targets.has(on));
   const results = await Promise.allSettled(order.map((on) => scanMachine(on, spaceList, paneList, platform === "windows")));
   const bySpace = {};

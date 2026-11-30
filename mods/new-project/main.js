@@ -2,19 +2,28 @@
 // or create an empty one. Clones and new projects go under a default location that's
 // asked for once and remembered (shared "projects.location").
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, closeOverlay, pickFolder, run, exec, home, shared, setShared } from "herdr";
+import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
+import { theme, props, closeOverlay, pickFolder, run, exec, home, shared, setShared, window } from "herdr";
 
 const LOCATION = "projects.location";
-const tilde = (p) => (p && p.startsWith(home()) ? `~${p.slice(home().length)}` : p ?? "");
-const expand = (p) => (p.startsWith("~/") ? home() + p.slice(1) : p === "~" ? home() : p);
+const norm = (s) => String(s ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+const tilde = (p) => {
+  if (!p) return "";
+  const h = norm(home()), n = norm(p);
+  return h && (n === h ? "~" : n.startsWith(h + "/") ? `~${n.slice(h.length)}` : p);
+};
+const expand = (p) => (p === "~" ? home() : (p.startsWith("~/") || p.startsWith("~\\")) ? home() + p.slice(1) : p);
 const icon = (name, size = 16) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
-// owner/repo or a GitHub URL (cloned with gh), else any git URL; and the folder it lands in.
+const isWin = () => window()?.platform === "windows";
+const ps = (s) => `'${String(s).replace(/['‘’‚‛]/g, "$&$&")}'`;
+// owner/repo or a GitHub URL (cloned with gh if installed, else git), else any git URL; and the folder it lands in.
 function source(text) {
   const t = text.trim().replace(/\/+$/, "");
+  if (!t || t.startsWith("-")) return { name: "" };
   const m = /^(?:https?:\/\/github\.com\/|git@github\.com:)?([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(t);
-  if (m) return { gh: `${m[1]}/${m[2]}`, name: m[2] };
-  return { url: t, name: t.split(/[/:]/).pop()?.replace(/\.git$/, "") ?? "" };
+  if (m) return { gh: `${m[1]}/${m[2]}`, url: `https://github.com/${m[1]}/${m[2]}.git`, name: m[2] };
+  const name = t.split(/[/:]/).pop()?.replace(/\.git$/, "") ?? "";
+  return { url: t, name: name === "." || name === ".." || name.startsWith("-") ? "" : name };
 }
 const sh = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
@@ -41,7 +50,14 @@ export default class NewProject extends View {
     this.location.set_value(tilde(shared(LOCATION) ?? ""));
   }
 
-  close() { closeOverlay(props()?.overlay); }
+  dismiss() { closeOverlay(props()?.overlay); }
+
+  close() {
+    this.url?.release?.();
+    this.name?.release?.();
+    this.location?.release?.();
+    this.handle?.release?.();
+  }
 
   go(id, cx) {
     this.error = "";
@@ -55,7 +71,7 @@ export default class NewProject extends View {
     cx.spawn(async () => {
       const folder = await pickFolder({ prompt: "Open a project folder" }).catch(() => null);
       if (!folder) return;
-      this.close();
+      this.dismiss();
       run("space.new", { folder });
     });
   }
@@ -72,15 +88,23 @@ export default class NewProject extends View {
   async parent() {
     const dir = expand(this.location.value().trim());
     if (!dir) throw new Error("Choose a default location for your projects first.");
-    const r = await exec("mkdir", ["-p", dir]).catch(() => null);
+    const r = isWin()
+      ? await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; [void][IO.Directory]::CreateDirectory(${ps(dir)})`]).catch(() => null)
+      : await exec("mkdir", ["-p", "--", dir]).catch(() => null);
     if (r?.code !== 0) throw new Error(`Can't use ${tilde(dir)}: ${(r?.stderr ?? "").trim() || "not writable"}`);
     setShared(LOCATION, dir);
     return dir;
   }
 
   async free(path) {
+    if (isWin()) {
+      const r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `if (Test-Path -LiteralPath ${ps(path)}) { 'exists' } else { 'free' }`]).catch(() => null);
+      if (!r || r.code !== 0) throw new Error("Could not check destination folder.");
+      return r.stdout.trim() === "free";
+    }
     const r = await exec("test", ["-e", path]).catch(() => null);
-    return r?.code !== 0;
+    if (!r) throw new Error("Could not check destination folder.");
+    return r.code !== 0;
   }
 
   // The clone runs in the new space's terminal: progress shows, no 30s exec limit,
@@ -88,15 +112,24 @@ export default class NewProject extends View {
   clone(cx) {
     if (this.busy) return;
     const src = source(this.url.value());
-    if (!src.name || (!src.gh && !src.url)) { this.error = "Enter a Git URL or owner/repo."; return cx.notify(); }
+    if (!src.name || (!src.gh && !src.url)) { this.error = "Enter a valid Git URL or owner/repo."; return cx.notify(); }
     this.busy = true; cx.notify();
     cx.spawn(async (cx) => {
       try {
         const dir = await this.parent(), dest = `${dir}/${src.name}`;
         if (!(await this.free(dest))) throw new Error(`${tilde(dest)} already exists. Use Browse folder to open it.`);
-        const cmd = src.gh ? `gh repo clone ${sh(src.gh)} ${sh(src.name)}` : `git clone ${sh(src.url)} ${sh(src.name)}`;
-        this.close();
-        run("space.new", { folder: dir, argv: ["sh", "-c", `${cmd} && cd ${sh(src.name)} && exec "\${SHELL:-zsh}" -l`] });
+        this.dismiss();
+        if (isWin()) {
+          const clonePs = src.gh
+            ? `if (Get-Command gh -ErrorAction SilentlyContinue) { gh repo clone ${ps(src.gh)} ${ps(src.name)} } else { git clone -- ${ps(src.url)} ${ps(src.name)} }`
+            : `git clone -- ${ps(src.url)} ${ps(src.name)}`;
+          run("space.new", { folder: dir, argv: ["powershell.exe", "-NoExit", "-Command", `${clonePs}; if ($LASTEXITCODE -eq 0) { Set-Location -LiteralPath ${ps(src.name)} }`] });
+        } else {
+          const cmd = src.gh
+            ? `(command -v gh >/dev/null 2>&1 && gh repo clone ${sh(src.gh)} ${sh(src.name)} || git clone -- ${sh(src.url)} ${sh(src.name)})`
+            : `git clone -- ${sh(src.url)} ${sh(src.name)}`;
+          run("space.new", { folder: dir, argv: ["sh", "-c", `${cmd} && cd -- ${sh(src.name)} && exec "\${SHELL:-/bin/sh}" -l`] });
+        }
       } catch (e) { this.error = String(e?.message ?? e); this.busy = false; cx.notify(); }
     });
   }
@@ -104,15 +137,20 @@ export default class NewProject extends View {
   create(cx) {
     if (this.busy) return;
     const name = this.name.value().trim();
-    if (!name || /[/\\]/.test(name)) { this.error = "Enter a folder name (no slashes)."; return cx.notify(); }
+    if (!name || name === "." || name === ".." || name.startsWith("-") || /[/\\]/.test(name)) {
+      this.error = "Enter a valid folder name (no slashes, leading dash, or dots).";
+      return cx.notify();
+    }
     this.busy = true; cx.notify();
     cx.spawn(async (cx) => {
       try {
         const dir = await this.parent(), dest = `${dir}/${name}`;
         if (!(await this.free(dest))) throw new Error(`${tilde(dest)} already exists. Use Browse folder to open it.`);
-        const r = await exec("sh", ["-c", 'mkdir "$1" && git -C "$1" init -q', "sh", dest]);
+        const r = isWin()
+          ? await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; [void][IO.Directory]::CreateDirectory(${ps(dest)}); git -C ${ps(dest)} init -q`])
+          : await exec("sh", ["-c", 'mkdir -- "$1" && git -C "$1" init -q', "sh", dest]);
         if (r.code !== 0) throw new Error((r.stderr || "Couldn't create it").trim());
-        this.close();
+        this.dismiss();
         run("space.new", { folder: dest });
       } catch (e) { this.error = String(e?.message ?? e); this.busy = false; cx.notify(); }
     });
@@ -133,7 +171,7 @@ export default class NewProject extends View {
     return h_flex().gap(10).items_center()
       .when(this.step !== "start", (el) => el.child(div().id("np-back").size(26).flex_none().flex().items_center().justify_center().rounded(6)
         .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => { this.step = "start"; this.error = ""; this.busy = false; this.handle.focus(); cx.notify(); })
+        .on_click((_e, cx) => { if (this.busy) return; this.step = "start"; this.error = ""; this.handle.focus(); cx.notify(); })
         .child(icon("chevron-left", 15))))
       .child(v_flex().gap(3).child(div().text_size(16).font_semibold().text_color(t.foreground).child(title))
         .child(div().text_size(12.5).text_color(t.muted).child(sub)));
@@ -201,7 +239,7 @@ export default class NewProject extends View {
       .when(Boolean(dest), (el) => el.child(div().text_size(12).text_color(t.muted).child(`Clones into ${dest}, in a new space.`)))
       .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error)))
       .child(h_flex().justify_end().gap(8)
-        .child(this.button(t, "np-cancel", "Cancel", () => this.close()))
+        .child(this.button(t, "np-cancel", "Cancel", () => this.dismiss()))
         .child(this.button(t, "np-clone", this.busy ? "Cloning…" : "Clone", (cx) => this.clone(cx), { solid: true, enabled: !this.busy })));
   }
 
@@ -214,14 +252,16 @@ export default class NewProject extends View {
       .when(Boolean(name && loc), (el) => el.child(div().text_size(12).text_color(t.muted).child(`Creates ${loc.replace(/\/+$/, "")}/${name}, in a new space.`)))
       .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error)))
       .child(h_flex().justify_end().gap(8)
-        .child(this.button(t, "np-cancel", "Cancel", () => this.close()))
+        .child(this.button(t, "np-cancel", "Cancel", () => this.dismiss()))
         .child(this.button(t, "np-create", this.busy ? "Creating…" : "Create project", (cx) => this.create(cx), { solid: true, enabled: !this.busy })));
   }
 
   render() {
     const t = theme();
-    return v_flex().id("new-project").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .size_full().p(20).bg(t.popover).text_size(13)
-      .child(this.step === "clone" ? this.cloneStep(t) : this.step === "create" ? this.createStep(t) : this.start(t));
+    return div().id("new-project").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
+      .size_full().min_h(0).relative().bg(t.popover).text_size(13)
+      .child(v_flex().id("new-project-scroll").absolute().inset_0().overflow_y_scroll().p(20)
+        .child(this.step === "clone" ? this.cloneStep(t) : this.step === "create" ? this.createStep(t) : this.start(t)))
+      .child(Scrollbar.vertical("new-project-scroll").absolute().inset_0());
   }
 }

@@ -1,1 +1,1 @@
-{ "place": "none", "title": "Project settings" }
+{ "place": "none", "title": "Project settings", "overlay": { "kind": "dialog", "width": 660, "height": 700 } }

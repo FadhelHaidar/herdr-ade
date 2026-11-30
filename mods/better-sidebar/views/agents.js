@@ -3,7 +3,7 @@
 // A viewed done agent stays in Done until left.
 
 import { div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, Scrollbar } from "gpui-base";
 import {
   agents,
   terminals,
@@ -17,6 +17,7 @@ import {
   setAgentOrder,
   window,
   layout,
+  checking,
 } from "herdr";
 import { findNode, hasSpacesView } from "./find-node.js";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
@@ -121,11 +122,22 @@ export function icon(p, size, color) {
 }
 
 // What a row calls an agent: its tab's title, or failing that its own.
-export function agentLabel() {
-  const tabs = spaces().flatMap((s) => s.tabs);
+export function agentLabel(spaceList = spaces(), paneList = panes()) {
+  const tabsById = new Map();
+  for (const s of spaceList) for (const tab of s.tabs ?? []) tabsById.set(tab.id, tab);
+  const panesByTab = new Map();
+  for (const p of paneList) {
+    if (!p.terminal) continue;
+    let list = panesByTab.get(p.tab);
+    if (!list) { list = []; panesByTab.set(p.tab, list); }
+    list.push(p);
+  }
   return (a) => {
-    const tab = tabs.find((candidate) => candidate.id === a.tab);
-    return tab ? title(tab, lead(tab)) : a.title || a.program?.name || "";
+    const tab = tabsById.get(a.tab);
+    if (!tab) return a.title || a.program?.name || "";
+    const mine = panesByTab.get(tab.id) ?? [];
+    const l = mine.find((p) => p.program?.agent) ?? mine.find((p) => p.focused) ?? mine[0];
+    return title(tab, l);
   };
 }
 
@@ -151,7 +163,9 @@ function gatherGroups(list, groupOf, sortId) {
   const gathered = new Map();
   for (const a of list) {
     const { id } = groupOf(a);
-    gathered.set(id, [...(gathered.get(id) ?? []), a]);
+    let bucket = gathered.get(id);
+    if (!bucket) { bucket = []; gathered.set(id, bucket); }
+    bucket.push(a);
   }
   const ids = [...gathered.keys()];
   if (sortId === "prefix")
@@ -213,10 +227,20 @@ export class Agents {
     this.sortOpen = false;
     this.sortFocus = cx.focus_handle();
     this.folded = new Set();
+    this.lastOrderText = null;
     // Each agent's last state and when it changed (ms), kept across restarts.
-    this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
-    this.pins = JSON.parse(localStorage.getItem("pins") ?? "[]");
-    cx.timer.every(30000, (cx) => cx.notify());
+    try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}") ?? {}; } catch { this.changed = {}; }
+    try { this.pins = JSON.parse(localStorage.getItem("pins") ?? "[]") ?? []; } catch { this.pins = []; }
+    if (!checking()) cx.timer.every(30000, (cx) => {
+      if (window()?.visible === false) return;
+      if (findNode(layout(), "agents")?.hidden) return;
+      if (!agents().length) return;
+      cx.notify();
+    });
+  }
+
+  close() {
+    this.sortFocus?.release?.();
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -317,13 +341,17 @@ export class Agents {
   }
 
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
-  tree(all, addr, lead = []) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
+  tree(all, addr, lead = [], seen = new Set([addr])) {
+    const kids = this.childrenByParent
+      ? (this.childrenByParent.get(addr) ?? [])
+      : all.filter((k) => k.parent === addr && k.state === "live");
     return kids.flatMap((k, i) => {
+      if (seen.has(k.address)) return [];
+      seen.add(k.address);
       const last = i === kids.length - 1;
       return [
         { t: k, lines: [...lead, last ? "└" : "├"] },
-        ...this.tree(all, k.address, [...lead, last ? "" : "│"]),
+        ...this.tree(all, k.address, [...lead, last ? "" : "│"], seen),
       ];
     });
   }
@@ -378,7 +406,14 @@ export class Agents {
     const t = theme();
     const view = this.readView();
     // A spaces list in the layout owns agent order (views/spaces.js).
-    if (!hasSpacesView(layout())) setAgentOrder(view.list.map((a) => a.address));
+    if (!hasSpacesView(layout())) {
+      const order = view.list.map((a) => a.address);
+      const orderText = order.join(",");
+      if (orderText !== this.lastOrderText) {
+        this.lastOrderText = orderText;
+        setAgentOrder(order);
+      }
+    }
     const rows = view.collapsed
       ? view.list.flatMap((a, i) => this.agentWithSubs(a, i, view, t))
       : view.groups.flatMap((group, index) => this.groupRows(group, index, view, t));
@@ -393,14 +428,21 @@ export class Agents {
       .when(!view.collapsed, (el) => el.child(this.heading(view.sort, t)))
       .when(view.list.length === 0 && !view.collapsed, (el) => el.child(this.emptyMessage(t)))
       .child(
-        v_flex()
-          .id("ag-list")
+        div()
           .flex_1()
+          .min_w(0)
           .min_h(0)
-          .px(view.collapsed ? 0 : 8)
-          .overflow_y_scrollbar()
-          .mode("always")
-          .children(rows),
+          .relative()
+          .child(
+            v_flex()
+              .id("ag-list")
+              .absolute()
+              .inset_0()
+              .px(view.collapsed ? 0 : 8)
+              .overflow_y_scroll()
+              .children(rows),
+          )
+          .child(Scrollbar.vertical("ag-list").mode("always").absolute().inset_0()),
       )
       .when(view.collapsed, (el) => el.child(this.expandRow(t)));
   }
@@ -415,6 +457,15 @@ export class Agents {
     const listedAgents = agents();
     this.listed = new Map(listedAgents.map((a) => [a.address, a.status]));
     this.paneOf = new Map(listedAgents.map((a) => [a.address, a.pane]));
+    const childrenByParent = new Map();
+    for (const k of all) {
+      if (k.state !== "live" || !k.parent) continue;
+      let kids = childrenByParent.get(k.parent);
+      if (!kids) { kids = []; childrenByParent.set(k.parent, kids); }
+      kids.push(k);
+    }
+    this.childrenByParent = childrenByParent;
+    for (const addr of [...this.folded]) if (!this.listed.has(addr)) this.folded.delete(addr);
     this.track(listedAgents, now);
     this.hold(listedAgents);
     this.prunePins(all);
@@ -607,9 +658,10 @@ export class Agents {
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_hover((on, cx) => {
+        const prev = this.hovered;
         if (on) this.hovered = a.address;
-        else if (hovered) this.hovered = null;
-        cx.notify();
+        else if (this.hovered === a.address) this.hovered = null;
+        if (this.hovered !== prev) cx.notify();
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))

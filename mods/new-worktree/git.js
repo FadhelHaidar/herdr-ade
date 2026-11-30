@@ -6,7 +6,12 @@ import { exec, panes } from "herdr";
 export const ROOT = (home) => `${home}/.herdr/worktrees`;
 export const slug = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
 export const titleSlug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
-export const tilde = (path, home) => (home && path.startsWith(home) ? `~${path.slice(home.length)}` : path);
+export const tilde = (path, home) => {
+  if (!path || !home) return path ?? "";
+  const p = String(path).replace(/\\/g, "/");
+  const h = String(home).replace(/\\/g, "/").replace(/\/+$/, "");
+  return p === h ? "~" : p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : path;
+};
 
 // exec stops a command after 30s unless told otherwise: worktree add and fetch on a big repo pass up to 10 minutes.
 export async function git(cwd, args, on, timeout) {
@@ -35,30 +40,34 @@ export async function repoOf(folder, on) {
   if (!folder) return null;
   const common = await git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], on);
   if (!common.ok) return null;
-  const main = common.out.endsWith("/.git") ? common.out.slice(0, -5) : common.out;
+  const norm = common.out.replace(/\\/g, "/").replace(/\/+$/, "");
+  const main = norm.endsWith("/.git") ? norm.slice(0, -5) : norm;
   const origin = await git(main, ["remote", "get-url", "origin"], on);
-  return { main, name: main.split("/").pop(), gh: origin.ok ? githubRepo(origin.out) : null };
+  return { main, name: main.split("/").pop() || main, gh: origin.ok ? githubRepo(origin.out) : null };
 }
 
 // Branches and checkouts: local, remote-only (origin/*, from the last fetch) and worktrees.
 export async function branches(repo, on) {
-  const refs = await git(repo.main, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(committerdate:unix)", "refs/heads", "refs/remotes/origin"], on);
+  const [refs, list, head, current] = await Promise.all([
+    git(repo.main, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(committerdate:unix)", "refs/heads", "refs/remotes/origin"], on),
+    git(repo.main, ["worktree", "list", "--porcelain"], on),
+    git(repo.main, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], on),
+    git(repo.main, ["branch", "--show-current"], on),
+  ]);
   const local = [], remote = [];
   for (const line of refs.out.split("\n").filter(Boolean)) {
     const [ref, at] = line.split("\t");
     if (ref.startsWith("refs/heads/")) local.push({ name: ref.slice(11), at: Number(at) || 0 });
     else if (ref !== "refs/remotes/origin/HEAD") remote.push({ name: ref.slice(20), at: Number(at) || 0 });
   }
-  const list = await git(repo.main, ["worktree", "list", "--porcelain"], on);
   const worktrees = [];
   for (const block of list.out.split(/\n\n+/)) {
     const lines = block.split("\n");
     const path = lines.find((l) => l.startsWith("worktree "))?.slice(9);
-    const branch = lines.find((l) => l.startsWith("branch "))?.slice(18) ?? null;
+    const branchLine = lines.find((l) => l.startsWith("branch "));
+    const branch = branchLine ? branchLine.slice(7).replace(/^refs\/heads\//, "") : null;
     if (path && !lines.some((l) => l === "bare" || l.startsWith("prunable"))) worktrees.push({ path, branch, main: worktrees.length === 0 });
   }
-  const head = await git(repo.main, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], on);
-  const current = await git(repo.main, ["branch", "--show-current"], on);
   const names = new Set(local.map((b) => b.name));
   return {
     local, worktrees,
@@ -78,6 +87,17 @@ export function prFor(prs, n, branch) {
   return prs.find((p) => (p.closingIssuesReferences ?? []).some((r) => r.number === n))
     ?? prs.find((p) => closes.test(p.body ?? ""))
     ?? prs.find((p) => p.headRefName === branch);
+}
+
+// Precompute issue -> PR links once when GitHub data arrives, instead of running RegExp per row in render().
+export function indexPRsByIssue(prs, issues, templateFn) {
+  const map = new Map();
+  if (!Array.isArray(prs) || !prs.length || !Array.isArray(issues) || !issues.length) return map;
+  for (const issue of issues) {
+    const pr = prFor(prs, issue.number, templateFn(issue));
+    if (pr) map.set(issue.number, pr);
+  }
+  return map;
 }
 
 // A quick check before git's own (check-ref-format) at create time.

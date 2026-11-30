@@ -3,8 +3,8 @@
 // JSON.stringify([machine, main checkout folder]); better-sidebar and new-worktree read it.
 // Opened as a dialog with props { space } (my-menu's "Project settings…").
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { theme, props, closeOverlay, spaces, panes, agents, exec, home, shared, setShared, knownAgents, pickFolder, run, notify, readTextFile } from "herdr";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar } from "gpui-base";
+import { theme, props, closeOverlay, spaces, panes, agents, exec, home, shared, setShared, knownAgents, pickFolder, run, notify, readTextFile, checking } from "herdr";
 import { teamScript, HOOK_VARS } from "./hooks.js";
 
 export const KEY = "projects.settings";
@@ -17,8 +17,16 @@ const PROMPTS = {
   issue_prompt: 'Work on GitHub issue #{number} in {repo}: "{title}". Read it first with: gh issue view {number} -R {repo} --comments',
   pr_prompt: 'Pick up GitHub pull request #{number} in {repo}: "{title}". Read it first with: gh pr view {number} -R {repo} --comments',
 };
-const tilde = (p) => (p && p.startsWith(home()) ? `~${p.slice(home().length)}` : p ?? "");
-const expand = (p) => (p.startsWith("~/") ? home() + p.slice(1) : p);
+const norm = (s) => String(s ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+const tilde = (p, local = true) => {
+  if (!p || !local) return p ?? "";
+  const h = norm(home()), n = norm(p);
+  return h && (n === h ? "~" : n.startsWith(h + "/") ? `~${n.slice(h.length)}` : p);
+};
+const expand = (p, local = true) => {
+  if (!local || !p) return p ?? "";
+  return p === "~" ? home() : (p.startsWith("~/") || p.startsWith("~\\")) ? home() + p.slice(1) : p;
+};
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -48,19 +56,21 @@ export default class ProjectSettings extends View {
       this.f[k].on("change", (_e, cx) => cx.notify());
     }
     this.when = "run"; this.wait = false; this.yamlSetup = null;
-    this.icon = "auto"; this.color = "ansi6"; this.agent = ""; this.saved = false;
+    this.icon = "auto"; this.color = "ansi6"; this.agent = "";
     this.members = null; // the spaces of this project, found after it's read
     this.confirming = false;
+    if (checking()) return;
     cx.spawn(async (cx) => {
       const folder = this.space && place(this.space);
       const top = folder && (await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on: this.machine }).catch(() => null));
       if (top?.code !== 0) { this.project = null; return cx.notify(); }
-      const common = top.stdout.trim(), main = common.replace(/\/\.git\/?$/, "");
+      const common = norm(top.stdout.trim()), main = common.replace(/\/\.git\/?$/, "");
       const url = (await exec("git", ["remote", "get-url", "origin"], { cwd: main, on: this.machine }).catch(() => null))?.stdout?.trim() ?? "";
       const gh = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(url)?.[1] ?? null;
       this.project = { main, common, name: main.split("/").pop(), gh };
       const s = (shared(KEY) ?? {})[projectKey(this.machine, main)] ?? {};
-      for (const k of Object.keys(this.f)) this.f[k].set_value(k === "emoji" ? s.icon?.emoji ?? "" : k === "location" ? tilde(s[k] ?? "") : s[k] ?? "");
+      const local = !this.machine;
+      for (const k of Object.keys(this.f)) this.f[k].set_value(k === "emoji" ? s.icon?.emoji ?? "" : k === "location" ? tilde(s[k] ?? "", local) : s[k] ?? "");
       this.icon = s.icon?.kind ?? "auto"; this.color = s.icon?.color ?? "ansi6"; this.agent = s.agent ?? "";
       this.when = s.setupWhen ?? "run"; this.wait = Boolean(s.setupWait);
       cx.notify();
@@ -69,12 +79,13 @@ export default class ProjectSettings extends View {
       this.yamlSetup = this.team?.script ?? null;
       cx.notify();
       // Every space on this machine whose checkout belongs to the project: its main one and its worktrees.
-      const members = [];
-      for (const sp of spaces().filter((x) => (x.machine ?? null) === this.machine)) {
-        const r = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: place(sp), on: this.machine }).catch(() => null);
-        if (r?.code === 0 && r.stdout.trim() === common) members.push(sp);
-      }
-      this.members = members;
+      const sameMachine = spaces().filter((x) => (x.machine ?? null) === this.machine);
+      const uniqueFolders = [...new Set(sameMachine.map((sp) => place(sp)).filter(Boolean))];
+      const commonByFolder = new Map(await Promise.all(uniqueFolders.map(async (dir) => {
+        const r = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: dir, on: this.machine }).catch(() => null);
+        return [dir, r?.code === 0 ? norm(r.stdout.trim()) : null];
+      })));
+      this.members = sameMachine.filter((sp) => commonByFolder.get(place(sp)) === common);
       cx.notify();
     });
     cx.spawn(async (cx) => {
@@ -83,16 +94,21 @@ export default class ProjectSettings extends View {
     });
   }
 
-  close() { closeOverlay(props()?.overlay); }
+  dismiss() { closeOverlay(props()?.overlay); }
+
+  close() {
+    for (const input of Object.values(this.f ?? {})) input?.release?.();
+  }
 
   // Blank fields are left out: the mods then do what they did before.
   save() {
     const v = (k) => this.f[k].value().trim();
+    const local = !this.machine;
     const next = {
       ...(v("name") ? { name: v("name") } : {}),
       ...(this.icon !== "auto" ? { icon: { kind: this.icon, emoji: v("emoji"), color: this.color } } : {}),
       ...(v("base") ? { base: v("base") } : {}),
-      ...(v("location") ? { location: expand(v("location")).replace(/\/+$/, "") } : {}),
+      ...(v("location") ? { location: expand(v("location"), local).replace(/[\\/]+$/, "") } : {}),
       ...(v("issue_branch") ? { issue_branch: v("issue_branch") } : {}),
       ...(v("setup") ? { setup: v("setup") } : {}),
       ...(v("issue_prompt") ? { issue_prompt: v("issue_prompt") } : {}),
@@ -104,7 +120,7 @@ export default class ProjectSettings extends View {
     const all = { ...(shared(KEY) ?? {}) }, key = projectKey(this.machine, this.project.main);
     if (Object.keys(next).length) all[key] = next; else delete all[key];
     setShared(KEY, all);
-    this.close();
+    this.dismiss();
   }
 
   // Removes the project from Herdr: closes its spaces and forgets its settings and group.
@@ -122,7 +138,7 @@ export default class ProjectSettings extends View {
       setShared(GROUPS, { ...g, projects });
     }
     notify({ title: `Removed ${this.f.name.value().trim() || this.project.name}`, body: "Its files and worktrees are still on disk.", timeout: 4000 });
-    this.close();
+    this.dismiss();
   }
 
   // ---- drawing ----
@@ -162,8 +178,8 @@ export default class ProjectSettings extends View {
     const icon = this.icon === "emoji" && emoji ? tile(div().text_size(16).child(emoji), COLORS[this.color] + "33")
       : this.icon === "letter" ? tile(div().text_size(13).font_bold().text_color("#ffffff").child([...name][0]?.toUpperCase() ?? "?"), COLORS[this.color])
       : tile(div().text_size(11).text_color(t.dim).child("auto"), t.raised);
-    return h_flex().gap(10).items_center().child(icon).child(v_flex().child(div().text_size(14).font_semibold().child(name))
-      .child(div().text_size(11.5).text_color(t.dim).child(this.project.gh ?? tilde(this.project.main))));
+    return h_flex().gap(10).items_center().child(icon).child(v_flex().flex_1().min_w(0).child(div().truncate().text_size(14).font_semibold().child(name))
+      .child(div().truncate().text_size(11.5).text_color(t.dim).child(this.project.gh ?? tilde(this.project.main, !this.machine))));
   }
 
   // Worktree Hooks, after Orca's: the setup script, when it runs, and whether the agent waits.
@@ -191,13 +207,13 @@ export default class ProjectSettings extends View {
         .child(div().text_size(11.5).text_color(t.dim).child("Runs as a single shell script. Saved on this machine. Orca's ORCA_* names work too.")))
       .child(card().opacity(hasScript ? 1 : 0.55)
         .child(h_flex().gap(12).items_center()
-          .child(v_flex().flex_1().gap(3).child(div().text_size(14).font_semibold().child("When to run"))
+          .child(v_flex().flex_1().min_w(0).gap(3).child(div().text_size(14).font_semibold().child("When to run"))
             .child(div().text_size(12.5).text_color(t.muted).child("Default when a new worktree is created.")))
           .child(this.pills(t, "ps-when", [["ask", "Ask every time"], ["run", "Run by default"], ["skip", "Skip by default"]], this.when, (v) => { this.when = v; })))
         .child(div().h(1).bg(t.border))
         .child(h_flex().gap(12).items_center()
-          .child(v_flex().flex_1().gap(3).child(div().text_size(13.5).child("Wait for setup to complete before starting agent"))
-            .child(div().text_size(12).text_color(t.dim).child(this.wait ? "Setup runs first, then the agent, in one terminal." : "The agent starts at once; setup runs in a split below it.")))
+          .child(v_flex().flex_1().min_w(0).gap(3).child(div().text_size(13.5).child("Wait for setup to complete before starting agent"))
+            .child(div().text_size(12).text_color(t.dim).child(this.wait ? "Setup runs first, then the agent, in one terminal." : "The agent starts at once; setup runs in its own Setup tab.")))
           .child(toggle(this.wait, () => { this.wait = !this.wait; }))));
   }
 
@@ -220,8 +236,7 @@ export default class ProjectSettings extends View {
   }
 
   removal(t) {
-    const members = this.members, busy = new Set(agents().filter((a) => a.status === "working" || a.status === "blocked").map((a) => a.space));
-    const live = (members ?? []).filter((sp) => busy.has(sp.id));
+    const members = this.members;
     const danger = (id, text, onClick, filled) => h_flex().id(id).h(34).px(14).flex_none().items_center().rounded(8).text_size(13).font_medium()
       .border_1().border_color(t.blocked).bg(filled ? t.blocked : t.background).text_color(filled ? "#ffffff" : t.blocked).cursor_pointer()
       .hover((s) => s.opacity(0.88)).on_click((_e, cx) => onClick(cx)).child(text);
@@ -230,15 +245,19 @@ export default class ProjectSettings extends View {
       .child(this.row(t, "Remove project", "Takes it out of Herdr. Files, worktrees and branches stay on disk.",
         h_flex().justify_end().child(this.confirming ? div()
           : danger("ps-remove", "Remove project…", (cx) => { this.confirming = true; cx.notify(); }, false))))
-      .when(this.confirming, (el) => el.child(v_flex().mt(10).p(12).gap(10).rounded(9).border_1().border_color(t.blocked + "88").bg(t.blocked + "14")
-        .child(div().text_size(13).text_color(t.foreground).child(members === null ? "Finding this project's spaces…"
-          : members.length ? `Closes ${members.length} space${members.length === 1 ? "" : "s"}: ${members.map((sp) => sp.name).join(", ")}.`
-          : "No spaces are open for it; its settings and group are forgotten."))
-        .when(live.length > 0, (e) => e.child(div().text_size(12.5).text_color(t.blocked)
-          .child(`Agents are still working in ${live.map((sp) => sp.name).join(", ")}: closing stops them.`)))
-        .child(h_flex().gap(8).justify_end()
-          .child(this.button(t, "ps-remove-cancel", "Keep it", (cx) => { this.confirming = false; cx.notify(); }))
-          .when(members !== null, (e) => e.child(danger("ps-remove-confirm", "Remove project", () => this.remove(), true))))));
+      .when(this.confirming, (el) => {
+        const busy = new Set(agents().filter((a) => a.status === "working" || a.status === "blocked").map((a) => a.space));
+        const live = (members ?? []).filter((sp) => busy.has(sp.id));
+        return el.child(v_flex().mt(10).p(12).gap(10).rounded(9).border_1().border_color(t.blocked + "88").bg(t.blocked + "14")
+          .child(div().text_size(13).text_color(t.foreground).child(members === null ? "Finding this project's spaces…"
+            : members.length ? `Closes ${members.length} space${members.length === 1 ? "" : "s"}: ${members.map((sp) => sp.name).join(", ")}.`
+            : "No spaces are open for it; its settings and group are forgotten."))
+          .when(live.length > 0, (e) => e.child(div().text_size(12.5).text_color(t.blocked)
+            .child(`Agents are still working in ${live.map((sp) => sp.name).join(", ")}: closing stops them.`)))
+          .child(h_flex().gap(8).justify_end()
+            .child(this.button(t, "ps-remove-cancel", "Keep it", (cx) => { this.confirming = false; cx.notify(); }))
+            .when(members !== null, (e) => e.child(danger("ps-remove-confirm", "Remove project", () => this.remove(), true)))));
+      });
   }
 
   render() {
@@ -259,11 +278,11 @@ export default class ProjectSettings extends View {
         .child(this.row(t, "Default worktree base", "New branches start from it", this.input(t, "ps-base", this.f.base)))
         .child(this.row(t, "Worktree location", "Folder new worktrees go in", h_flex().gap(8)
           .child(div().flex_1().min_w(0).child(this.input(t, "ps-location", this.f.location)))
-          .child(this.button(t, "ps-pick", "Choose…", (cx) => cx.spawn(async (cx) => {
+          .when(!this.machine, (el) => el.child(this.button(t, "ps-pick", "Choose…", (cx) => cx.spawn(async (cx) => {
             const dir = await pickFolder({ prompt: "Where this project's worktrees go" }).catch(() => null);
-            if (dir) this.f.location.set_value(tilde(dir));
+            if (dir) this.f.location.set_value(tilde(dir, true));
             cx.notify();
-          })))))
+          }))))))
         .child(this.row(t, "Issue branch name", "{number} and {slug} are filled in", this.input(t, "ps-issue", this.f.issue_branch)))
         .child(this.hooks(t))
         .child(this.section(t, "NEW WORKTREES START WITH"))
@@ -271,14 +290,17 @@ export default class ProjectSettings extends View {
           [["", "Last used"], ...this.agents.map((a) => [a.name, a.name])], this.agent, (v) => { this.agent = v; })))
         .child(this.prompts(t))
         .child(this.removal(t));
-    return v_flex().id("project-settings").size_full().bg(t.popover).text_size(13).text_color(t.foreground)
+    return v_flex().id("project-settings").size_full().min_h(0).bg(t.popover).text_size(13).text_color(t.foreground)
       .child(h_flex().h(52).flex_none().px(20).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().text_size(16).font_semibold().child("Project settings"))
         .child(div().text_size(11.5).text_color(t.dim).child("Esc")))
-      .child(div().id("ps-body").flex_1().min_h(0).overflow_y_scrollbar().px(20).py(16).child(body))
+      .child(div().flex_1().min_w(0).min_h(0).relative()
+        .child(v_flex().id("ps-body").absolute().inset_0().overflow_y_scroll().px(20).py(16)
+          .child(body.flex_none()))
+        .child(Scrollbar.vertical("ps-body").absolute().inset_0()))
       .child(h_flex().h(60).flex_none().px(20).gap(8).items_center().justify_end().border_t(1).border_color(t.border)
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Leave a field blank to keep the current behaviour."))
-        .child(this.button(t, "ps-cancel", "Cancel", () => this.close()))
+        .child(this.button(t, "ps-cancel", "Cancel", () => this.dismiss()))
         .when(Boolean(p), (el) => el.child(this.button(t, "ps-save", "Save", () => this.save(), true))));
   }
 }

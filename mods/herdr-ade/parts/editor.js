@@ -7,11 +7,11 @@
 // edit / split / preview, and images.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView, Scrollbar } from "gpui-base";
-import { theme, settings, shared, setShared, focused, panes, appHome, run } from "herdr";
+import { theme, settings, shared, setShared, focused, panes, appHome, run, checking } from "herdr";
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit } from "../lib/editor.js";
+import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit, editorTabs } from "../lib/editor.js";
 import { cacheImage, ensureDrawable, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused } from "../lib/repoCache.js";
@@ -24,8 +24,10 @@ const WRAP_KEY = "herdr-ade.softWrap";
 const IMG_BG_KEY = "herdr-ade.imgBg";
 const SVG_MODE_KEY = "herdr-ade.svgMode";
 const AUTOSAVE_MS = 800;
+const RECOVERY_MS = 1500;
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+let editorSeq = 0;
 
 // A small icon toggle for the editor's own toolbar.
 function toggleButton(id, th, name, on, onClick, label) {
@@ -39,8 +41,8 @@ export class EditorPart {
   static COMMANDS = ["save", "findInFile", "gotoLine", "toggleWrap", "toggleAutoSave", "splitRight"];
 
   command(name, cx) {
-    if (name === "save") return this.save(cx);
     if (!this.front()) return;
+    if (name === "save") return this.save(cx);
     if (name === "findInFile") this.openFind("find", cx);
     else if (name === "gotoLine") this.openFind("line", cx);
     else if (name === "toggleWrap") this.toggleWrap(cx);
@@ -56,44 +58,52 @@ export class EditorPart {
     openInSplit({ space: this.space, path: this.path, on: this.on, root: this.root, line: at?.line, column: at?.column });
   }
 
-  // Find belongs to the editor in front. A terminal pane's keys are not ours
-  // (its own scope takes them), so only a focused terminal pane says no.
+  // Commands belong to the editor in front. A terminal pane's keys are not ours
+  // (its own scope takes them), and background tabs ignore commands for another tab.
   front() {
     const f = focused();
     if (!f) return true;
-    const pane = panes().find((p) => p.pane === f.pane);
+    if (this.space && f.space && f.space !== this.space) return false;
+    const mine = this.ownTab();
+    if (mine && f.tab && f.tab !== mine) return false;
+    const pane = f.pane ? panes().find((p) => p.pane === f.pane) : null;
     return !pane || pane.mod === "herdr-ade";
   }
 
   init(p, cx) {
     this.path = p.path; this.on = p.on ?? null; this.root = p.root ?? null; this.space = p.space ?? null;
-    this.key = fileKey(this.path, this.on); this.id = hash(this.key);
+    this.key = fileKey(this.path, this.on);
+    this.recoveryKey = hash(this.key);
+    this.id = `${this.recoveryKey}-${++editorSeq}`;
     this.kind = "loading"; // text | markdown | svg | image | binary | missing | error
     this.mode = isSvg(this.path) ? (localStorage.getItem(SVG_MODE_KEY) ?? "preview") : (localStorage.getItem("mdMode") ?? "split");
     this.imgBg = localStorage.getItem(IMG_BG_KEY) ?? "canvas"; // canvas | dark | light
     this.zoom = null; // null = Fit, else multiplier
     this.imgGen = 0;
     this.svgPreviewTask = null;
+    this.recoveryTask = null;
     this.readonly = p.readonly === true;
     this.autoSave = localStorage.getItem(AUTOSAVE_KEY) === "on";
     this.wrap = localStorage.getItem(WRAP_KEY) === "on";
     this.state = null; this.saved = null; this.dirty = false; this.banner = null; this.request = null;
     this.find = null; this.inputs = {}; this.autoSaveTask = null;
     this.pendingJump = jumpPosition(p.line, p.column); this.jumpNonce = null; this.jumpScheduled = false;
-    this.recovery = `${appHome()}/mods/herdr-ade/.cache/recovery/${this.id}.txt`; this.recovered = null;
+    this.recovery = `${appHome()}/mods/herdr-ade/.cache/recovery/${this.recoveryKey}.txt`; this.recovered = null;
     cx.spawn(async (cx) => { await this.load(cx); });
-    cx.timer.every(3000, (cx) => this.poll(cx));
-    cx.timer.every(1500, () => { this.keepRecovery(); });
+    if (!checking()) cx.timer.every(3000, (cx) => this.poll(cx));
     if (this.space) adoptEditorTab(cx, { space: this.space, path: this.path, on: this.on });
   }
 
   async writeSvgCache(text) {
+    const prevRel = this.image?.rel;
     const rel = `mods/herdr-ade/.cache/view/${this.id}-${++this.imgGen}.svg`;
     const abs = `${appHome()}/${rel}`;
     await fs.mkdir(abs.slice(0, abs.lastIndexOf("/")), { recursive: true });
     await fs.writeFile(abs, text);
-    const size = parseImageSize(Array.from(text, (ch) => ch.charCodeAt(0) & 0xff), "svg");
+    const head = text.slice(0, 4096);
+    const size = parseImageSize(Array.from(head, (ch) => ch.charCodeAt(0) & 0xff), "svg");
     this.image = { rel, size, bytes: text.length, ext: "SVG" };
+    if (prevRel && prevRel !== rel) fs.unlink(`${appHome()}/${prevRel}`).catch(() => {});
   }
 
   async load(cx) {
@@ -113,12 +123,14 @@ export class EditorPart {
         return;
       }
       if (isImage(this.path)) {
+        const prevRel = this.image?.rel;
         const ext = this.path.split(".").pop().toLowerCase();
         const rawRel = `mods/herdr-ade/.cache/view/${this.id}-${++this.imgGen}.${ext}`;
         const bytes = await cacheImage(this.path, rawRel, this.on);
         const size = await imageSize(rawRel);
         const rel = await ensureDrawable(rawRel);
         this.image = { rel, size: size ?? await imageSize(rel), bytes, ext: ext.toUpperCase() };
+        if (prevRel && prevRel !== rel) fs.unlink(`${appHome()}/${prevRel}`).catch(() => {});
         this.kind = "image";
         return;
       }
@@ -162,7 +174,15 @@ export class EditorPart {
         });
       });
     }
+    this.queueRecovery(cx);
     this.queueAutoSave(cx);
+  }
+
+  queueRecovery(cx) {
+    if (this.readonly || !this.state) return;
+    this.recoveryTask?.cancel();
+    if (!this.dirty) { this.keepRecovery(); return; }
+    this.recoveryTask = cx.timer.after(RECOVERY_MS, () => { this.recoveryTask = null; this.keepRecovery(); });
   }
 
   // Auto-save is off until the person turns it on in the toolbar: it writes
@@ -235,8 +255,14 @@ export class EditorPart {
     });
   }
 
+  ownTab() {
+    const hit = Object.entries(editorTabs()).find(([, e]) =>
+      e.path === this.path && (e.on ?? null) === (this.on ?? null) && (this.space == null || (e.space ?? null) === this.space));
+    return hit?.[0] ?? null;
+  }
+
   myTab() {
-    return focused()?.tab ?? null;
+    return this.ownTab() ?? focused()?.tab ?? null;
   }
 
   // Find in the file and go to a line share one bar: the query goes in, and
@@ -334,7 +360,7 @@ export class EditorPart {
       const target = this.pendingJump;
       if (!target || !this.state) return; // the load's notify renders again
       this.pendingJump = null;
-      if (this.kind === "text" || this.kind === "markdown") {
+      if (this.kind === "text" || this.kind === "markdown" || this.kind === "svg") {
         const offset = lineColumnOffset(this.state.value(), target.line, target.column);
         if (offset !== null) {
           this.state.set_selected_range({ start: offset, end: offset });
@@ -354,20 +380,32 @@ export class EditorPart {
   }
 
   // Close buttons on the tab strip ask the shown editor through shared state.
+  // Defer action out of render() because save() calls cx.notify().
   handleRequest(cx) {
     const req = shared("herdr-ade.editorRequest");
     if (!req || req.key !== this.key || req.nonce === this.request) return;
     this.request = req.nonce;
-    const close = () => { const id = this.myTab(); if (id) run("tab.close", { id, confirmed: true }); };
-    if (req.action === "save-close") this.save(cx, close);
-    else if (req.action === "discard-close") { if (this.state) this.state.set_value(this.saved ?? ""); this.markSaved(this.saved ?? ""); close(); }
+    const action = req.action;
+    const targetTab = req.tab ?? this.myTab();
+    cx.timer.after(0, (cx) => {
+      const close = () => { const id = targetTab ?? this.myTab(); if (id) run("tab.close", { id, confirmed: true }); };
+      if (action === "save-close") this.save(cx, close);
+      else if (action === "discard-close") { if (this.state) this.state.set_value(this.saved ?? ""); this.markSaved(this.saved ?? ""); close(); }
+    });
   }
 
   async close() {
+    this.autoSaveTask?.cancel();
+    this.svgPreviewTask?.cancel();
+    this.recoveryTask?.cancel();
     if (this.dirty && this.state && !this.readonly) {
       await fs.mkdir(`${appHome()}/mods/herdr-ade/.cache/recovery`, { recursive: true }).catch(() => {});
       await fs.writeFile(this.recovery, this.state.value()).catch(() => {});
     }
+    if (this.image?.rel) await fs.unlink(`${appHome()}/${this.image.rel}`).catch(() => {});
+    this.state?.release?.();
+    for (const input of Object.values(this.inputs ?? {})) input?.release?.();
+    this.inputs = {};
   }
 
   bannerRow(th) {
@@ -461,7 +499,7 @@ export class EditorPart {
     // absolute().inset_0() sizing inside a flex_1().min_h(0).relative() box.
     const preview = () => div().flex_1().min_w(0).min_h(0).relative()
       .child(v_flex().id(`md-${this.id}`).absolute().inset_0().overflow_y_scroll()
-        .child(div().w_full().flex_none().p(20)
+        .child(div().w_full().min_w(0).overflow_x_hidden().flex_none().p(20)
           .child(TextView.markdown(`mdv-${this.id}`, this.state.value()).w_full().selectable().on_link_click((url, cx) => cx.open_url(url)))))
       .child(Scrollbar.vertical(`md-${this.id}`).absolute().inset_0());
     const box = (child) => div().flex_1().min_w(0).min_h(0).relative().child(child);
@@ -470,12 +508,12 @@ export class EditorPart {
       if (this.mode === "edit") return box(code());
       if (this.mode === "preview") return preview();
       // h_flex centers its children; the halves hold only absolute children, so give them the height.
-      return h_flex().flex_1().min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(preview().h_full());
+      return h_flex().flex_1().min_w(0).min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(preview().h_full());
     }
     if (this.kind === "svg") {
       if (this.mode === "edit") return box(code());
       if (this.mode === "preview") return this.imageCanvas(th);
-      return h_flex().flex_1().min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(this.imageCanvas(th).h_full());
+      return h_flex().flex_1().min_w(0).min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(this.imageCanvas(th).h_full());
     }
     if (this.kind === "image") return this.imageCanvas(th);
     const note = { loading: t("fileLoading"), binary: t("fileBinary"), missing: t("fileGone"), error: `${t("fileUnreadable")} ${this.error ?? ""}` }[this.kind];

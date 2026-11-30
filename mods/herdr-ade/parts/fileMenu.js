@@ -63,7 +63,12 @@ export class FilePrompt {
     if (current) this.input.set_selected_range({ start: 0, end: current.includes(".") ? current.lastIndexOf(".") : current.length });
     this.input.on("submit", (_e, cx) => this.go(cx));
     this.input.focus();
-    cx.timer.after(300, () => this.input.focus());
+    this.focusTask = cx.timer.after(300, () => { this.focusTask = null; this.input?.focus(); });
+  }
+
+  close() {
+    this.focusTask?.cancel();
+    this.input?.release?.();
   }
 
   go(cx) {
@@ -142,7 +147,7 @@ export class Unsaved {
   }
 
   answer(action) {
-    requestEditor(this.p.path, this.p.on ?? null, action);
+    requestEditor(this.p.path, this.p.on ?? null, action, this.p.tab ?? null);
     closeOverlay(props().overlay);
   }
 

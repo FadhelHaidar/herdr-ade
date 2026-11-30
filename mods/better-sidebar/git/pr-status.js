@@ -1,6 +1,6 @@
 // Read-only PR discovery for each [machine, checkout]. This observer is separate
 // from space rendering so frequent redraws never launch Git or GitHub commands.
-import { exec, appHome } from "herdr";
+import { exec, appHome, machines } from "herdr";
 import * as fs from "fs/promises";
 
 // The last status, ETags and check times survive restarts, so a reopened app shows the
@@ -66,6 +66,8 @@ export class PRStatusObserver {
     this.cache = new Map(); // gh argument list -> short-lived response cache.
     this.probes = new Map(); // repository -> { at, etag, changed }: one conditional request a minute.
     this.loaded = false;
+    this.saving = false;
+    this.saveQueued = false;
   }
 
   async load(cx) {
@@ -81,8 +83,20 @@ export class PRStatusObserver {
   }
 
   async save() {
-    const d = { entries: [...this.entries], checked: [...this.checked], probes: [...this.probes].map(([k, v]) => [k, { etag: v.etag }]) };
-    try { await fs.mkdir(`${appHome()}/data/better-sidebar`, { recursive: true }); await fs.writeFile(saved(), JSON.stringify(d)); } catch {}
+    if (this.saving) { this.saveQueued = true; return; }
+    this.saving = true;
+    try {
+      do {
+        this.saveQueued = false;
+        while (this.probes.size > 100) this.probes.delete(this.probes.keys().next().value);
+        const stripPr = ({ body, ...rest }) => rest;
+        const entries = [...this.entries].map(([k, v]) => [k, v ? { ...v, prs: (v.prs ?? []).map(stripPr) } : v]);
+        const d = { entries, checked: [...this.checked], probes: [...this.probes].map(([k, v]) => [k, { etag: v.etag }]) };
+        await fs.mkdir(`${appHome()}/data/better-sidebar`, { recursive: true });
+        await fs.writeFile(saved(), JSON.stringify(d));
+      } while (this.saveQueued);
+    } catch {}
+    finally { this.saving = false; }
   }
 
   // Did anything in these repositories change on GitHub? One conditional request per repo
@@ -95,7 +109,12 @@ export class PRStatusObserver {
       const args = ["api", "-i", `repos/${repo}/issues?state=all&sort=updated&direction=desc&per_page=1`];
       if (seen?.etag) args.splice(2, 0, "-H", `If-None-Match: ${seen.etag}`);
       const r = await exec("gh", args).catch(() => null);
-      const out = r?.stdout ?? "";
+      if (!r || r.code !== 0) {
+        // Offline or unauthenticated: preserve existing ETag and back off instead of forcing retries.
+        this.probes.set(repo, { at: Date.now(), etag: seen?.etag ?? null, changed: false });
+        continue;
+      }
+      const out = r.stdout ?? "";
       const same = Boolean(seen?.etag) && /^HTTP\/[\d.]+ 304/m.test(out);
       const etag = same ? seen.etag : (/^etag:\s*(.+?)\s*$/im.exec(out)?.[1] ?? null);
       this.probes.set(repo, { at: Date.now(), etag, changed: !same });
@@ -114,10 +133,17 @@ export class PRStatusObserver {
         .filter((place) => place.folder)
         .map((place) => [prPlaceKey(place.machine, place.folder), place]),
     );
-    for (const key of this.entries.keys()) if (!this.places.has(key)) this.entries.delete(key);
-    for (const key of this.checked.keys()) if (!this.places.has(key)) this.checked.delete(key);
+    const readyMachines = new Set(machines().filter((m) => m.layout === "ready").map((m) => m.name ?? null));
+    const canPrune = (key) => {
+      try { return readyMachines.has(JSON.parse(key)[0] ?? null); } catch { return true; }
+    };
+    for (const key of this.entries.keys()) if (!this.places.has(key) && canPrune(key)) this.entries.delete(key);
+    for (const key of this.checked.keys()) if (!this.places.has(key) && canPrune(key)) this.checked.delete(key);
     for (const [key, value] of this.cache)
       if (Date.now() - value.at >= ISSUE_TTL) this.cache.delete(key);
+    if (this.hovered && this.hovered.size > 100) {
+      for (const [k, at] of this.hovered) if (Date.now() - at > ISSUE_TTL) this.hovered.delete(k);
+    }
     if (this.busy) return;
 
     const due = [...this.places].filter(([key, place]) => {
@@ -136,7 +162,7 @@ export class PRStatusObserver {
             const { prs, issue, kept } = await this.lookup(place, this.entries.get(key));
             if (this.isCurrent(key, place)) {
               const previous = this.entries.get(key);
-              this.entries.set(key, { prs, issue, branch: place.branch, updated: kept ? previous.updated : Date.now() });
+              this.entries.set(key, { prs, issue, branch: place.branch, updated: kept ? (previous?.updated ?? Date.now()) : Date.now() });
             }
           } catch (error) {
             if (this.isCurrent(key, place)) {
@@ -164,6 +190,7 @@ export class PRStatusObserver {
   // A hovered row's checkout, asked again now (at most every HOVER_MIN_MS). done(entry)
   // gets the result. Returns whether a request started.
   refreshNow(place, cx, done) {
+    if (!this.loaded) return false;
     const key = prPlaceKey(place.machine, place.folder);
     this.hovered ??= new Map();
     if (!place.folder || Date.now() - (this.hovered.get(key) ?? 0) < HOVER_MIN_MS) return false;
@@ -172,8 +199,10 @@ export class PRStatusObserver {
       let ok = true;
       try {
         const { prs, issue, branch } = await this.lookup(place, null, true);
-        this.entries.set(key, { prs, issue, branch, updated: Date.now() });
-        this.checked.set(key, { at: Date.now(), branch });
+        if (this.places.has(key)) {
+          this.entries.set(key, { prs, issue, branch, updated: Date.now() });
+          this.checked.set(key, { at: Date.now(), branch });
+        }
       } catch { ok = false; }
       cx.notify();
       await this.save();
@@ -204,7 +233,9 @@ export class PRStatusObserver {
     if (previous?.branch === branch && !previous.error && !fresh && Date.now() - (previous.updated ?? 0) < standFor(previous.prs))
       return { prs: previous.prs, issue: previous.issue, branch, kept: true };
     const prs = await this.findPRs(git, branch, repositories, fresh);
-    return { prs, issue: await this.findIssue(git, branch, repositories, prs, fresh), branch };
+    const issue = await this.findIssue(git, branch, repositories, prs, fresh);
+    // Strip large PR markdown bodies after extracting closing-issue references.
+    return { prs: prs.map(({ body, ...rest }) => rest), issue, branch };
   }
 
   async repositories(git) {
@@ -275,7 +306,7 @@ export class PRStatusObserver {
         "--state",
         "all",
         "--limit",
-        "100",
+        "10",
         "--json",
         PR_FIELDS,
       ], fresh ? 0 : PR_POLL_MS);

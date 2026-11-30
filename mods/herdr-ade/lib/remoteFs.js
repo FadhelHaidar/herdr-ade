@@ -91,17 +91,23 @@ const utf8 = (text) => {
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/** Standard base64 of `text`'s UTF-8 bytes. Exported for the tests. */
-export function base64Text(text) {
-  const bytes = utf8(text);
-  let out = "";
+function encodeBase64Bytes(bytes) {
+  const parts = [];
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i], b = bytes[i + 1], c = bytes[i + 2];
-    out += B64[a >> 2] + B64[((a & 3) << 4) | ((b ?? 0) >> 4)];
-    out += b === undefined ? "=" : B64[((b & 15) << 2) | ((c ?? 0) >> 6)];
-    out += c === undefined ? "=" : B64[c & 63];
+    parts.push(
+      B64[a >> 2],
+      B64[((a & 3) << 4) | ((b ?? 0) >> 4)],
+      b === undefined ? "=" : B64[((b & 15) << 2) | ((c ?? 0) >> 6)],
+      c === undefined ? "=" : B64[c & 63],
+    );
   }
-  return out;
+  return parts.join("");
+}
+
+/** Standard base64 of `text`'s UTF-8 bytes. Exported for the tests. */
+export function base64Text(text) {
+  return encodeBase64Bytes(utf8(text));
 }
 
 const B64_INDEX = (() => {
@@ -116,22 +122,21 @@ export function decodeBase64(text) {
   if (!raw.length) return new Uint8Array(0);
   if (raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw)) throw new Error("not base64");
   const clean = raw.replace(/=+$/, "");
-  const bytes = [];
-  let bits = 0, value = 0;
-  for (const char of clean) {
-    const digit = B64_INDEX[char];
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let bits = 0, value = 0, at = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const digit = B64_INDEX[clean[i]];
     if (digit === undefined) throw new Error("not base64");
     value = (value << 6) | digit;
     bits += 6;
     if (bits >= 8) {
       bits -= 8;
-      bytes.push((value >> bits) & 0xff);
+      out[at++] = (value >> bits) & 0xff;
     }
   }
-  return Uint8Array.from(bytes);
+  return at === out.length ? out : out.subarray(0, at);
 }
 
-const byteLength = (text) => utf8(text).length;
 // Hashed as a string: the runtime's hash reads UTF-8 from one, and ignores a byte array.
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -161,12 +166,15 @@ export function readText(path, on = null) {
   return on === null ? readTextFile(path) : readTextFile(path, { on });
 }
 
-/** Splits base64 into argv-sized chunks. Exported for the tests. */
-export function payloadChunks(text) {
-  const b64 = base64Text(text);
+function chunksFromBase64(b64) {
   const chunks = [];
   for (let i = 0; i < b64.length; i += CHUNK) chunks.push(b64.slice(i, i + CHUNK));
   return chunks;
+}
+
+/** Splits base64 into argv-sized chunks. Exported for the tests. */
+export function payloadChunks(text) {
+  return chunksFromBase64(base64Text(text));
 }
 
 /**
@@ -190,14 +198,15 @@ export async function saveText(path, text, expected, on = null) {
       throw new SaveError("failed", String(e?.message ?? e));
     }
   }
-  const bytes = byteLength(text);
-  if (bytes > MAX_REMOTE_BYTES) {
-    throw new SaveError("tooLarge", `${bytes} bytes over ${MAX_REMOTE_BYTES}`);
+  const bytes = utf8(text);
+  if (bytes.length > MAX_REMOTE_BYTES) {
+    throw new SaveError("tooLarge", `${bytes.length} bytes over ${MAX_REMOTE_BYTES}`);
   }
   const want = expected === null ? "-" : sha256(expected);
+  const chunks = chunksFromBase64(encodeBase64Bytes(bytes));
   let result;
   try {
-    result = await exec("sh", ["-c", SAVE_SCRIPT, "herdr-ade", path, want, ...payloadChunks(text)], { on, timeout: 30_000 });
+    result = await exec("sh", ["-c", SAVE_SCRIPT, "herdr-ade", path, want, ...chunks], { on, timeout: 30_000 });
   } catch (e) {
     throw new SaveError("unavailable", String(e?.message ?? e));
   }

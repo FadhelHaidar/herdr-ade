@@ -2,9 +2,9 @@
 // branch and space names it prefills. Opens an existing checkout instead of making a second.
 // Props: { space?, folder?, machine?, mode?, pick?: { kind: "issue" | "pr", number, title?, head? }, task? }.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, focused, exec, home, appHome, knownAgents, readTextFile, notify, window, shared } from "herdr";
-import { ROOT, slug, titleSlug, tilde, git, place, repoOf, branches, openPRs, openIssues, prFor, badBranch, parseRef, lookup } from "./git.js";
+import { v_flex, h_flex, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
+import { run, props, closeOverlay, theme, spaces, panes, focused, exec, home, appHome, knownAgents, readTextFile, notify, window, shared, checking } from "herdr";
+import { ROOT, slug, titleSlug, tilde, git, place, repoOf, branches, openPRs, openIssues, indexPRsByIssue, badBranch, parseRef, lookup } from "./git.js";
 import { teamScript, hookEnv } from "./hooks.js";
 
 const MODES = [
@@ -20,43 +20,66 @@ const DEFAULTS = {
 };
 const icon = (name, size = 14) => svg(`mods/new-worktree/icons/${name}.svg`).size(size).flex_none();
 const stop = (_e, cx) => cx.stop_propagation();
+// PowerShell parses typographic single quotes as delimiters too; double all of them.
+const psQuote = (s) => `'${String(s).replace(/['‘’‚‛]/g, "$&$&")}'`;
+const normPath = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 
 export default class NewWorktree extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.space = spaces().find((s) => s.id === p.space) ?? spaces().find((s) => s.id === focused()?.space) ?? spaces().find((s) => s.active);
+    const allSpaces = spaces();
+    this.space = allSpaces.find((s) => s.id === p.space) ?? allSpaces.find((s) => s.id === focused()?.space) ?? allSpaces.find((s) => s.active);
     this.on = p.machine !== undefined ? p.machine : (this.space?.machine ?? null);
     this.mode = MODES.some((m) => m.id === p.mode) ? p.mode : localStorage.getItem("mode") ?? "branch";
     if (!MODES.some((m) => m.id === this.mode)) this.mode = "branch";
     this.text = "";
     this.at = 0;
     this.pick = null; // the source the Details fields were filled from
+    this.appliedPick = false;
     this.menu = null; // "project" | "base" | "agent"
     this.projects = [];
     this.project = undefined; // undefined: looking, null: not in git
     this.data = null;
     this.github = null; // { prs, issues } once read
+    this.prByIssue = new Map();
+    this.lookingNumbers = new Set();
     this.settings = DEFAULTS;
     this.agents = [];
     this.agent = localStorage.getItem("agent");
     this.handle = cx.focus_handle();
+    this.scroll = ScrollHandle.new();
     this.search = this.field_(cx, "", MODES.find((m) => m.id === this.mode).hint, (v, cx) => this.typed(v, cx));
     this.branch = this.field_(cx, "", "branch name", () => {});
     this.name = this.field_(cx, "", "Follows the folder name", () => {});
     (this.mode === "new" ? this.branch : this.search).focus();
-    cx.spawn(async (cx) => this.load(p.folder, cx));
-    cx.spawn(async (cx) => {
-      this.agents = (await knownAgents({ on: this.on }).catch(() => [])).filter((a) => a.installed);
-      if (this.agent == null) this.agent = this.agents.find((a) => /claude/i.test(a.name))?.name ?? "";
-      cx.notify();
-    });
-    cx.spawn(async (cx) => {
-      try {
-        const raw = await readTextFile(`${appHome()}/mods/new-worktree/mod.json`);
-        this.settings = { ...DEFAULTS, ...(JSON.parse(raw ?? "{}").settings ?? {}) };
+    if (!checking()) {
+      cx.spawn(async (cx) => this.load(p.folder, cx));
+      cx.spawn(async (cx) => {
+        this.agents = (await knownAgents({ on: this.on }).catch(() => [])).filter((a) => a.installed);
+        if (this.agent == null) this.agent = this.agents.find((a) => /claude/i.test(a.name))?.name ?? "";
         cx.notify();
-      } catch { /* defaults */ }
-    });
+      });
+      cx.spawn(async (cx) => {
+        try {
+          const raw = await readTextFile(`${appHome()}/mods/new-worktree/mod.json`);
+          this.settings = { ...DEFAULTS, ...(JSON.parse(raw ?? "{}").settings ?? {}) };
+          cx.notify();
+        } catch { /* defaults */ }
+      });
+    }
+  }
+
+  close() {
+    this.search?.release?.();
+    this.branch?.release?.();
+    this.name?.release?.();
+    this.handle?.release?.();
+    this.scroll?.release?.();
+    this.search = null;
+    this.branch = null;
+    this.name = null;
+    this.handle = null;
+    this.scroll = null;
   }
 
   field_(cx, value, placeholder, onChange) {
@@ -67,16 +90,35 @@ export default class NewWorktree extends View {
   }
 
   async load(folder, cx) {
-    this.home = this.on ? (await exec("sh", ["-c", 'printf %s "$HOME"'], { on: this.on }).catch(() => null))?.stdout?.trim() : home();
-    const start = await repoOf(folder || place(this.space), this.on);
-    // Every repo among this machine's spaces, the current one first.
-    const seen = new Map(start ? [[start.main, start]] : []);
-    for (const s of spaces().filter((s) => (s.machine ?? null) === this.on)) {
-      const r = await repoOf(place(s), this.on);
-      if (r && !seen.has(r.main)) seen.set(r.main, r);
+    if (this.on) {
+      let out = (await exec("sh", ["-c", 'printf %s "$HOME"'], { on: this.on }).catch(() => null))?.stdout?.trim();
+      if (!out) {
+        out = (await exec("powershell.exe", ["-NoProfile", "-Command", "[Environment]::GetFolderPath('UserProfile')"], { on: this.on }).catch(() => null))?.stdout?.trim();
+      }
+      this.home = out || null;
+    } else {
+      this.home = home();
     }
+    const allPanes = panes();
+    const startFolder = folder || place(this.space, allPanes);
+    const start = await repoOf(startFolder, this.on);
+    const seen = new Map(start ? [[start.main, start]] : []);
+    if (start) {
+      this.projects = [start];
+      cx.spawn(async (cx) => this.choose(start, cx));
+    }
+    // Discover sibling repos on this machine in parallel (deduped by folder) so many spaces don't stall startup.
+    const folders = [...new Set(
+      spaces()
+        .filter((s) => (s.machine ?? null) === this.on)
+        .map((s) => place(s, allPanes))
+        .filter((f) => f && f !== startFolder)
+    )];
+    const found = await Promise.all(folders.map((f) => repoOf(f, this.on).catch(() => null)));
+    for (const r of found) if (r && !seen.has(r.main)) seen.set(r.main, r);
     this.projects = [...seen.values()];
-    await this.choose(start ?? this.projects[0] ?? null, cx);
+    if (!start) await this.choose(this.projects[0] ?? null, cx);
+    else cx.notify();
   }
 
   // The project's own settings (project-settings mod); blank fields keep the defaults.
@@ -94,6 +136,7 @@ export default class NewWorktree extends View {
     this.project = project;
     this.data = null;
     this.github = null;
+    this.prByIssue = new Map();
     this.menu = null;
     this.setPick(null);
     cx.notify();
@@ -115,9 +158,11 @@ export default class NewWorktree extends View {
       const [prs, issues] = await Promise.all([openPRs(project.gh).catch(() => []), openIssues(project.gh).catch(() => [])]);
       if (this.project !== project) return;
       this.github = { prs, issues };
-      // Issues → Start: open on that issue or PR, already picked.
+      this.prByIssue = indexPRsByIssue(prs, issues, (i) => this.template(i));
+      // Issues → Start: open on that issue or PR, already picked (only once per dialog).
       const want = props()?.pick;
-      if (want && !this.pick) {
+      if (want && !this.appliedPick && !this.pick) {
+        this.appliedPick = true;
         this.mode = want.kind === "pr" ? "pr" : "issue";
         this.search.set_value(`#${want.number}`);
         this.text = `#${want.number}`;
@@ -141,7 +186,10 @@ export default class NewWorktree extends View {
     });
   }
 
-  close() { closeOverlay(props().overlay); }
+  dismiss() {
+    const id = props()?.overlay;
+    if (id) closeOverlay(id);
+  }
 
   // ── Sources ──────────────────────────────────────────────────────────────
 
@@ -190,7 +238,7 @@ export default class NewWorktree extends View {
   }
 
   issueItem(i) {
-    const pr = prFor(this.github?.prs ?? [], i.number, this.template(i));
+    const pr = this.prByIssue.get(i.number) ?? null;
     return { kind: "issue", number: i.number, title: i.title, pr, label: i.title, sub: `#${i.number}${pr ? ` · PR #${pr.number} works on it` : ""}`, tag: "Issue", icon: "issue" };
   }
 
@@ -217,18 +265,22 @@ export default class NewWorktree extends View {
   // #N that isn't in the open lists: ask GitHub what it is.
   resolve(item, cx) {
     this.pick = item;
-    if (!this.project?.gh || item.looking) return;
-    item.looking = true;
+    if (!this.project?.gh || this.lookingNumbers.has(item.number)) return;
+    this.lookingNumbers.add(item.number);
     cx.spawn(async (cx) => {
       try {
         const it = await lookup(this.project.gh, item.number);
-        if (this.pick !== item) return;
+        if (this.pick?.number !== item.number || this.pick?.kind !== "lookup") return;
         // Kept in the list so its row shows what it is from now on.
         const found = it.kind === "pr" ? { number: it.number, title: it.title, headRefName: it.head } : { number: it.number, title: it.title };
-        if (this.github) this.github[it.kind === "pr" ? "prs" : "issues"].unshift(found);
+        if (this.github) {
+          this.github[it.kind === "pr" ? "prs" : "issues"].unshift(found);
+          this.prByIssue = indexPRsByIssue(this.github.prs, this.github.issues, (i) => this.template(i));
+        }
         this.mode = it.kind === "pr" ? "pr" : "issue";
         this.setPick(it.kind === "pr" ? this.prItem(found) : this.issueItem(found));
       } catch (e) { this.error = String(e?.message ?? e); }
+      finally { this.lookingNumbers.delete(item.number); }
       cx.notify();
     });
   }
@@ -252,15 +304,15 @@ export default class NewWorktree extends View {
     if (!d || !pick || pick.kind === "lookup") return null;
     if (badBranch(branch)) return { error: branch ? `"${branch}" isn't a valid branch name.` : "Name the branch." };
     const open = d.worktrees.find((w) => w.branch === branch);
-    if (open) return { action: "open", path: open.path, note: `Already checked out at ${tilde(open.path, this.home)} · opens it` };
-    if (d.local.some((b) => b.name === branch)) return { action: "local", note: pick.kind === "issue" ? `${branch} already exists · checks it out` : "Local branch · checks it out" };
-    if (d.allRemote.some((b) => b.name === branch)) return { action: "remote", note: `Only on origin · makes a local branch tracking origin/${branch}` };
-    if (pick.kind === "pr" && branch === pick.head) return { action: "remote", fetch: true, note: `Fetches ${branch} from origin, then tracks it` };
+    if (open) return { action: "open", branch, path: open.path, note: `Already checked out at ${tilde(open.path, this.home)} · opens it` };
+    if (d.local.some((b) => b.name === branch)) return { action: "local", branch, note: pick.kind === "issue" ? `${branch} already exists · checks it out` : "Local branch · checks it out" };
+    if (d.allRemote.some((b) => b.name === branch)) return { action: "remote", branch, note: `Only on origin · makes a local branch tracking origin/${branch}` };
+    if (pick.kind === "pr" && branch === pick.head) return { action: "remote", branch, fetch: true, note: `Fetches ${branch} from origin, then tracks it` };
     // A new branch: from the picked branch or PR when renamed, else from the base.
     const from = pick.kind === "local" || pick.kind === "open" ? pick.branch : pick.kind === "remote" ? `origin/${pick.branch}`
       : pick.kind === "pr" ? `origin/${pick.head}` : null;
     const folder = tilde(this.dirFor(branch), this.home);
-    return { action: "new", from: from ?? this.base, fromBase: !from, fetchFrom: pick.kind === "pr" ? pick.head : null,
+    return { action: "new", branch, from: from ?? this.base, fromBase: !from, fetchFrom: pick.kind === "pr" ? pick.head : null,
       note: `New branch from ${from ?? this.base} · ${folder}` };
   }
 
@@ -279,8 +331,9 @@ export default class NewWorktree extends View {
     cx.spawn(async (cx) => {
       try {
         await this.create(plan, cx);
-        this.close();
+        this.dismiss();
       } catch (e) {
+        this.done = false;
         this.error = String(e?.message ?? e);
       } finally {
         this.busy = false;
@@ -290,7 +343,7 @@ export default class NewWorktree extends View {
   }
 
   async create(plan, cx) {
-    const r = this.project, on = this.on, pick = this.pick, branch = this.branch.value().trim();
+    const r = this.project, on = this.on, pick = this.pick, branch = plan.branch ?? this.branch.value().trim();
     const g = async (args) => {
       const res = await git(r.main, args, on, 600_000);
       if (!res.ok) throw Error(res.err || `git ${args[0]} failed.`);
@@ -320,12 +373,17 @@ export default class NewWorktree extends View {
   // otherwise a new one starts there, with the agent and, for an issue or PR, its task.
   async open(path, cx) {
     if (this.done) return;
-    this.done = true;
     localStorage.setItem("agent", this.agent ?? "");
     const name = this.name.value().trim();
-    const inside = (cwd) => cwd === path || cwd?.startsWith(path + "/");
-    const s = spaces().find((s) => (s.machine ?? null) === this.on && inside(place(s)));
+    const target = normPath(path);
+    const inside = (cwd) => {
+      const c = normPath(cwd);
+      return Boolean(c) && (c === target || c.startsWith(`${target}/`));
+    };
+    const allPanes = panes();
+    const s = spaces().find((s) => (s.machine ?? null) === this.on && inside(place(s, allPanes)));
     if (s) {
+      this.done = true;
       run("space.select", { id: s.id });
       if (name && name !== s.name) run("space.rename", { id: s.id, name });
       return;
@@ -333,28 +391,45 @@ export default class NewWorktree extends View {
     const agent = this.agents.find((a) => a.name === this.agent);
     const task = this.task(agent);
     if (task) await this.prefill(task, cx);
-    // The setup script (Worktree Hooks in project settings) runs in your login shell ($SHELL -lic),
-    // so what your profile puts on PATH (pnpm, nvm, mise…) is there, with the HERDR_* variables.
+    // The setup script (Worktree Hooks in project settings) runs in the login shell,
+    // with the HERDR_* variables set.
     // Waiting: setup, then the agent, in one terminal. Not waiting: the agent starts; setup gets its own tab.
     const script = this.setupScript && this.runSetup ? this.setupScript : null;
     const where = { folder: path, ...(this.on ? { machine: this.on } : {}), ...(name ? { name } : {}) };
+    this.done = true;
     if (!script) return run("space.new", { ...where, ...(agent ? { argv: agent.run } : {}) });
-    const q = (a) => `'${String(a).replace(/'/g, `'\\''`)}'`;
-    const inShell = (body) => ["env", ...hookEnv(this.project.main, path), "sh", "-c", 'exec "${SHELL:-/bin/zsh}" -lic "$1"', "sh", body];
-    // rc, not status: zsh's $status is read-only.
-    const report = 'rc=$?\nif [ "$rc" -eq 0 ]; then echo "Setup finished."; else echo "Setup failed (exit $rc)."; fi';
-    const shell = 'exec "${SHELL:-/bin/zsh}" -l';
+    const localWindows = !this.on && window()?.platform === "windows";
+    const envPairs = hookEnv(this.project.main, path);
+    const inShell = (body, afterAgent = null) => {
+      if (localWindows) {
+        const setEnv = envPairs.map((kv) => {
+          const eq = kv.indexOf("=");
+          return `$env:${kv.slice(0, eq)} = ${psQuote(kv.slice(eq + 1))}`;
+        }).join("; ");
+        const tail = afterAgent
+          ? `& ${psQuote(afterAgent[0])} ${afterAgent.slice(1).map(psQuote).join(" ")}`
+          : "";
+        const cmd = `${setEnv}; ${body}\nif ($LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) { Write-Host 'Setup finished.' } else { Write-Host \"Setup failed (exit $LASTEXITCODE).\" }\n${tail}`;
+        return ["powershell.exe", "-NoProfile", "-NoExit", "-Command", cmd];
+      }
+      const q = (a) => `'${String(a).replace(/'/g, `'\\''`)}'`;
+      // rc, not status: zsh's $status is read-only.
+      const report = 'rc=$?\nif [ "$rc" -eq 0 ]; then echo "Setup finished."; else echo "Setup failed (exit $rc)."; fi';
+      const fallbackShell = 'exec "${SHELL:-/bin/sh}" -l';
+      const full = `${body}\n${report}\n${afterAgent ? `exec ${afterAgent.map(q).join(" ")}` : fallbackShell}`;
+      return ["env", ...envPairs, "sh", "-c", 'exec "${SHELL:-/bin/sh}" -lic "$1"', "sh", full];
+    };
     if (this.own().setupWait || !agent) {
-      run("space.new", { ...where, argv: inShell(`${script}\n${report}\n${agent ? `exec ${agent.run.map(q).join(" ")}` : shell}`) });
+      run("space.new", { ...where, argv: inShell(script, agent ? agent.run : null) });
       return;
     }
     run("space.new", { ...where, argv: agent.run });
     // The new space shows up a moment later: add a Setup tab, then go back to the agent's tab.
     for (let i = 0; i < 30; i++) {
-      const sp = spaces().find((x) => (x.machine ?? null) === (this.on ?? null) && x.folder === path && x.tabs?.length);
+      const sp = spaces().find((x) => (x.machine ?? null) === (this.on ?? null) && normPath(x.folder) === target && x.tabs?.length);
       if (sp) {
         const agentTab = sp.tabs[0].id;
-        run("tab.new", { space: sp.id, name: "Setup", argv: inShell(`${script}\n${report}\n${shell}`) });
+        run("tab.new", { space: sp.id, name: "Setup", argv: inShell(script, null) });
         run("tab.select", { id: agentTab });
         return;
       }
@@ -385,10 +460,11 @@ export default class NewWorktree extends View {
 
   key(e, cx) {
     const items = this.items(), n = items.length;
-    if (e.key === "escape") { if (this.menu) { this.menu = null; cx.notify(); } else this.close(); return cx.stop_propagation(); }
+    if (e.key === "escape") { if (this.menu) { this.menu = null; cx.notify(); } else this.dismiss(); return cx.stop_propagation(); }
     if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control)) { cx.stop_propagation(); if (!e.is_held) this.go(cx); return; }
     if ((e.key === "down" || e.key === "up") && n) {
       this.at = (this.at + (e.key === "down" ? 1 : n - 1)) % n;
+      this.scroll?.scroll_to_item?.(this.at);
       this.select(items[this.at], cx);
       cx.stop_propagation();
       cx.notify();
@@ -413,12 +489,15 @@ export default class NewWorktree extends View {
   }
 
   options(t, id, rows) {
-    return v_flex().id(id).max_h(200).overflow_y_scrollbar().p(5).gap(1).rounded(8).border_1().border_color(t.border).bg(t.popover)
-      .children(rows.map(([key, lead, text, selected, pick]) => h_flex().id(`${id}-${key}`).h(31).flex_none().px(8).gap(9).items_center()
-        .rounded(7).cursor_pointer().text_size(12.8).hover((s) => s.bg(t.hover))
-        .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); pick(cx); })
-        .child(lead).child(div().flex_1().min_w(0).truncate().child(text))
-        .when(selected, (el) => el.child(icon("check", 13)))));
+    const height = Math.min(200, Math.max(41, rows.length * 32 + 12));
+    return div().relative().h(height).flex_none().rounded(8).border_1().border_color(t.border).bg(t.popover)
+      .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().p(5).gap(1)
+        .children(rows.map(([key, lead, text, selected, pick]) => h_flex().id(`${id}-${key}`).h(31).flex_none().px(8).gap(9).items_center()
+          .rounded(7).cursor_pointer().text_size(12.8).hover((s) => s.bg(t.hover))
+          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); pick(cx); })
+          .child(lead).child(div().flex_1().min_w(0).truncate().child(text))
+          .when(selected, (el) => el.child(icon("check", 13))))))
+      .child(Scrollbar.vertical(id).absolute().inset_0());
   }
 
   input(t, state, { mono = false } = {}) {
@@ -492,7 +571,7 @@ export default class NewWorktree extends View {
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(15).font_semibold().child("Create worktree"))
         .child(div().id("nw-close").size(26).flex().items_center().justify_center().rounded(6).text_color(t.dim).cursor_pointer()
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child(icon("close", 14))))
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.dismiss()).child(icon("close", 14))))
       // Project
       .child(v_flex().gap(6)
         .child(this.label(t, "Project"))
@@ -525,8 +604,8 @@ export default class NewWorktree extends View {
         .child(h_flex().h(36).px(10).gap(8).items_center().rounded(8).border_1().border_color(t.accent).bg(t.background)
           .child(icon("search", 14).text_color(t.dim))
           .child(Input.new(this.search).flex_1().h(32).text_size(13).text_color(t.foreground)))
-        .child(div().relative().flex_1().min_h(80)
-          .child(v_flex().id(`nw-items-${this.mode}`).size_full().overflow_y_scroll().gap(1)
+        .child(div().relative().flex_1().min_w(0).min_h(80)
+          .child(v_flex().id(`nw-items-${this.mode}`).absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).gap(1)
             .children(items.map((item, i) => this.row(t, item, i)))
             .when(!items.length, (el) => el.child(div().p(10).text_size(12).text_color(t.dim).child(empty))))
           .child(Scrollbar.vertical(`nw-items-${this.mode}`).absolute().inset_0())))

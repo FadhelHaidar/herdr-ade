@@ -3,7 +3,7 @@
 // (Windows / Linux CSD; macOS uses system traffic lights on the top-left).
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, run, props, layout, window, nextCommand } from "herdr";
+import { theme, run, props, layout, window, nextCommand, checking } from "herdr";
 import { findNode } from "./find-node.js";
 import { IconButton } from "./ui.js";
 import { stepSpace, stepAgent } from "./space-nav.js";
@@ -11,7 +11,7 @@ import { stepSpace, stepAgent } from "./space-nav.js";
 export class PanelToggle {
   init(_props, cx) {
     this.fitted = null;
-    cx.spawn(async () => {
+    if (cx.spawn && !checking()) cx.spawn(async () => {
       // This copy beside the tab bar stays shown, so it takes the space keys even with the sidebar hidden.
       for (;;) {
         const c = await nextCommand();
@@ -82,7 +82,7 @@ export class PanelToggle {
           IconButton({
             id: "panel-toggle",
             icon: "panel-right",
-            label: panel.hidden ? "Show sidebar" : "Hide sidebar",
+            label: panel.hidden ? "Show panel" : "Hide panel",
             iconSize: 16,
             muted: panel.hidden,
             onClick: () => this.toggle(),

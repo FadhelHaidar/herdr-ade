@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared, setShared } from "herdr";
+import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -21,10 +21,12 @@ const newSpaceArgs = () => {
 
 // A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
 async function checkout(folder, on) {
-  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: folder, on });
-  const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on });
-  if (top.code !== 0 || common.code !== 0) return null;
-  return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
+  const r = await exec("git", ["--no-optional-locks", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd: folder, on });
+  if (r.code !== 0) return null;
+  const [topRaw, commonRaw] = r.stdout.trim().split(/\r?\n/);
+  if (!topRaw || !commonRaw) return null;
+  const norm = (s) => s.replace(/\\/g, "/").replace(/\/+$/, "");
+  return norm(commonRaw) === `${norm(topRaw)}/.git` ? "main" : "linked";
 }
 
 function items(p, git) {
@@ -94,10 +96,10 @@ function menuIcon(it) {
 }
 
 // The key bound to a command, for the hint on the right.
-function shortcut(name, args) {
+function shortcut(name, args, allKeys) {
   // `pane.split:right` binds pane.split with { direction: "right" }.
   const value = args && Object.values(args)[0];
-  const k = keys().find((b) => b.section === "global" && (b.action === name || b.action === `${name}:${value}`));
+  const k = allKeys.find((b) => (b.section === "global" || b.section === "layout:herdr-ade") && (b.action === name || b.action === `${name}:${value}`));
   return k ? k.keys : "";
 }
 
@@ -112,9 +114,19 @@ export default class Menu extends View {
     const folder = space && place(space);
     if (folder)
       cx.spawn(async (cx) => {
+        const prevList = items(props(), this.git);
+        const prevSelected = prevList[this.at]?.[0];
         this.git = await checkout(folder, space.machine).catch(() => null);
+        if (prevSelected) {
+          const nextIdx = items(props(), this.git).findIndex((it) => it[0] === prevSelected);
+          if (nextIdx >= 0) this.at = nextIdx;
+        }
         cx.notify();
       });
+  }
+
+  close() {
+    this.handle?.release?.();
   }
 
   choose(i, cx) {
@@ -140,6 +152,7 @@ export default class Menu extends View {
   render(cx) {
     const t = theme();
     const list = items(props(), this.git);
+    const allKeys = keys();
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
@@ -152,7 +165,7 @@ export default class Menu extends View {
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
         else if (e.key === "enter") this.choose(this.at, cx);
-        else if (e.key === "escape") closeOverlay(props().overlay);
+        else if (e.key === "escape") closeOverlay(props()?.overlay);
         else return;
         cx.notify();
       })
@@ -174,7 +187,7 @@ export default class Menu extends View {
             .on_click((_e, cx) => this.choose(i, cx))
             .child(svg(menuIcon(it)).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(it[0]))
-            .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
+            .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2], allKeys)))),
         ),
       );
   }

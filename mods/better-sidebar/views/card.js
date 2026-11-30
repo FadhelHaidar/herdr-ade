@@ -22,17 +22,24 @@ export class Card {
   init() {}
 
   // Leaving the card closes it unless the pointer went back to its row.
+  dismissCard() {
+    const p = props();
+    const h = shared(HOVER_KEY) ?? {};
+    setShared(HOVER_KEY, { ...h, card: false, closed: p?.overlay });
+    if (p?.overlay) closeOverlay(p.overlay);
+  }
+
   hover(hovered, cx) {
     const p = props();
     setShared(HOVER_KEY, { ...(shared(HOVER_KEY) ?? {}), card: hovered });
     if (!hovered) cx.timer.after(250, () => {
       const h = shared(HOVER_KEY) ?? {};
-      if (!h.card && h.row !== p.space) closeOverlay(p.overlay);
+      if (!h.card && h.row !== p.space) this.dismissCard();
     });
   }
 
   view(url, cx) {
-    closeOverlay(props().overlay);
+    this.dismissCard();
     if (url) cx.open_url(url);
   }
 
@@ -78,7 +85,7 @@ export class Card {
   note(t, space, text) {
     return v_flex().id("card-note").px(8).py(5).gap(1).rounded(RADIUS.row).cursor_pointer().tooltip("Edit note")
       .text_size(TEXT.small).text_color(t.foreground).hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
-      .on_click((_e, cx) => { cx.stop_propagation(); closeOverlay(props().overlay); openNote(space); })
+      .on_click((_e, cx) => { cx.stop_propagation(); this.dismissCard(); openNote(space); })
       .children(text.split("\n").map((line) => div().child(line || " ")));
   }
 

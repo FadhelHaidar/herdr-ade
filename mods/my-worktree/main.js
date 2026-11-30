@@ -2,12 +2,12 @@
 // { folder, machine } for a repo without a space; optional { branch, tab, argv }.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, exec, home, shared, setShared } from "herdr";
+import { v_flex, h_flex, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
+import { run, props, closeOverlay, theme, spaces, panes, exec, home, shared, setShared, checking } from "herdr";
 
 // better-sidebar's worktree notes (views/notes.js), by the same key: removing a worktree can take its note.
 const NOTES = "worktree.notes";
-const noteKey = (s) => JSON.stringify([s.machine ?? null, s.folder ?? s.id]);
+const noteKey = (s) => JSON.stringify([s.machine ?? null, s.folder || s.id]);
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s, all = panes()) {
@@ -20,8 +20,12 @@ function place(s, all = panes()) {
 const ROOT = (home) => `${home}/.herdr/worktrees`;
 // Home as ~ (git says C:/Users/x where Windows says C:\Users\x).
 const tilde = (path, userHome) => {
-  const [p, h] = [path, userHome].map((s) => s.replace(/\\/g, "/"));
-  return p.startsWith(h) ? `~${p.slice(h.length)}` : path;
+  if (!path) return "";
+  if (!userHome) return path;
+  const norm = (s) => String(s).replace(/\\/g, "/").replace(/\/+$/, "");
+  const p = norm(path), h = norm(userHome);
+  if (!h) return path;
+  return p === h ? "~" : p.startsWith(h + "/") ? `~${p.slice(h.length)}` : path;
 };
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const slug = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -104,30 +108,39 @@ async function submodules(top, on) {
 // The repo a folder belongs to: its main checkout and name, and whether
 // the folder is itself a linked worktree. null outside git.
 async function repoOf(folder, on) {
-  const top = await git(folder, ["rev-parse", "--show-toplevel"], on);
-  const common = await git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], on);
-  if (!top.ok || !common.ok) return null;
-  const main = common.out.endsWith("/.git") ? common.out.slice(0, -5) : common.out;
-  return { top: top.out, main, name: main.split("/").pop(), linked: main !== top.out };
+  const meta = await git(folder, ["--no-optional-locks", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], on);
+  if (!meta.ok) return null;
+  const [topRaw, commonRaw] = meta.out.split(/\r?\n/);
+  if (!topRaw || !commonRaw) return null;
+  const norm = (s) => s.replace(/\\/g, "/").replace(/\/+$/, "");
+  const top = norm(topRaw), common = norm(commonRaw);
+  const main = common.endsWith("/.git") ? common.slice(0, -5) : common;
+  return { top, main, name: main.split("/").pop(), linked: main !== top };
 }
 
 export default class Worktree extends View {
   init(_props, cx) {
+    const p = props() ?? {};
     this.on = this.space()?.machine;
     this.userHome = this.on ? null : home();
-    this.opening = props()?.action === "open";
-    this.text = props()?.branch ?? "";
+    this.opening = p.action === "open";
+    this.removing = p.action === "remove";
+    this.text = p.branch ?? "";
     this.list = undefined; // open: the checkouts, once read
     this.at = 0;
-    this.input = InputState.new({ value: this.text, placeholder: this.opening ? "filter worktrees" : "branch name" });
-    this.input.on("change", (_e, cx) => { this.text = this.input.value(); this.error = ""; this.at = 0; cx.notify(); });
-    this.input.on("submit", (_e, cx) => this.go(cx));
-    this.inputFocused = true;
-    this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
-    this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
-    if (props()?.action !== "remove") {
+    this.input = null;
+    this.inputFocused = false;
+    this.focusTask = null;
+    this.scroll = this.opening ? ScrollHandle.new() : null;
+    if (!this.removing) {
+      this.input = InputState.new({ value: this.text, placeholder: this.opening ? "filter worktrees" : "branch name" });
+      this.input.on("change", (_e, cx) => { this.text = this.input.value(); this.error = ""; this.at = 0; cx.notify(); });
+      this.input.on("submit", (_e, cx) => this.go(cx));
+      this.inputFocused = true;
+      this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
+      this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
       this.input.focus();
-      cx.timer.after(600, () => this.input.focus());
+      this.focusTask = cx.timer.after(600, () => { this.focusTask = null; this.input?.focus(); });
     }
     this.busy = false;
     this.error = "";
@@ -135,29 +148,36 @@ export default class Worktree extends View {
     this.dirty = false;
     this.unpushed = [];
     this.keepNote = false;
+    this.closedSpace = false;
     this.handle = cx.focus_handle();
-    if (props()?.action === "remove") this.handle.focus();
+    if (this.removing) this.handle.focus();
+    if (checking()) return;
     cx.spawn(async (cx) => {
       try {
         if (this.on) {
           let result;
           try { result = await exec("sh", ["-c", 'printf %s "$HOME"'], { on: this.on }); } catch {}
-          if (!result || result.code !== 0 || !result.stdout.trim()) result = await exec("powershell.exe", ["-NoProfile", "-Command", "[Console]::Write($HOME)"], { on: this.on });
-          if (result.code !== 0 || !result.stdout.trim()) throw new Error("Could not find the remote home folder.");
+          if (!result || result.code !== 0 || !result.stdout.trim()) result = await exec("powershell.exe", ["-NoProfile", "-Command", "[Console]::Write($HOME)"], { on: this.on }).catch(() => null);
+          if (!result || result.code !== 0 || !result.stdout.trim()) throw new Error("Could not find the remote home folder.");
           this.userHome = result.stdout.trim().replace(/\\/g, "/");
         }
-        this.folder = props()?.folder || place(this.space()) || this.userHome;
+        this.folder = p.folder || place(this.space()) || this.userHome;
         // The repo is set last: Enter does nothing until the warnings it consents to are known.
         const repo = await repoOf(this.folder, this.on);
-        if (repo && props().action === "remove") {
-          this.dirty = (await git(repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on)).out !== "";
-          this.unpushed = (await submodules(repo.top, this.on)).unpushed;
-          this.branch = (await git(repo.top, ["branch", "--show-current"], this.on)).out;
+        if (repo && this.removing) {
+          const [st, sub, br] = await Promise.all([
+            git(repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on),
+            submodules(repo.top, this.on),
+            git(repo.top, ["branch", "--show-current"], this.on),
+          ]);
+          this.dirty = st.out !== "";
+          this.unpushed = sub.unpushed;
+          this.branch = br.out;
         }
         if (repo && this.opening) this.list = await checkouts(repo, this.on);
         this.repo = repo;
         cx.notify();
-        if (props().branch) await this.work(cx);
+        if (p.branch) await this.work(cx);
       } catch (error) { this.repo = null; this.error = String(error); cx.notify(); }
     });
   }
@@ -167,8 +187,15 @@ export default class Worktree extends View {
     return spaces().find((s) => s.id === p.space) ?? (p.folder ? { folder: p.folder, machine: p.machine ?? null, name: "" } : undefined);
   }
 
+  dismiss() {
+    closeOverlay(props()?.overlay);
+  }
+
   close() {
-    closeOverlay(props().overlay);
+    this.focusTask?.cancel();
+    this.input?.release?.();
+    this.scroll?.release?.();
+    this.handle?.release?.();
   }
 
   note() {
@@ -186,22 +213,23 @@ export default class Worktree extends View {
     this.busy = true;
     this.error = "";
     cx.notify();
-    try { this.error = props().action === "remove" ? await this.remove() : await this.create(); }
+    try { this.error = this.removing ? await this.remove(cx) : await this.create(); }
     catch (error) { this.error = String(error); }
     this.busy = false;
-    if (!this.error) this.close();
+    if (!this.error) this.dismiss();
     cx.notify();
   }
 
   async create() {
     const branch = this.text.trim();
-    if (!branch) return "Type a branch name.";
-    const path = `${ROOT(this.userHome)}/${this.repo.name}/${slug(branch)}`;
+    const folderSlug = slug(branch);
+    if (!branch || branch.startsWith("-") || !folderSlug) return "Type a valid branch name.";
+    const path = `${ROOT(this.userHome)}/${this.repo.name}/${folderSlug}`;
     const exists = (await git(this.repo.main, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], this.on)).ok;
     const add = exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, "HEAD"];
     const r = await git(this.repo.top, add, this.on, 600_000);
     if (!r.ok) return r.err || "git worktree add failed.";
-    const p = props();
+    const p = props() ?? {};
     // Leave spaces unnamed so they follow the checkout folder and nest under the repo.
     run("space.new", { folder: path, machine: this.on, tab: p.tab, argv: p.argv });
     return "";
@@ -214,7 +242,7 @@ export default class Worktree extends View {
 
   open(c) {
     if (!c) return;
-    this.close();
+    this.dismiss();
     const s = spaceOf(c.path, this.list, this.on, spaces(), panes());
     if (s) run("space.select", { id: s.id });
     else run("space.new", { folder: c.path, machine: this.on });
@@ -228,9 +256,9 @@ export default class Worktree extends View {
     return spaces().filter((x) => x.id !== s.id && (x.machine ?? null) === (s.machine ?? null) && inside((place(x) ?? "").replace(/\\/g, "/"), top));
   }
 
-  async remove() {
+  async remove(cx) {
     const s = this.space();
-    if (this.sharers().length) {
+    if (s && this.sharers().length) {
       run("space.close", { id: s.id, confirmed: true });
       return "";
     }
@@ -244,29 +272,37 @@ export default class Worktree extends View {
     this.dirty ||= status.out !== "";
     this.unpushed = [...new Set([...this.unpushed, ...unpushed])];
     if (changed) return "It changed since this opened. Enter again removes it anyway.";
+    const note = s ? noteKey(s) : null;
     // Terminals first: a shell sitting in the folder keeps it busy on Windows.
-    run("space.close", { id: s.id, confirmed: true });
+    if (s && !this.closedSpace) {
+      this.closedSpace = true;
+      run("space.close", { id: s.id, confirmed: true });
+      await cx.sleep(150);
+    }
     const force = this.dirty || mods.length > 0;
     const r = await git(this.repo.main, ["worktree", "remove", ...(force ? ["--force"] : []), this.repo.top], this.on, 600_000);
     if (!r.ok) return r.err || "git worktree remove failed.";
-    if (this.note() && !this.keepNote) {
-      const { [noteKey(s)]: _gone, ...rest } = shared(NOTES) ?? {};
+    if (note && shared(NOTES)?.[note] && !this.keepNote) {
+      const { [note]: _gone, ...rest } = shared(NOTES) ?? {};
       setShared(NOTES, rest);
     }
     return "";
   }
 
   key(e, cx) {
-    if (e.key === "escape") return this.close();
+    if (e.key === "escape") return this.dismiss();
     if (this.opening) {
       const n = this.shown().length;
       if (e.key === "enter") this.open(this.shown()[this.at]);
-      else if ((e.key === "down" || e.key === "up") && n) this.at = (this.at + (e.key === "down" ? 1 : n - 1)) % n;
+      else if ((e.key === "down" || e.key === "up") && n) {
+        this.at = (this.at + (e.key === "down" ? 1 : n - 1)) % n;
+        this.scroll?.scroll_to_item?.(this.at);
+      }
       else return;
       cx.stop_propagation();
       return cx.notify();
     }
-    if (e.key === "enter" && props()?.action === "remove") return this.go(cx);
+    if (e.key === "enter" && this.removing) return this.go(cx);
   }
 
   renderOpen(t) {
@@ -324,8 +360,10 @@ export default class Worktree extends View {
               .child(
                 v_flex()
                   .id("wt-list")
-                  .size_full()
+                  .absolute()
+                  .inset_0()
                   .overflow_y_scroll()
+                  .track_scroll(this.scroll)
                   .children(rows.map(row))
                   .when(rows.length === 0, (el) => el.child(div().p(10).text_color(t.dim).child("No matching worktrees."))),
               )
@@ -388,44 +426,41 @@ export default class Worktree extends View {
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
       .size_full()
+      .min_h(0)
       .p(20)
       .gap(16)
       .bg(t.popover)
       .text_size(13)
-      .child(h_flex().gap(12).items_center()
+      .child(h_flex().flex_none().gap(12).items_center()
         .child(div().size(40).flex_none().flex().items_center().justify_center().rounded(10).bg(t.blocked + "22")
           .child(icon("mods/my-worktree/trash.svg", 18, t.blocked)))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(div().text_size(15).font_semibold().text_color(t.foreground).child(shared.length ? "Close space" : "Remove worktree"))
           .child(div().truncate().text_size(12).text_color(t.muted).child([s?.name, r?.name].filter(Boolean).join(" · ")))))
-      .child(body)
-      .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error)))
-      .child(div().flex_1())
-      .child(h_flex().gap(8).items_center()
+      .child(div().flex_1().min_w(0).min_h(0).relative()
+        .child(v_flex().id("wt-remove-body").absolute().inset_0().overflow_y_scroll().gap(10)
+          .child(body)
+          .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error))))
+        .child(Scrollbar.vertical("wt-remove-body").absolute().inset_0()))
+      .child(h_flex().flex_none().gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child(r?.linked && !shared.length ? "Its space closes too." : ""))
-        .child(button("wt-cancel", "Cancel", "esc", false, () => this.close()))
+        .child(button("wt-cancel", "Cancel", "esc", false, () => this.dismiss()))
         .when(Boolean(r?.linked), (el) => el.child(button("wt-remove", shared.length ? "Close space" : this.busy ? "Removing…" : lose ? "Remove anyway" : "Remove", "↵", !shared.length, (cx) => this.go(cx), ready))));
   }
 
   render(cx) {
     const t = theme();
     if (this.opening) return this.renderOpen(t);
-    if (props()?.action === "remove") return this.renderRemove(t);
-    const remove = props()?.action === "remove";
-    const s = this.space();
+    if (this.removing) return this.renderRemove(t);
     const r = this.repo;
-    const title = remove ? `Remove worktree ${s?.name ?? ""}?` : `New worktree${r ? ` of ${r.name}` : ""}`;
+    const title = `New worktree${r ? ` of ${r.name}` : ""}`;
     const detail =
       r === undefined
         ? "…"
         : r === null
           ? `${this.folder ? tilde(this.folder, this.userHome) : "This folder"} is not in a git repository.`
-          : remove
-            ? !r.linked
-              ? "This is the repository's main checkout, not a worktree."
-              : `Closes the space and deletes ${tilde(r.top, this.userHome)}. The branch stays.`
-            : `A new space on a checkout in ${tilde(ROOT(this.userHome), this.userHome)}/${r.name}/. A branch that exists is checked out; a new one starts from here.`;
-    const blocked = !r || (remove && !r.linked);
+          : `A new space on a checkout in ${tilde(ROOT(this.userHome ?? ""), this.userHome)}/${r.name}/. A branch that exists is checked out; a new one starts from here.`;
+    const blocked = !r;
     return v_flex()
       .id("worktree")
       .track_focus(this.handle)
@@ -437,9 +472,7 @@ export default class Worktree extends View {
       .text_size(13)
       .child(div().font_semibold().text_color(t.foreground).child(title))
       .child(div().text_color(t.muted).child(detail))
-      .when(remove && this.dirty, (el) => el.child(div().text_color(t.blocked).child("It has uncommitted changes: they will be lost.")))
-      .when(remove && this.unpushed.length > 0, (el) => el.child(div().text_color(t.blocked).child(`Submodule ${this.unpushed.join(", ")} has commits that aren't pushed anywhere: they will be lost.`)))
-      .when(!remove && !blocked, (el) =>
+      .when(!blocked, (el) =>
         el.child(
           Input.new(this.input)
             .h(32)
@@ -461,7 +494,7 @@ export default class Worktree extends View {
           .text_color(t.dim)
           .gap(6)
           .when(this.busy, (el) => el.child(div().frames(SPIN, 90)))
-          .child(this.busy ? "working…" : blocked ? "esc close" : remove ? "↵ remove · esc cancel" : "↵ create · esc cancel"),
+          .child(this.busy ? "working…" : blocked ? "esc close" : "↵ create · esc cancel"),
       );
   }
 }

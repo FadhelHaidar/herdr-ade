@@ -17,6 +17,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const spaces = () => [];
   export const panes = () => [];
   export const focused = () => null;
+  export const checking = () => false;
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {

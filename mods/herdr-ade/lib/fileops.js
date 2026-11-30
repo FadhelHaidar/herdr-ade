@@ -6,7 +6,7 @@ const ok = (r) => { if (r.code !== 0) throw new Error((r.stderr || r.stdout).tri
 
 export async function ensureFolder(path, on = null) {
   if (localWindows(on)) return powershell("param($p) [void] [IO.Directory]::CreateDirectory($p)", [path]);
-  ok(await exec("mkdir", ["-p", path], { on }));
+  ok(await exec("mkdir", ["-p", "--", path], { on }));
 }
 
 // True when `path` is an existing regular file on `on`'s machine. The path is
@@ -25,14 +25,14 @@ export async function createFile(path, on) {
   if (localWindows(on)) return powershell(`param($p)
     [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p))
     ([IO.File]::Open($p, [IO.FileMode]::CreateNew)).Dispose()`, [path]);
-  ok(await sh('mkdir -p "$(dirname "$1")" && (set -C; : > "$1")', [path], on));
+  ok(await sh('mkdir -p -- "$(dirname -- "$1")" && (set -C; : > "$1")', [path], on));
 }
 
 export async function createFolder(path, on) {
   if (localWindows(on)) return powershell(`param($p)
     if (Test-Path -LiteralPath $p) { throw 'already exists' }
     [void] [IO.Directory]::CreateDirectory($p)`, [path]);
-  ok(await sh('[ ! -e "$1" ] || { echo "already exists" >&2; exit 1; }; mkdir -p "$1"', [path], on));
+  ok(await sh('[ ! -e "$1" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$1"', [path], on));
 }
 
 export async function rename(from, to, on) {
@@ -40,7 +40,7 @@ export async function rename(from, to, on) {
     [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
     if ([IO.Directory]::Exists($from)) { [IO.Directory]::Move($from, $to) }
     else { [IO.File]::Move($from, $to) }`, [from, to]);
-  ok(await sh('[ ! -e "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p "$(dirname "$2")" && mv "$1" "$2"', [from, to], on));
+  ok(await sh('[ ! -e "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2"', [from, to], on));
 }
 
 export async function remove(path, on) {
@@ -51,7 +51,7 @@ export async function remove(path, on) {
     } else {
       [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
     }`, [path]);
-  ok(await sh('if [ -x /usr/bin/trash ]; then /usr/bin/trash "$1"; elif command -v gio >/dev/null 2>&1; then gio trash "$1"; else echo "Trash is unavailable" >&2; exit 1; fi', [path], on));
+  ok(await sh('if [ -x /usr/bin/trash ]; then /usr/bin/trash -- "$1"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$1"; else echo "Trash is unavailable" >&2; exit 1; fi', [path], on));
 }
 
 // Deletes for good: offered only after the trash refused.

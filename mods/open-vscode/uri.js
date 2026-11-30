@@ -5,9 +5,12 @@ function encodeSegment(s) {
   return encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
-// "/a b/c" -> "/a%20b/c"; "C:\\a b" -> "/C:/a%20b".
+// "/a b/c" -> "/a%20b/c"; "C:\\a b" -> "/C:/a%20b"; "\\\\server\\share\\a" -> "//server/share/a".
 export function uriPath(folder) {
   const slashed = folder.replace(/\\/g, "/");
+  if (slashed.startsWith("//")) {
+    return "//" + slashed.slice(2).split("/").map(encodeSegment).join("/");
+  }
   const drive = slashed.match(/^([A-Za-z]):(\/.*)?$/);
   if (drive) return `/${drive[1]}:${(drive[2] ?? "/").split("/").map(encodeSegment).join("/")}`;
   return slashed.split("/").map(encodeSegment).join("/");
@@ -25,14 +28,23 @@ export function sshAuthority(host) {
   return `ssh-remote+${utf8Hex(JSON.stringify({ hostName: host }))}`;
 }
 
-// host: null for a folder on this computer.
-export function folderUri(folder, host) {
-  return host ? `vscode-remote://${sshAuthority(host)}${uriPath(folder)}` : `file://${uriPath(folder)}`;
+export function remoteAuthority(target) {
+  if (!target) return null;
+  if (typeof target === "string") return sshAuthority(target);
+  if (target.kind === "wsl" && target.distro) return `wsl+${encodeSegment(target.distro)}`;
+  return target.host ? sshAuthority(target.host) : null;
+}
+
+// target: null for a folder on this computer, or host string / { kind: "ssh" | "wsl", ... }.
+export function folderUri(folder, target) {
+  const auth = remoteAuthority(target);
+  return auth ? `vscode-remote://${auth}${uriPath(folder)}` : `file://${uriPath(folder)}`;
 }
 
 // The same place as a link the OS hands to VS Code, for when `code` isn't on PATH.
-export function protocolUrl(folder, host) {
-  return host ? `vscode://vscode-remote/${sshAuthority(host)}${uriPath(folder)}` : `vscode://file${uriPath(folder)}`;
+export function protocolUrl(folder, target) {
+  const auth = remoteAuthority(target);
+  return auth ? `vscode://vscode-remote/${auth}${uriPath(folder)}` : `vscode://file${uriPath(folder)}`;
 }
 
 // What ssh should be given for a machine, from `hc machine ls` and hosts.json.

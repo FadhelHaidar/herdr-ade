@@ -1,7 +1,7 @@
 // Your folders: named sections in the spaces list holding the projects and spaces you file there.
 // Stored in shared state; the popups here (props.view "groups") name, color, fill and delete them.
 import { div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
 import { props, theme, shared, setShared, closeOverlay, openOverlay, spaces, notify } from "herdr";
 import { TEXT, SIZE, RADIUS, Icon } from "./ui.js";
 
@@ -16,12 +16,16 @@ export function readGroups() {
 
 export function writeGroups(change) {
   const next = change(JSON.parse(JSON.stringify(readGroups())));
+  const liveIds = new Set(spaces().map((s) => s.id));
+  for (const k of Object.keys(next.projects ?? {})) {
+    if (k.startsWith("space:") && !liveIds.has(k.slice(6))) delete next.projects[k];
+  }
   setShared(KEY, next);
 }
 
 // The machine a unit lives on: null for this computer.
-export function machineOfKey(key) {
-  if (key.startsWith("space:")) return spaces().find((s) => s.id === key.slice(6))?.machine ?? null;
+export function machineOfKey(key, spaceList = spaces()) {
+  if (key.startsWith("space:")) return spaceList.find((s) => s.id === key.slice(6))?.machine ?? null;
   try {
     return JSON.parse(key)[0] ?? null;
   } catch {
@@ -121,11 +125,17 @@ export class Groups {
     if (current) this.input.set_selected_range({ start: 0, end: current.length });
     this.input.on("submit", () => this.saveName());
     this.input.focus();
-    cx.timer.after(300, () => this.input.focus());
+    this.focusTask = cx.timer.after(300, () => { this.focusTask = null; this.input?.focus(); });
+  }
+
+  dismiss() {
+    closeOverlay(props()?.overlay);
   }
 
   close() {
-    closeOverlay(props().overlay);
+    this.focusTask?.cancel();
+    this.input?.release?.();
+    this.handle?.release?.();
   }
 
   saveName() {
@@ -139,14 +149,14 @@ export class Groups {
         return s;
       });
     }
-    this.close();
+    this.dismiss();
   }
 
   render() {
     const mode = props().mode;
     const body = mode === "name" ? this.nameView() : mode === "projects" ? this.projectsView() : mode === "move" ? this.moveView() : this.menuView();
     return body.id("groups-popup").track_focus(this.handle).on_key_down((e, cx) => {
-      if (e.key === "escape") { cx.stop_propagation(); this.close(); }
+      if (e.key === "escape") { cx.stop_propagation(); this.dismiss(); }
     });
   }
 
@@ -163,7 +173,7 @@ export class Groups {
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(Input.new(this.input).h(34).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_size(12.8))
       .child(h_flex().gap(8).justify_end()
-        .child(button("group-cancel", "Cancel", false, () => this.close()))
+        .child(button("group-cancel", "Cancel", false, () => this.dismiss()))
         .child(button("group-save", renaming ? "Save" : "Create", true, () => this.saveName())));
   }
 
@@ -171,7 +181,7 @@ export class Groups {
     const t = theme();
     return h_flex().id(id).h(SIZE.menu).flex_none().px(8).gap(9).items_center()
       .rounded(RADIUS.row).cursor_pointer().text_size(TEXT.menu).text_color(danger ? t.ansi1 : t.foreground)
-      .hover((s) => s.bg(t.hover)).on_click(() => { this.close(); action(); })
+      .hover((s) => s.bg(t.hover)).on_click(() => { this.dismiss(); action(); })
       .child(div().w(14).flex_none().flex().items_center().justify_center()
         .when(Boolean(dot), (el) => el.child(div().size(9).rounded(5).bg(dot)))
         .when(!dot && Boolean(icon), (el) => el.child(Icon(icon, 14).text_color(danger ? t.ansi1 : t.muted))))
@@ -186,24 +196,27 @@ export class Groups {
     const { group, projects } = props();
     const s = readGroups();
     const name = (id) => s.groups.find((g) => g.id === id)?.name;
-    return v_flex().w_full().p(5).gap(1).bg(t.popover).text_color(t.foreground)
-      .child(div().px(8).pt(6).pb(4).text_size(TEXT.caption).font_medium().text_color(t.dim)
+    return v_flex().size_full().min_h(0).p(5).gap(1).bg(t.popover).text_color(t.foreground)
+      .child(div().flex_none().px(8).pt(6).pb(4).text_size(TEXT.caption).font_medium().text_color(t.dim)
         .child(`In ${name(group) ?? "folder"}`))
-      .when(!projects.length, (el) => el.child(div().px(8).py(6).text_size(TEXT.small).text_color(t.dim).child("Open a space first.")))
-      .children(projects.map((pr, i) => {
-        const owner = s.projects[pr.key];
-        const mine = owner === group;
-        const elsewhere = owner && !mine ? name(owner) : null;
-        return h_flex().id(`group-project-${i}`).h(SIZE.menu).flex_none().px(8).gap(9).items_center()
-          .rounded(RADIUS.row).cursor_pointer().text_size(TEXT.menu).hover((st) => st.bg(t.hover))
-          .on_click((_e, cx) => {
-            fileUnder(pr.key, mine ? null : group);
-            cx.notify();
-          })
-          .child(div().w(14).flex_none().child(mine ? Icon("check", 14) : div()))
-          .child(div().flex_1().min_w(0).truncate().child(pr.name))
-          .when(Boolean(elsewhere), (el) => el.child(div().text_size(TEXT.caption).text_color(t.dim).child(`in ${elsewhere}`)));
-      }));
+      .child(div().flex_1().min_w(0).min_h(0).relative()
+        .child(v_flex().id("groups-projects-list").absolute().inset_0().overflow_y_scroll().gap(1)
+          .when(!projects.length, (el) => el.child(div().px(8).py(6).text_size(TEXT.small).text_color(t.dim).child("Open a space first.")))
+          .children(projects.map((pr, i) => {
+            const owner = s.projects[pr.key];
+            const mine = owner === group;
+            const elsewhere = owner && !mine ? name(owner) : null;
+            return h_flex().id(`group-project-${i}`).h(SIZE.menu).flex_none().px(8).gap(9).items_center()
+              .rounded(RADIUS.row).cursor_pointer().text_size(TEXT.menu).hover((st) => st.bg(t.hover))
+              .on_click((_e, cx) => {
+                fileUnder(pr.key, mine ? null : group);
+                cx.notify();
+              })
+              .child(div().w(14).flex_none().child(mine ? Icon("check", 14) : div()))
+              .child(div().flex_1().min_w(0).truncate().child(pr.name))
+              .when(Boolean(elsewhere), (el) => el.child(div().text_size(TEXT.caption).text_color(t.dim).child(`in ${elsewhere}`)));
+          })))
+        .child(Scrollbar.vertical("groups-projects-list").absolute().inset_0()));
   }
 
   // Every folder, the unit's own checked; "new here" marks one with nothing on its machine yet.
@@ -211,22 +224,27 @@ export class Groups {
     const t = theme();
     const { key, name, machine } = props();
     const s = readGroups();
+    const sp = spaces();
     const owner = s.projects[key];
-    const here = (id) => Object.keys(s.projects).some((k) => s.projects[k] === id && k !== key && machineOfKey(k) === (machine ?? null));
-    return v_flex().w_full().p(5).gap(1).bg(t.popover).text_color(t.foreground)
-      .child(div().px(8).pt(6).pb(3).text_size(TEXT.caption).font_medium().text_color(t.dim).truncate().child(`Move ${name ?? "space"} to`))
-      .children(s.groups.map((g) => this.item(`move-${g.id}`, null, g.name, () => fileUnder(key, g.id), {
-        dot: (g.color && t[g.color]) || t.dim, check: owner === g.id, note: owner !== g.id && !here(g.id) ? "new here" : null })))
-      .child(this.item("move-new", "folder-plus", "New folder with it", () => openNameDialog(newGroupWith(key, machine), machine)))
-      .when(Boolean(owner), (el) => el
-        .child(div().h(1).mx(4).my(2).bg(t.border))
-        .child(this.item("move-out", "pin-off", "Take out of folder", () => fileUnder(key, null))));
+    const here = (id) => Object.keys(s.projects).some((k) => s.projects[k] === id && k !== key && machineOfKey(k, sp) === (machine ?? null));
+    return v_flex().size_full().min_h(0).p(5).gap(1).bg(t.popover).text_color(t.foreground)
+      .child(div().flex_none().px(8).pt(6).pb(3).text_size(TEXT.caption).font_medium().text_color(t.dim).truncate().child(`Move ${name ?? "space"} to`))
+      .child(div().flex_1().min_w(0).min_h(0).relative()
+        .child(v_flex().id("groups-move-list").absolute().inset_0().overflow_y_scroll().gap(1)
+          .children(s.groups.map((g) => this.item(`move-${g.id}`, null, g.name, () => fileUnder(key, g.id), {
+            dot: (g.color && t[g.color]) || t.dim, check: owner === g.id, note: owner !== g.id && !here(g.id) ? "new here" : null })))
+          .child(this.item("move-new", "folder-plus", "New folder with it", () => openNameDialog(newGroupWith(key, machine), machine)))
+          .when(Boolean(owner), (el) => el
+            .child(div().h(1).flex_none().mx(4).my(2).bg(t.border))
+            .child(this.item("move-out", "pin-off", "Take out of folder", () => fileUnder(key, null)))))
+        .child(Scrollbar.vertical("groups-move-list").absolute().inset_0()));
   }
 
   menuView() {
     const t = theme();
     const { group, projects, machine, shown } = props();
     const s = readGroups();
+    const sp = spaces();
     const current = s.groups.find((g) => g.id === group)?.color ?? null;
     const setColor = (color) => writeGroups((st) => {
       const g = st.groups.find((x) => x.id === group);
@@ -240,17 +258,19 @@ export class Groups {
         .justify_center().text_size(10).text_color(t.dim).child("∅"))
       .tooltip(color ? "Background" : "No background")
       .on_click((_e, cx) => { setColor(color); cx.notify(); });
-    const on = new Set(Object.keys(s.projects).filter((k) => s.projects[k] === group).map(machineOfKey)).size;
-    return v_flex().w_full().p(5).gap(1).bg(t.popover)
-      .child(h_flex().h(SIZE.menu + 6).flex_none().px(8).gap(7).items_center()
-        .children([null, ...GROUP_COLORS].map(swatch)))
-      .child(div().h(1).mx(4).my(2).bg(t.border))
-      .child(this.item("group-rename", "settings", "Rename…", () => openNameDialog(group)))
-      .child(this.item("group-add", "plus", "Add projects…", () => openProjectPicker(group, projects)))
-      .child(this.item("group-fold-others", "chevron-right", "Fold the others", () => foldOthers(group, machine, shown ?? [])))
-      .child(div().h(1).mx(4).my(2).bg(t.border))
-      .child(this.item("group-delete", "folder", "Delete folder", () => deleteGroup(group), { danger: true }))
-      .when(on > 1, (el) => el.child(div().px(8).pt(4).pb(3).text_size(TEXT.caption).text_color(t.dim)
-        .child(`Shared by the ${on} machines it's on. Folding is per machine.`)));
+    const on = new Set(Object.keys(s.projects).filter((k) => s.projects[k] === group).map((k) => machineOfKey(k, sp))).size;
+    return div().size_full().min_h(0).relative().bg(t.popover)
+      .child(v_flex().id("groups-menu-list").absolute().inset_0().overflow_y_scroll().p(5).gap(1)
+        .child(h_flex().h(SIZE.menu + 6).flex_none().px(8).gap(7).items_center()
+          .children([null, ...GROUP_COLORS].map(swatch)))
+        .child(div().h(1).flex_none().mx(4).my(2).bg(t.border))
+        .child(this.item("group-rename", "settings", "Rename…", () => openNameDialog(group)))
+        .child(this.item("group-add", "plus", "Add projects…", () => openProjectPicker(group, projects)))
+        .child(this.item("group-fold-others", "chevron-right", "Fold the others", () => foldOthers(group, machine, shown ?? [])))
+        .child(div().h(1).flex_none().mx(4).my(2).bg(t.border))
+        .child(this.item("group-delete", "folder", "Delete folder", () => deleteGroup(group), { danger: true }))
+        .when(on > 1, (el) => el.child(div().flex_none().px(8).pt(4).pb(3).text_size(TEXT.caption).text_color(t.dim)
+          .child(`Shared by the ${on} machines it's on. Folding is per machine.`))))
+      .child(Scrollbar.vertical("groups-menu-list").absolute().inset_0());
   }
 }

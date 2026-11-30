@@ -258,6 +258,6 @@ export function adoptEditorTab(cx, { space = null, path, on = null }) {
 }
 
 // Asks the shown editor of a file to save, discard or close (it reads this in render).
-export function requestEditor(path, on, action) {
-  setShared("herdr-ade.editorRequest", { key: fileKey(path, on), action, nonce: Date.now() + Math.random() });
+export function requestEditor(path, on, action, tab = null) {
+  setShared("herdr-ade.editorRequest", { key: fileKey(path, on), action, ...(tab ? { tab } : {}), nonce: Date.now() + Math.random() });
 }

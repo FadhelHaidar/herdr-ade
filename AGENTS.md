@@ -1,99 +1,64 @@
 # AGENTS.md — Working on Herdr ADE
 
-Guidance for AI coding agents and contributors modifying this repository.
+**Herdr ADE** is a Herdr Desktop layout and mod suite: 13 lean Orca mods (adapted
+from `VladTemp27/herdr-orca`, Apache-2.0) plus **`mods/herdr-ade/`**, one
+multi-part ES module that provides the IDE (right panel `files`/`scm`/`search`,
+editor, main-panel `diff`, `review`, `finder`, `fileMenu`, `link.js`, and the 0 px
+`host`).
 
-## What this repo is
+## Documentation map
 
-**Herdr ADE** (`herdr-ade`) is a Herdr Desktop layout and mod suite combining:
-- **Orca UI shell** (13 lean mods adapted from `VladTemp27/herdr-orca`, Apache-2.0):
-  `better-sidebar`, `my-tabs`, `my-pane`, `my-status`, `my-menu`, `my-new-menu`,
-  `my-worktree`, `t3-actions`, `live-ports`, `new-project`, `new-worktree`,
-  `project-settings`, `open-vscode`.
-- **IDE mod (`mods/herdr-ade/`)**: single multi-part ES module (`props.part`)
-  providing the right panel (`drawerTabs`, `files`, `scm`, `search`),
-  remote-writable code/Markdown/SVG/image tabs (`editor`), main-panel Git diff
-  & agent review (`diff`, `review`), quick file finder (`finder`), file CRUD
-  menus (`fileMenu`), terminal `Ctrl+Click` link handler (`link.js`), and a
-  0 px always-mounted command host (`host`).
-- **Layout, keys, themes, sync**: `layouts/herdr-ade.json`, `keys.json`,
-  `themes/herdr-ade-*.json`, `scripts/sync.sh`.
+| Page | Read it when |
+|---|---|
+| [`README.md`](README.md) | you need what a user sees — it is the only usage page |
+| [`docs/index.md`](docs/index.md) | before your first dev loop: sync, launch, verify |
+| [`docs/runtime.md`](docs/runtime.md) | you are about to write a timer, a spawn, an import, or bytes |
+| [`docs/architecture.md`](docs/architecture.md) | you touch a part, a lib, the layout, or shared state |
+| [`docs/remote-files.md`](docs/remote-files.md) | you touch saving, reading, or images |
+| [`docs/testing.md`](docs/testing.md) | you add a panel, a test, or run the smoke test |
+| [`docs/release.md`](docs/release.md) | you run `sync.sh` or promote a build |
+| `plans/` | history only: planning notes and per-commit reviews. Do not edit or reorganize. |
 
-## Runtime & Platform Constraints
+## Hard rules (short form — the *why* is in `docs/`)
 
-Herdr runs mods inside **embedded QuickJS (plain ES Modules, zero build step)**
-rendered via Rust/GPUI — **not** Electron, DOM, or Node.js.
+1. **No DOM, no `setTimeout`, no cross-mod imports.** Use `cx.timer.*`,
+   `cx.spawn`, and `shared()`/`setShared()`; nothing may import from a sibling mod
+   folder.
+2. **QuickJS `buffer`/`crypto` are stubs.** `Buffer.from(x,"utf8").toString("base64")`
+   returns `""`; `createHash().update()` ignores byte arrays. Every UTF-8/base64
+   encode and decode stays in `lib/remoteFs.js`.
+3. **Guard infinite `nextCommand()` loops** with `if (cx.spawn && !checking())` —
+   `herdr-app check` loads a mod once and flags stranded async tasks.
+4. **A hidden part receives no `nextCommand()`.** The layout keeps the 0 px
+   `ade-host` (`part: "host"`) mounted always; panel-owned `TAB_COMMANDS` in
+   `main.js` must show `panel`, select the child in `panel-body`, then pass
+   `{ name, nonce }` via `shared("herdr-ade.command")`.
+5. **Never assume a local POSIX shell** while the UI runs on Windows: clipboard via
+   `cx.write_to_clipboard`, local Windows ops via `lib/powershell.js`, remote work
+   via POSIX `sh` with positional argv (`"$1"`), never interpolated.
+6. **Do not simplify the curly quotes in `lib/powershell.js`.** It doubles ASCII
+   `'` *and* typographic `‘’‚‛` inside single-quoted PowerShell literals because
+   PowerShell parses typographic quotes as delimiters. Verified against real
+   `powershell.exe`.
+7. **`image(path)` for assets, `svg(path)` for tinted UI icons.** No exceptions.
 
-1. **No DOM, no `setTimeout`, no cross-mod JS imports:**
-   - Use `cx.timer.after(...)`, `cx.timer.every(...)`, and `cx.spawn(...)`.
-   - Mods cannot `import` from sibling mod folders; communicate across mods only
-     via `shared()` / `setShared()`, `run(...)`, and `openOverlay(...)`.
-2. **QuickJS `buffer` & `crypto` quirks:**
-   - `Buffer.from(x, "utf8").toString("base64")` is a stub returning `""`, and
-     `createHash().update()` ignores byte arrays (strings only).
-   - Keep UTF-8 / base64 encoding & decoding in `mods/herdr-ade/lib/remoteFs.js`
-     (validated length % 4 and trailing `={0,2}` padding).
-3. **`checking()` guard on `nextCommand()` loops:**
-   - `herdr-app check` loads a mod once and flags stranded async tasks. Guard
-     infinite `nextCommand()` loops with `if (cx.spawn && !checking())`.
-4. **Hidden parts receive no `nextCommand()`:**
-   - `layouts/herdr-ade.json` keeps a 0 px `ade-host` block (`part: "host"`)
-     mounted at all times so global `herdr-ade.*` commands (`newTerminal`,
-     `focusSidebar`, `find`, `diff`, `search`, `agents`) work even when the
-     right panel (`panel`) is hidden.
-   - Panel-owned commands (`TAB_COMMANDS` in `main.js`) show `panel`, select
-     the child in `panel-body`, and pass `{ name, nonce }` via
-     `shared("herdr-ade.command")`.
-5. **Windows Host ↔ WSL2 / SSH Spaces:**
-   - The UI often runs as `herdr-app.exe` on Windows while spaces live on
-     `machine: "wsl"` or SSH hosts.
-   - Never assume `pbcopy`, `osascript`, `sysctl`, or `sh` locally on Windows.
-     Use `cx.write_to_clipboard(...)` for clipboard, `lib/powershell.js` for
-     local Windows ops, and POSIX `sh` with positional argv (`"$1"`) on remote
-     machines (`{ on }`).
-   - **PowerShell curly quotes:** `lib/powershell.js` intentionally doubles
-     ASCII `'` **and** typographic `‘’‚‛` inside single-quoted PowerShell
-     literals because PowerShell parses typographic quotes as string delimiters.
-     Do **not** "simplify" it to `'` only (verified against real `powershell.exe`
-     in `plans/review-results.md`).
-6. **GPUI `image()` vs `svg()`:**
-   - `image(path)` renders full-color PNG, JPEG, GIF, WebP, SVG, BMP, ICO, AVIF,
-     and TIFF assets preserving original colors.
-   - `svg(path)` renders monochrome UI icons tinted by `text_color(...)`.
+## Architectural rules
 
-## Architectural Rules That Keep It Coherent
+- **One write path:** `lib/remoteFs.js`. One editor-open entry point:
+  `openFile`/`openEditor` (+ `openInSplit`, `openDiffTab`), with
+  `herdr-ade.editorJump` keyed per file. One Git scan: `lib/repoCache.js`
+  (`readStatus`/`readDiffStat`/`readChangesCached`, `invalidate(root, on)` after a
+  mutation).
+- **Staged-only commit:** `commitStaged` takes no pathspec and no `add`; an empty
+  index is an error. Every path goes after `--`; reject leading-`-` branch and base
+  names in `createBranch`/`deleteBranch`.
+- **Diffs open in the main panel**, not inline in the 368 px right panel.
+- **Locale parity:** every key in both `en` and `zh`, identical `{placeholder}`
+  names, no duplicates (`tests/i18n.test.mjs`).
+- **`NOTICE` and `mods/herdr-ade/NOTICE` stay accurate** whenever files derived
+  from third-party code are added or removed.
 
-- **One write path (`lib/remoteFs.js`):** Local uses `writeTextFile`; remote
-  (WSL/SSH) runs an atomic SHA-256-checked base64 shell script (capped at
-  `MAX_REMOTE_BYTES = 512 KiB` in 60 KiB argv chunks). Never add a second write
-  path. Auto-save ships off by default.
-- **One editor/diff-open entry point (`lib/editor.js`):** Use `openFile` /
-  `openEditor` (tabs), `openInSplit` (beside terminal), and `openDiffTab`
-  (reusable main-panel Diff tab per space). Keep `herdr-ade.editorJump` keyed
-  per file so rapid link clicks do not clobber each other.
-- **One shared Git scan (`lib/repoCache.js`):** Panels read `readStatus`,
-  `readDiffStat`, or `readChangesCached` instead of spawning their own `git`.
-  Call `invalidate(root, on)` after any Git mutation.
-- **Staged-only Commit & `--` safety (`lib/scm.js`):** `commitStaged` commits
-  only the index; stage-all stays explicit. Pass `--` before paths and reject
-  leading-`-` branch/base names in `createBranch`/`deleteBranch`.
-- **Main-panel Diff, clean right panel:** Clicking a changed file in Source
-  Control opens/reuses the full Diff tab in the center main panel rather than
-  squeezing an inline diff into the right panel.
-- **Locale parity (`lib/i18n.js`):** Every key must exist in both `en` and `zh`
-  with identical `{placeholder}` names and zero duplicate keys (enforced by
-  `tests/i18n.test.mjs`).
-
-## Dev Sync & Testing
-
-Always develop in this repo and sync to a **detached** app home during dev:
-
-```sh
-./scripts/sync.sh            # sync all mods, layout, themes, keys -> herdr-app-dev
-./scripts/sync.sh --launch   # sync and launch detached dev window (never with --main)
-./scripts/sync.sh --main     # promote verified build to primary herdr-app config
-```
-
-Run the full verification suite before every commit:
+## Before every commit
 
 ```sh
 python3 -m unittest discover -s tests -v
@@ -102,7 +67,6 @@ find mods -name '*.js' -print0 | xargs -0 -n1 node --check
 python3 -c 'import json, glob; [json.load(open(f)) for f in glob.glob("**/*.json", recursive=True)]'
 ```
 
-- `tests/panelHarness.mjs` renders GPUI panel trees headless to catch broken
-  builder chains and verify button IDs/handlers.
-- Keep `NOTICE` and `mods/herdr-ade/NOTICE` accurate whenever adding or
-  removing third-party or derived files.
+Develop in this repo and sync to the detached app home
+(`./scripts/sync.sh --launch`, never `--main` during development). Passing tests
+does not replace the live smoke test in [`docs/testing.md`](docs/testing.md).

@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand, checking } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -15,10 +15,15 @@ function find(node, id) {
 async function isWorktree(s) {
   const tabs = new Set(s.tabs.map((c) => c.id));
   const cwd = panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
-  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on: s.machine });
-  const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on: s.machine });
-  return top.code === 0 && common.code === 0 && common.stdout.trim() !== `${top.stdout.trim()}/.git`;
+  const r = await exec("git", ["--no-optional-locks", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd, on: s.machine });
+  if (r.code !== 0) return false;
+  const [topRaw, commonRaw] = r.stdout.trim().split(/\r?\n/);
+  if (!topRaw || !commonRaw) return false;
+  const norm = (x) => x.replace(/\\/g, "/").replace(/\/+$/, "");
+  return norm(commonRaw) !== `${norm(topRaw)}/.git`;
 }
+
+const closingTabs = new Set();
 
 // Closing the last tab of a worktree space removes the worktree instead (the dialog checks first).
 // Unsaved herdr-ade editor tabs always ask before closing.
@@ -30,7 +35,7 @@ function closeTab(id, cx, ask = false) {
   const dirty = shared("herdr-ade.dirty");
   if (file && dirty?.[`${file.on ?? ""}:${file.path}`]) {
     run("tab.select", { id: tab });
-    return openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 200, props: { part: "unsaved", path: file.path, on: file.on ?? null } });
+    return openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 200, props: { part: "unsaved", path: file.path, on: file.on ?? null, tab } });
   }
   if (s && s.tabs.length > 1 && ask) {
     const name = s.tabs.find((c) => c.id === tab)?.name;
@@ -41,10 +46,16 @@ function closeTab(id, cx, ask = false) {
     } });
   }
   if (!s || s.tabs.length > 1) return run("tab.close", { id: tab });
+  if (closingTabs.has(tab)) return;
+  closingTabs.add(tab);
   cx.spawn(async () => {
-    const linked = await isWorktree(s).catch(() => false);
-    if (linked) openOverlay({ mod: "my-worktree", kind: "dialog", width: 460, height: 350, props: { space: s.id, action: "remove" } });
-    else run("tab.close", { id: tab });
+    try {
+      const linked = await isWorktree(s).catch(() => false);
+      if (linked) openOverlay({ mod: "my-worktree", kind: "dialog", width: 460, height: 350, props: { space: s.id, action: "remove" } });
+      else run("tab.close", { id: tab });
+    } finally {
+      closingTabs.delete(tab);
+    }
   });
 }
 
@@ -67,11 +78,13 @@ function railToHidden(sidebar) {
 
 export default class Tabs extends View {
   init(_props, cx) {
-    this.pressed = null;
-    this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    this.pressed = null; // dragged tab id
+    this.pressToken = null;
+    this.pressReleaseTask = null;
+    try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}") ?? {}; } catch { this.panels = {}; }
     // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w (layout:orca-* keys) and my-menu's tab Close.
     // Only the keys send no id, so only they ask first; menu and button clicks close at once.
-    cx.spawn(async (cx) => {
+    if (cx.spawn && !checking()) cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
         if (c === "close-tab" || c.startsWith("close-tab:")) closeTab(c.slice("close-tab:".length), cx, c === "close-tab");
@@ -80,9 +93,20 @@ export default class Tabs extends View {
     });
   }
 
+  clearPress() {
+    this.pressReleaseTask?.cancel?.();
+    this.pressReleaseTask = null;
+    this.pressToken = null;
+    this.pressed = null;
+  }
+
+  close() {
+    this.clearPress();
+  }
+
   // The side panel is remembered per space: switching shows that space's choice
   // (closed if it never had one), and opening or closing it records it.
-  syncPanel(space, panel, body, enabled) {
+  syncPanel(space, panel, body, enabled, liveSpaces) {
     if (!space || !panel) return;
     const now = panel.hidden ? null : body?.active ?? null;
     if (space.id !== this.space) {
@@ -104,6 +128,8 @@ export default class Tabs extends View {
       this.pending = null;
     }
     if (this.panels[space.id] === now) return;
+    const liveIds = new Set(liveSpaces.map((s) => s.id));
+    for (const id of Object.keys(this.panels)) if (!liveIds.has(id)) delete this.panels[id];
     this.panels[space.id] = now;
     localStorage.setItem("panels", JSON.stringify(this.panels));
   }
@@ -113,24 +139,39 @@ export default class Tabs extends View {
     const editors = shared("herdr-ade.editors") ?? {};
     const dirtyMap = shared("herdr-ade.dirty") ?? {};
     const diffTabs = shared("herdr-ade.diffTabs") ?? {};
-    const space = spaces().find(p => p.active);
+    const allSpaces = spaces();
+    const space = allSpaces.find(p => p.active);
     const shown = space?.tabs ?? [];
+    const programByTab = new Map();
+    for (const p of panes()) {
+      const prev = programByTab.get(p.tab);
+      if (!prev || (!prev.agent && p.program?.agent)) programByTab.set(p.tab, p.program);
+    }
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
-    const item = (c, i) => {
+    const item = (c) => {
       const file = editors[c.id];
       const isDiff = Boolean(diffTabs[c.id]);
       const unsaved = Boolean(file && dirtyMap[`${file.on ?? ""}:${file.path}`]);
-      const program = panes().find(p => p.tab === c.id && p.program?.agent)?.program ?? panes().find(p => p.tab === c.id)?.program;
+      const program = programByTab.get(c.id);
       const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
-        .on_mouse_up("left", () => {
-          const from = this.pressed; this.pressed = null;
-          if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
+        .on_mouse_down("left", (e, cx) => {
+          cx.stop_propagation();
+          this.pressReleaseTask?.cancel?.();
+          this.pressReleaseTask = null;
+          this.pressToken = {};
+          this.pressed = c.id;
+          if (e.click_count === 2) run("tab.rename", { id: c.id });
+        })
+        .on_mouse_up("left", (_e, cx) => {
+          cx.stop_propagation();
+          const fromId = this.pressed;
+          this.clearPress();
+          if (fromId && fromId !== c.id && shown.some(x => x.id === fromId)) run("tab.move", { id: fromId, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "my-menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
@@ -139,29 +180,39 @@ export default class Tabs extends View {
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(unsaved, el => el.child(div().size(6).rounded(3).bg(t.foreground).flex_none()))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
+        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).flex_none().rounded(3).bg(t[c.status])))
         .child(div().id(`close-${c.id}`).size(16).flex_none().flex().items_center().justify_center().rounded(4)
           .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_mouse_down("left", stop)
-          .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); this.pressed = null; })
+          .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); this.clearPress(); })
           .on_click((_e, cx) => { cx.stop_propagation(); closeTab(c.id, cx); })
           .child(svg("mods/pane/close.svg").size(12)));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
     railToHidden(sidebar);
+    const zoom = Number(settings()?.zoom) || 1;
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
-      ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
+      ? Math.max(10, (root.traffic_lights[0] + 64) / zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const enabled = (shared("workspace.panels") ?? ["files", "scm", "search"]).filter(id => body?.children?.some(c => c.id === id));
-    this.syncPanel(space, panel, body, enabled);
+    this.syncPanel(space, panel, body, enabled, allSpaces);
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .on_mouse_up("left", () => { this.pressed = null; })
+      .on_window_mouse_up("left", (_e, cx) => {
+        if (this.pressed == null) return;
+        const token = this.pressToken;
+        this.pressReleaseTask?.cancel?.();
+        this.pressReleaseTask = cx.timer.after(0, () => {
+          this.pressReleaseTask = null;
+          if (this.pressToken === token) this.clearPress();
+        });
+      })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
       .when(Boolean(sidebar), el => el.child(button("sidebar-toggle", svg("mods/workspace-chrome/sidebar.svg").size(15), () => run("layout.toggle", { id: "sidebar" }))
         .tooltip(sidebar.hidden ? "Show sidebar" : "Hide sidebar")))
-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
+      .child(div().flex_1().min_w(0).h_full().relative()
+        .child(h_flex().id("tab-scroll").absolute().inset_0().items_center().gap(3).overflow_x_scroll().children(shown.map(item))))
       .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })));
   }
 }

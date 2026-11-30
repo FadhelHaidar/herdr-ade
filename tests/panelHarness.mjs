@@ -32,15 +32,16 @@ const state = (options = {}) => ({
   value: () => options.value ?? "",
   set_value: (value) => { options.value = value; },
   on: () => true,
-  focus() {}, blur() {}, release() {}, set_selected_range() {},
+  focus() {}, blur() {}, release() {}, set_selected_range() {}, set_auto_grow() {},
 });
 export const v_flex = () => div();
 export const h_flex = () => div();
 export const Input = { new: () => div() };
 export const Textarea = { new: () => div() };
+export const Popover = { new: () => div() };
 const scrollbar = (kind, id) => { const el = div(); el.__node.tag = "scrollbar"; el.__node.id = kind + ":" + id; return el; };
 export const Scrollbar = { new: (id) => scrollbar("both", id), vertical: (id) => scrollbar("vertical", id), horizontal: (id) => scrollbar("horizontal", id) };
-export const ScrollHandle = { new: () => ({ scroll_to: () => null, offset: () => 0 }) };
+export const ScrollHandle = { new: () => ({ scroll_to: () => null, scroll_to_item: () => null, offset: () => 0, release() {} }) };
 export const EditorState = { new: (options = {}) => {
   let text = options.value ?? "", sel = { start: 0, end: 0 };
   return {
@@ -101,6 +102,8 @@ export const terminals = call("terminals", () => []);
 export const home = call("home", () => "/tmp");
 export const checking = call("checking", () => false);
 export const notify = call("notify", () => "toast");
+export const keys = call("keys", () => ({}));
+export const machines = call("machines", () => []);
 export const nextCommand = call("nextCommand", () => new Promise(() => {}));
 export const localStorage = { getItem: () => null, setItem: () => null, removeItem: () => null };
 `;
@@ -136,6 +139,11 @@ export async function loadPanel(path, overrides = {}) {
 export function context() {
   const cx = {
     notify() {},
+    stop_propagation() {},
+    focus_handle: () => ({ focus() {}, blur() {}, release() {} }),
+    write_to_clipboard() {},
+    open_url() {},
+    sleep: async () => {},
     spawn: (body) => { body(cx); return { cancel() {}, is_done: () => true }; },
     timer: { after: () => ({ cancel() {}, is_done: () => true }), every: () => ({ cancel() {}, is_done: () => true }) },
   };

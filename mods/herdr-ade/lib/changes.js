@@ -4,7 +4,12 @@
 import { exec, readTextFile } from "herdr";
 import { git, READ } from "./git.js";
 
-export const countLines = (text) => (text ? text.split("\n").length - Number(text.endsWith("\n")) : 0);
+export function countLines(text) {
+  if (!text) return 0;
+  let lines = 1;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) lines++;
+  return text.endsWith("\n") ? lines - 1 : lines;
+}
 // Text draws a tab as nothing: pad each to the next 4-column stop.
 const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
 
@@ -33,6 +38,7 @@ export async function readChanges(root, on, limit = 1000) {
   }
   const entries = status.stdout.split("\0");
   const files = [];
+  const needLines = [];
   for (let i = 0; i < entries.length && files.length < limit; i++) {
     const entry = entries[i];
     if (!entry) continue;
@@ -41,9 +47,16 @@ export async function readChanges(root, on, limit = 1000) {
     const from = renamed ? entries[++i] : undefined;
     const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
     const s = conflict ? "U" : renamed ? "R" : xy.includes("D") ? "D" : fresh || xy.includes("A") ? "A" : "M";
-    let stat = stats[path] ?? { add: 0, del: 0 };
-    if (fresh && !stat.add && files.length < 200) stat = { ...stat, add: countLines(await readTextFile(`${root}/${path}`, { on }).catch(() => "")) };
-    files.push({ path, ...(from ? { from } : {}), status: s, fresh, ...stat });
+    const stat = stats[path] ?? { add: 0, del: 0 };
+    const item = { path, ...(from ? { from } : {}), status: s, fresh, ...stat };
+    if (fresh && !stat.add && files.length < 200) needLines.push(item);
+    files.push(item);
+  }
+  for (let i = 0; i < needLines.length; i += 8) {
+    await Promise.all(needLines.slice(i, i + 8).map(async (item) => {
+      const text = await readTextFile(`${root}/${item.path}`, { on }).catch(() => "");
+      if (text && !text.includes("\0")) item.add = countLines(text);
+    }));
   }
   return { files, hasHead: head.code === 0, limited: entries.filter(Boolean).length > limit };
 }

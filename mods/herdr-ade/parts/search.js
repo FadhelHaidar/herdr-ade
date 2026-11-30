@@ -31,6 +31,13 @@ export class Search {
     this.root = null; this.on = null; this.context = null;
     this.query = ""; this.groups = []; this.hits = 0; this.tool = null;
     this.limited = false; this.busy = false; this.error = null; this.task = null;
+    this.lastCommandNonce = null; this.rebuildingInput = false; this.focusTask = null;
+  }
+
+  close() {
+    this.task?.cancel();
+    this.focusTask?.cancel();
+    this.input?.release();
   }
 
   makeInput() {
@@ -100,16 +107,20 @@ export class Search {
   // arrives here, after the tab is shown, because a hidden part hears nothing.
   takeCommand(cx) {
     const pending = shared("herdr-ade.command");
-    if (!pending || pending.name !== "search" || pending.nonce === this.command) return;
-    this.command = pending.nonce;
-    cx.timer.after(40, (cx) => { this.input.focus(); cx.notify(); });
+    if (!pending || pending.name !== "search" || pending.nonce === this.lastCommandNonce) return;
+    this.lastCommandNonce = pending.nonce;
+    this.focusTask?.cancel();
+    this.focusTask = cx.timer.after(40, (cx) => { this.focusTask = null; this.input?.focus(); cx.notify(); });
   }
 
   render(cx) {
     const th = theme(), dark = Boolean(settings().dark);
     shared("herdr-ade.locale");
     this.takeCommand(cx);
-    if (locale() !== this.inputLocale) this.makeInput();
+    if (locale() !== this.inputLocale && !this.rebuildingInput) {
+      this.rebuildingInput = true;
+      cx.timer.after(0, (cx) => { this.rebuildingInput = false; this.makeInput(); cx.notify(); });
+    }
     const files = this.groups.length, query = this.query.trim();
     const rows = this.groups.flatMap((group) => {
       const parts = group.path.split("/"), name = parts.pop() || group.path, dir = parts.join("/");

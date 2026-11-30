@@ -20,8 +20,13 @@ export function yamlScript(text, name = "setup") {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex((l) => /^scripts:\s*(#.*)?$/.test(l));
   if (start < 0) return null;
+  let childIndent = null;
   for (let i = start + 1; i < lines.length; i++) {
+    if (!lines[i].trim() || /^\s*#/.test(lines[i])) continue;
     if (/^\S/.test(lines[i])) break; // the next top-level key
+    const lineIndent = lines[i].match(/^\s*/)[0].length;
+    if (childIndent === null) childIndent = lineIndent;
+    if (lineIndent !== childIndent) continue;
     const m = new RegExp(`^(\\s+)${name}:\\s*(.*)$`).exec(lines[i]);
     if (!m) continue;
     const indent = m[1].length, rest = m[2].trim();
@@ -49,7 +54,7 @@ export const HOOK_VARS = [
 
 // For `env`: Herdr's names, plus Orca's and Conductor's so scripts written for them run unchanged.
 export function hookEnv(root, worktree) {
-  const name = worktree.split("/").pop();
+  const name = String(worktree ?? "").replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop();
   return [`HERDR_ROOT_PATH=${root}`, `HERDR_WORKTREE_PATH=${worktree}`, `HERDR_WORKSPACE_NAME=${name}`,
     `ORCA_ROOT_PATH=${root}`, `ORCA_WORKTREE_PATH=${worktree}`, `ORCA_WORKSPACE_NAME=${name}`, `CONDUCTOR_ROOT_PATH=${root}`];
 }

@@ -1,8 +1,8 @@
 // Live ports: a status-bar button (scans each machine with spaces and publishes to shared "live-ports")
 // and, with props.view "popup", the list it opens.
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { spaces, panes, machines, theme, run, props, exec, shared, setShared, settings, window, openOverlay, closeOverlay, nextCommand } from "herdr";
+import { h_flex, v_flex, Scrollbar } from "gpui-base";
+import { spaces, panes, machines, theme, run, props, exec, shared, setShared, settings, window, openOverlay, closeOverlay, nextCommand, checking } from "herdr";
 import { scanPorts, portUrl, SHARED_KEY } from "./scan.js";
 
 const SCAN_MS = 4000;
@@ -18,34 +18,43 @@ function popupHeight(d) {
   const body = groups.length
     ? groups.reduce((h, g) => h + SIZE.group + g.ports.length * SIZE.row, 0)
     : SIZE.empty;
-  return SIZE.head + Math.min(SIZE.max, body + (d.external.length ? SIZE.group : 0));
+  // Leave room for expanding external processes so the list isn't 0px tall when workspaces have no ports.
+  const extRoom = d.external.length ? SIZE.group + Math.min(3, d.external.length) * SIZE.row : 0;
+  return SIZE.head + Math.min(SIZE.max, body + extRoom);
 }
 
 export default class LivePorts extends View {
   init(_props, cx) {
     this.popup = props()?.view === "popup" || Boolean(props()?.overlay);
     this.showExternal = false;
-    if (this.popup) return;
+    this.lastJson = null;
+    if (this.popup || checking()) return;
     this.scan(cx);
-    cx.timer.every(SCAN_MS, (cx) => window().active && this.scan(cx));
+    cx.timer.every(SCAN_MS, (cx) => {
+      const w = window();
+      if (w?.active && w?.visible !== false) this.scan(cx);
+    });
     // "live-ports.open" in keys.json opens the popup over the button.
-    cx.spawn(async () => { for (;;) if ((await nextCommand()) === "open") this.open(); });
+    if (cx.spawn) cx.spawn(async () => { for (;;) if ((await nextCommand()) === "open") this.open(); });
   }
 
   scan(cx) {
     if (this.busy) return;
     this.busy = true;
-    cx.spawn(async (cx) => {
+    cx.spawn(async () => {
       try {
         const next = await scanPorts(spaces(), panes(), machines(), window()?.platform, data());
         const text = JSON.stringify(next);
         // setShared redraws every mod, so only publish real changes.
-        if (text !== JSON.stringify(data())) setShared(SHARED_KEY, next);
+        if (text !== this.lastJson) {
+          this.lastJson = text;
+          setShared(SHARED_KEY, next);
+        }
       } catch (e) {
         console.warn(`live-ports scan failed: ${e}`);
+      } finally {
+        this.busy = false;
       }
-      this.busy = false;
-      cx.notify();
     });
   }
 
@@ -56,7 +65,7 @@ export default class LivePorts extends View {
   renderButton(cx) {
     const t = theme();
     const d = data();
-    const count = Object.values(d.bySpace).reduce((n, l) => n + l.length, 0);
+    const count = groupsOf(d).reduce((n, g) => n + g.ports.length, 0);
     this.viewport = globalThis.window?.viewport_size?.();
     return h_flex().size_full().justify_end().px(8).items_center().bg(t.chrome).border_t(1).border_color(t.border)
       .child(h_flex().id("ports-button").h(20).px(7).gap(5).items_center().rounded(5)
@@ -85,18 +94,20 @@ export default class LivePorts extends View {
     const d = data();
     const groups = groupsOf(d);
     const count = groups.reduce((n, g) => n + g.ports.length, 0);
-    return v_flex().w_full().h(props()?.height ?? popupHeight(d)).bg(t.popover).text_color(t.foreground).text_size(13)
+    return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
       .child(h_flex().h(SIZE.head).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(icon("plug", 14).text_color(t.muted))
         .child(div().font_medium().child("Ports"))
         .child(div().flex_1())
         .child(div().text_size(12).text_color(t.muted).child(`${count} workspace · ${d.external.length} external`)))
-      .child(v_flex().id("ports-list").flex_1().min_h(0).overflow_y_scrollbar()
-        .when(!groups.length, (el) => el.child(div().h(SIZE.empty).flex_none().px(14).flex().items_center().text_size(12).text_color(t.dim).child("No ports listening in your worktrees.")))
-        .children(groups.flatMap((g) => [this.groupHeader(g, t), ...g.ports.map((p) => this.portRow(p, t))]))
-        .when(d.external.length > 0, (el) => el
-          .child(this.externalHeader(d.external.length, t))
-          .when(this.showExternal, (el) => el.children(d.external.map((p) => this.portRow(p, t))))));
+      .child(div().flex_1().min_w(0).min_h(0).relative()
+        .child(v_flex().id("ports-list").absolute().inset_0().overflow_y_scroll()
+          .when(!groups.length, (el) => el.child(div().h(SIZE.empty).flex_none().px(14).flex().items_center().text_size(12).text_color(t.dim).child("No ports listening in your worktrees.")))
+          .children(groups.flatMap((g) => [this.groupHeader(g, t), ...g.ports.map((p) => this.portRow(p, t))]))
+          .when(d.external.length > 0, (el) => el
+            .child(this.externalHeader(d.external.length, t))
+            .when(this.showExternal, (el) => el.children(d.external.map((p) => this.portRow(p, t))))))
+        .child(Scrollbar.vertical("ports-list").absolute().inset_0()));
   }
 
   groupHeader({ space, ports }, t) {
@@ -132,7 +143,7 @@ export default class LivePorts extends View {
         // A port another machine's localhost holds, which this computer can't open, says where it is.
         .child(div().truncate().text_size(12).text_color(t.dim).child(url || !p.machine ? p.address : `${p.address} on ${p.machine}`)))
       .child(h_flex().gap(2).items_center()
-        .when(Boolean(url), (el) => el.child(action(`open-${where}-${p.port}`, "external", "Open in browser", (cx) => cx.open_url(url))))
+        .when(Boolean(url), (el) => el.child(action(`open-${where}-${p.pid}-${p.port}`, "external", "Open in browser", (cx) => cx.open_url(url))))
         .child(action(`stop-${where}-${p.pid}-${p.port}`, "stop", `Stop ${p.name} (PID ${p.pid})`, () => this.stop(p))));
   }
 
