@@ -7,12 +7,12 @@
 // edit / split / preview, and images.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView, Scrollbar } from "gpui-base";
-import { theme, settings, shared, setShared, focused, panes, appHome, run, checking } from "herdr";
+import { theme, settings, shared, setShared, focused, panes, run, checking } from "herdr";
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit, editorTabs } from "../lib/editor.js";
-import { cacheImage, ensureDrawable, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
+import { IMAGE_CACHE, normalizedAppHome, cacheImage, ensureDrawable, pruneImageCache, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
@@ -79,6 +79,7 @@ export class EditorPart {
     this.mode = isSvg(this.path) ? (localStorage.getItem(SVG_MODE_KEY) ?? "preview") : (localStorage.getItem("mdMode") ?? "split");
     this.imgBg = localStorage.getItem(IMG_BG_KEY) ?? "canvas"; // canvas | dark | light
     this.zoom = null; // null = Fit, else multiplier
+    this.viewSize = null;
     this.imgGen = 0;
     this.svgPreviewTask = null;
     this.recoveryTask = null;
@@ -88,22 +89,24 @@ export class EditorPart {
     this.state = null; this.saved = null; this.dirty = false; this.banner = null; this.request = null;
     this.find = null; this.inputs = {}; this.autoSaveTask = null;
     this.pendingJump = jumpPosition(p.line, p.column); this.jumpNonce = null; this.jumpScheduled = false;
-    this.recovery = `${appHome()}/mods/herdr-ade/.cache/recovery/${this.recoveryKey}.txt`; this.recovered = null;
+    this.recovery = `${normalizedAppHome()}/${IMAGE_CACHE}/recovery/${this.recoveryKey}.txt`; this.recovered = null;
     cx.spawn(async (cx) => { await this.load(cx); });
     if (!checking()) cx.timer.every(3000, (cx) => this.poll(cx));
     if (this.space) adoptEditorTab(cx, { space: this.space, path: this.path, on: this.on });
   }
 
   async writeSvgCache(text) {
+    const home = normalizedAppHome();
     const prevRel = this.image?.rel;
-    const rel = `mods/herdr-ade/.cache/view/${this.id}-${++this.imgGen}.svg`;
-    const abs = `${appHome()}/${rel}`;
+    const rel = `${IMAGE_CACHE}/view/${this.id}-${++this.imgGen}.svg`;
+    const abs = `${home}/${rel}`;
     await fs.mkdir(abs.slice(0, abs.lastIndexOf("/")), { recursive: true });
     await fs.writeFile(abs, text);
     const head = text.slice(0, 4096);
     const size = parseImageSize(Array.from(head, (ch) => ch.charCodeAt(0) & 0xff), "svg");
     this.image = { rel, size, bytes: text.length, ext: "SVG" };
-    if (prevRel && prevRel !== rel) fs.unlink(`${appHome()}/${prevRel}`).catch(() => {});
+    if (prevRel && prevRel !== rel) fs.unlink(`${home}/${prevRel}`).catch(() => {});
+    pruneImageCache().catch(() => {});
   }
 
   async load(cx) {
@@ -123,14 +126,16 @@ export class EditorPart {
         return;
       }
       if (isImage(this.path)) {
+        const home = normalizedAppHome();
         const prevRel = this.image?.rel;
         const ext = this.path.split(".").pop().toLowerCase();
-        const rawRel = `mods/herdr-ade/.cache/view/${this.id}-${++this.imgGen}.${ext}`;
+        const rawRel = `${IMAGE_CACHE}/view/${this.id}-${++this.imgGen}.${ext}`;
         const bytes = await cacheImage(this.path, rawRel, this.on);
         const size = await imageSize(rawRel);
         const rel = await ensureDrawable(rawRel);
         this.image = { rel, size: size ?? await imageSize(rel), bytes, ext: ext.toUpperCase() };
-        if (prevRel && prevRel !== rel) fs.unlink(`${appHome()}/${prevRel}`).catch(() => {});
+        if (prevRel && prevRel !== rel) fs.unlink(`${home}/${prevRel}`).catch(() => {});
+        pruneImageCache().catch(() => {});
         this.kind = "image";
         return;
       }
@@ -200,7 +205,7 @@ export class EditorPart {
     if (text === this.recovered) return;
     this.recovered = text;
     if (text === null) fs.unlink(this.recovery).catch(() => {});
-    else fs.mkdir(`${appHome()}/mods/herdr-ade/.cache/recovery`, { recursive: true }).then(() => fs.writeFile(this.recovery, text)).catch(() => {});
+    else fs.mkdir(`${normalizedAppHome()}/${IMAGE_CACHE}/recovery`, { recursive: true }).then(() => fs.writeFile(this.recovery, text)).catch(() => {});
   }
 
   markSaved(text) {
@@ -399,10 +404,10 @@ export class EditorPart {
     this.svgPreviewTask?.cancel();
     this.recoveryTask?.cancel();
     if (this.dirty && this.state && !this.readonly) {
-      await fs.mkdir(`${appHome()}/mods/herdr-ade/.cache/recovery`, { recursive: true }).catch(() => {});
+      await fs.mkdir(`${normalizedAppHome()}/${IMAGE_CACHE}/recovery`, { recursive: true }).catch(() => {});
       await fs.writeFile(this.recovery, this.state.value()).catch(() => {});
     }
-    if (this.image?.rel) await fs.unlink(`${appHome()}/${this.image.rel}`).catch(() => {});
+    if (this.image?.rel) await fs.unlink(`${normalizedAppHome()}/${this.image.rel}`).catch(() => {});
     this.state?.release?.();
     for (const input of Object.values(this.inputs ?? {})) input?.release?.();
     this.inputs = {};
@@ -471,22 +476,34 @@ export class EditorPart {
     const img = this.image;
     const bg = this.imgBg === "light" ? "#f5f5f7" : this.imgBg === "dark" ? "#141416" : th.canvas;
     const base = img?.size;
+    const pad = 24;
+    const fitMaxW = Math.max(120, Math.floor((this.viewSize?.w ?? 900) - pad * 2));
+    const fitMaxH = Math.max(120, Math.floor((this.viewSize?.h ?? 640) - pad * 2));
     let dims;
     if (this.zoom !== null) {
       const ref = base ?? { w: 480, h: 320 };
       dims = { w: Math.max(16, Math.round(ref.w * this.zoom)), h: Math.max(16, Math.round(ref.h * this.zoom)) };
     } else if (base && isSvg(this.path) && base.w < 192 && base.h < 192) {
       // Scale tiny vector icons up cleanly while preserving their aspect ratio.
-      const k = 192 / Math.max(base.w, base.h);
+      const k = Math.min(192 / Math.max(base.w, base.h), fitMaxW / base.w, fitMaxH / base.h);
       dims = { w: Math.max(16, Math.round(base.w * k)), h: Math.max(16, Math.round(base.h * k)) };
     } else {
-      dims = fit(base, 900, 640);
+      dims = fit(base, fitMaxW, fitMaxH);
     }
+    const stageW = Math.max(dims.w + pad * 2, this.viewSize?.w ?? 0);
+    const stageH = Math.max(dims.h + pad * 2, this.viewSize?.h ?? 0);
     const meta = [img?.ext, base ? `${base.w} × ${base.h}` : null, img?.bytes != null ? formatBytes(img.bytes) : null].filter(Boolean).join(" · ");
     return v_flex().flex_1().min_w(0).min_h(0).bg(th.background)
       .child(div().flex_1().min_w(0).min_h(0).relative().bg(bg)
+        .on_size_change((size, cx) => {
+          const w = Math.round(size.width), h = Math.round(size.height);
+          if (w > 0 && h > 0 && (this.viewSize?.w !== w || this.viewSize?.h !== h)) {
+            this.viewSize = { w, h };
+            cx.notify();
+          }
+        })
         .child(v_flex().id(`img-scroll-${this.id}`).absolute().inset_0().overflow_scroll()
-          .child(div().min_w_full().min_h_full().flex_none().p(24).flex().items_center().justify_center()
+          .child(div().w(stageW).h(stageH).flex_none().p(pad).flex().items_center().justify_center()
             .when(Boolean(img?.rel), (el) => el.child(image(img.rel).w(dims.w).h(dims.h).flex_none()))))
         .child(Scrollbar.new(`img-scroll-${this.id}`).absolute().inset_0()))
       .when(Boolean(meta), (el) => el.child(h_flex().h(26).flex_none().px(12).items_center().justify_center().border_t(1).border_color(th.border).bg(th.chrome)

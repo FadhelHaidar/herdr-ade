@@ -8,8 +8,12 @@ export const isSvg = (path) => /\.svg$/i.test(path);
 // Herdr's GPUI image() build renders PNG, GIF, WebP, and SVG natively; JPEG/BMP/ICO/TIFF/AVIF
 // need transcoding to PNG in the local cache so image() can draw them.
 const NATIVE_DRAWABLE = /\.(png|gif|webp|svg)$/i;
-const CACHE = "mods/herdr-ade/.cache";
+// Store cached images under appHome/data/ (never a dot-directory inside mods/):
+// GPUI's asset loader resolves data/* reliably and writes outside mods/ never trigger mod reloads.
+export const IMAGE_CACHE = "data/herdr-ade-cache";
 const MAX_REMOTE_BLOB_BYTES = 5 * 1024 * 1024;
+
+export const normalizedAppHome = () => String(appHome() ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 0) return "";
@@ -19,7 +23,7 @@ export function formatBytes(bytes) {
 }
 
 async function prepare(rel) {
-  const abs = `${appHome()}/${rel}`;
+  const abs = `${normalizedAppHome()}/${rel}`;
   await fs.mkdir(abs.slice(0, abs.lastIndexOf("/")), { recursive: true });
   return abs;
 }
@@ -29,7 +33,7 @@ export async function cacheImage(path, rel, on = null) {
   if (on) {
     // Another machine: Herdr has no binary read, so base64 over exec and decode here.
     const bytes = await readBytes(path, on);
-    if (!bytes) throw new Error("could not read the image from that machine");
+    if (!bytes || !bytes.length) throw new Error("could not read the image from that machine");
     await fs.writeFile(abs, bytes);
     return bytes.length;
   }
@@ -39,9 +43,9 @@ export async function cacheImage(path, rel, on = null) {
     return bytes.length;
   }
   // The mod's JS filesystem may not be able to read a checkout outside home.
-  if (localWindows()) await powershell("param($src, $dst) [IO.File]::Copy($src, $dst, $true)", [path, abs]);
+  if (localWindows()) await powershell("param($src, $dst) [IO.File]::Copy($src, $dst, $true)", [path.replace(/\//g, "\\"), abs.replace(/\//g, "\\")]);
   else {
-    const r = await exec("cp", [path, abs]);
+    const r = await exec("cp", ["--", path, abs]);
     if (r.code !== 0) throw new Error(r.stderr.trim() || `copy exited with ${r.code}`);
   }
   const copied = await fs.readFile(abs).catch(() => null);
@@ -53,7 +57,8 @@ export async function cacheImage(path, rel, on = null) {
 export async function ensureDrawable(rel) {
   if (!rel || NATIVE_DRAWABLE.test(rel)) return rel;
   const pngRel = rel.replace(/\.[^.]+$/, ".png");
-  const src = `${appHome()}/${rel}`, dst = `${appHome()}/${pngRel}`;
+  const home = normalizedAppHome();
+  const src = `${home}/${rel}`, dst = `${home}/${pngRel}`;
   try {
     if (localWindows()) {
       const winSrc = src.replace(/\//g, "\\"), winDst = dst.replace(/\//g, "\\");
@@ -129,7 +134,7 @@ async function cacheBlob(root, rev, path, rel, on = null) {
 export async function imageVersions(root, file, rev = "HEAD", next = null, on = null) {
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const ext = file.path.split(".").pop().toLowerCase();
-  const before = `${CACHE}/diff/${id}-a.${ext}`, after = `${CACHE}/diff/${id}-b.${ext}`;
+  const before = `${IMAGE_CACHE}/diff/${id}-a.${ext}`, after = `${IMAGE_CACHE}/diff/${id}-b.${ext}`;
   const out = {};
   if (file.status !== "A" && await cacheBlob(root, rev, file.from ?? file.path, before, on)) out.before = await ensureDrawable(before);
   if (file.status !== "D") {
@@ -228,14 +233,14 @@ export function parseImageSize(b, ext = "") {
 
 export async function imageSize(rel) {
   let b;
-  try { b = await fs.readFile(`${appHome()}/${rel}`); } catch { return null; }
+  try { b = await fs.readFile(`${normalizedAppHome()}/${rel}`); } catch { return null; }
   const ext = rel.includes(".") ? rel.split(".").pop() : "";
   return parseImageSize(b, ext);
 }
 
 export async function pruneImageCache(maxFiles = 40) {
   for (const sub of ["view", "diff"]) {
-    const dir = `${appHome()}/${CACHE}/${sub}`;
+    const dir = `${normalizedAppHome()}/${IMAGE_CACHE}/${sub}`;
     try {
       const names = await fs.readdir(dir);
       if (names.length <= maxFiles) continue;

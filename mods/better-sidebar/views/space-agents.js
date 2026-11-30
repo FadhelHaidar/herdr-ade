@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, focused, spaces, run, shared, setShared } from "herdr";
-import { TEXT, Icon } from "./ui.js";
+import { TEXT, RADIUS, Icon, withAlpha } from "./ui.js";
 import { RANK, kidStatus, duration, icon, agentLabel, statusMark } from "./agents.js";
 
 // Spaces drawing agents inline; the footer and the spaces header read and set it.
@@ -180,15 +180,16 @@ export class SpaceAgents {
     return h_flex()
       .id(`sa-${a.address}`)
       .h(26)
+      .mx(4)
       .flex_none()
-      .pl(indent)
-      .pr(8)
+      .pl(Math.max(4, indent - 4))
+      .pr(4)
       .gap(8)
       .items_center()
-      .rounded(7)
+      .rounded(RADIUS.row)
       .cursor_pointer()
-      .when(a.focused, (el) => el.bg(t.raised))
-      .hover((s) => s.bg(t.hover))
+      .when(a.focused, (el) => el.bg(withAlpha(t.foreground, "0f")))
+      .hover((s) => s.bg(withAlpha(t.foreground, "17")))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(idle ? t.muted : t.foreground).child(this.name(a)))
@@ -235,14 +236,15 @@ export class SpaceAgents {
     return h_flex()
       .id(`sa-sub-${k.address}`)
       .h(24)
+      .mx(4)
       .flex_none()
-      .pl(indent)
-      .pr(8)
+      .pl(Math.max(4, indent - 4))
+      .pr(4)
       .items_center()
-      .rounded(7)
+      .rounded(RADIUS.row)
       .cursor_pointer()
-      .when(on, (el) => el.bg(t.raised))
-      .hover((x) => x.bg(t.hover))
+      .when(on, (el) => el.bg(withAlpha(t.foreground, "0f")))
+      .hover((x) => x.bg(withAlpha(t.foreground, "17")))
       .on_click(() => this.open(k.address))
       .children(s.lines.map((l) => this.line(l, t)))
       .when(Boolean(pic), (el) => el.child(div().flex_none().mr(7).opacity(0.85).child(pic)))

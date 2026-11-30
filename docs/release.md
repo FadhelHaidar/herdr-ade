@@ -7,9 +7,9 @@ embedded Python 3 program, so it needs `python3` wherever you run it.
 
 | Home | What it is |
 |---|---|
-| `~/.config/herdr-app` | the primary config — your daily window |
-| `~/.config/herdr-app-dev` | the detached dev config `sync.sh` writes by default |
-| `$HERDR_APP_HOME` | an explicit home, dev or primary |
+| `~/.config/herdr-app` | the primary config — default target of `sync.sh` |
+| `~/.config/herdr-app-dev` | the detached dev config `sync.sh --dev` writes by default |
+| `$HERDR_APP_HOME` | an explicit detached dev home when running with `--dev` |
 
 Resolution order: `USERPROFILE` on Windows, the standard Windows install location
 when running under WSL, otherwise `~/.config`. Set `HERDR_APP_HOME` when none of
@@ -24,6 +24,14 @@ Two windows exist but **one core**: they share spaces and terminals. See
 - `themes/herdr-ade-*.json` (dark and light)
 - `layouts/herdr-ade.json` and `layouts/herdr-ade.png`
 - `keys.json`, merged (below)
+
+The app writes its own `AGENTS.md` guide and the `.d.ts` files into the home on
+every start; `*.d.ts` is excluded from the copy for that reason, and the guide is
+never touched.
+
+It does **not** create a Herdr home. The target must already be one Herdr has run
+in, because the layout mounts the stock `workspace-chrome` mod (brand block plus
+10 icon files the shell mods load) and Herdr — not this script — puts that there.
 
 Nothing else. Recovery data is not copied and the target is **not pruned**: a file
 you deleted in this checkout stays behind in the app home until you remove it by
@@ -42,8 +50,8 @@ changed during the sync, it aborts and asks you to rerun.
 
 The script refuses, with an error rather than a best guess, to:
 
-- write the primary home without `--main`
-- write to a home that *is* the primary home or sits inside it
+- write the primary home when `--dev` is passed (or when `$HERDR_APP_HOME` points to or inside it)
+- install to a primary home that does not already exist
 - write to a home inside this checkout
 - replace a symlink or a directory where a file should go
 - merge a `keys.json` that is not a JSON object
@@ -51,27 +59,27 @@ The script refuses, with an error rather than a best guess, to:
 ## Flags
 
 ```sh
-./scripts/sync.sh             # dev home, print what to run next
-./scripts/sync.sh --launch    # dev home, then start that window detached
-./scripts/sync.sh --main      # the primary home (never with --launch)
+./scripts/sync.sh                  # install into the primary home
+./scripts/sync.sh --dev            # detached dev home, print what to run next
+./scripts/sync.sh --dev --launch   # detached dev home, then start that window
 ```
 
 `--launch` uses `HERDR_APP_EXE` or `herdr-app*` on `PATH`, sets `HERDR_APP_HOME`
 for the child (adding it to `WSLENV` on WSL — a Win32 child sees nothing
 otherwise), starts it in its own session, and prints the executable, the app home,
-and the `Ctrl+Shift+L` → `herdr-ade` switch. Without `--launch` it prints the
-PowerShell (or `export`) lines instead: `$env:HERDR_APP_HOME`, `& $app check …`,
-`Start-Process`.
+and the `Ctrl+Shift+L` → `herdr-ade` switch. With `--dev` and without `--launch`,
+it prints the PowerShell (or `export`) lines instead: `$env:HERDR_APP_HOME`,
+`& $app check …`, `Start-Process`.
 
-`--launch` with `--main` is refused on purpose: a second window only makes sense
-against a second config.
+`--launch` without `--dev` is refused on purpose: a second window only makes
+sense against a second config.
 
 ## Promotion
 
-1. `./scripts/sync.sh --launch` and run the live smoke test in
+1. `./scripts/sync.sh --dev --launch` and run the live smoke test in
    [`testing.md`](testing.md).
 2. The four verification commands pass in this checkout.
-3. `./scripts/sync.sh --main`, then restart the primary window.
+3. `./scripts/sync.sh`, then restart the primary window.
 
 ## When a build breaks the window
 

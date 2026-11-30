@@ -1,15 +1,25 @@
 import { exec, window, appHome } from "herdr";
 import * as fs from "fs/promises";
 import { git } from "./git.js";
+import { resolveHostPath } from "./fileops.js";
 
 const platform = () => window()?.platform ?? "linux";
+const normalizedAppHome = () => String(appHome() ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 
-// Shows a folder in Finder / Explorer / the desktop's file manager (this computer only).
-export async function reveal(path) {
+export { resolveHostPath };
+
+// Opens a folder, or reveals/selects a file, in Finder / Explorer / the desktop's file manager.
+export async function reveal(path, { dir = true, on = null } = {}) {
+  const target = await resolveHostPath(path, on);
+  if (!target) throw new Error("Cannot open this remote path in the local file manager");
   const p = platform();
-  if (p === "macos") return exec("open", [path]);
-  if (p === "windows") return exec("explorer.exe", [path.replace(/\//g, "\\")]);
-  return exec("xdg-open", [path]);
+  if (p === "macos") return exec("open", dir ? [target] : ["-R", target]);
+  if (p === "windows") {
+    const winPath = target.replace(/\//g, "\\");
+    return exec("explorer.exe", dir ? [winPath] : ["/select,", winPath]);
+  }
+  const folder = dir ? target : (target.replace(/[\\/][^\\/]*$/, "") || "/");
+  return exec("xdg-open", [folder]);
 }
 
 // Opens a folder in an app: macOS by app name (`open -a`), elsewhere by command.
@@ -25,13 +35,14 @@ export async function githubOwner(path, on) {
   return m ? m[1] : null;
 }
 
-// A GitHub avatar, downloaded once into the mod's hidden cache (Herdr draws
-// images only from its own folder, and hidden files don't reload the mod).
+// A GitHub avatar, downloaded once into appHome/data/ (Herdr draws
+// images from its own folder, and data/ writes never trigger mod reloads).
 // Resolves with the path for image(), or null.
 export async function githubAvatar(owner) {
   if (!owner || !/^[A-Za-z0-9-]+$/.test(owner)) return null;
-  const dir = `${appHome()}/mods/herdr-ade/.cache/avatars`;
-  const rel = `mods/herdr-ade/.cache/avatars/${owner.toLowerCase()}.png`, abs = `${appHome()}/${rel}`;
+  const home = normalizedAppHome();
+  const dir = `${home}/data/herdr-ade-cache/avatars`;
+  const rel = `data/herdr-ade-cache/avatars/${owner.toLowerCase()}.png`, abs = `${home}/${rel}`;
   if (await fs.exists(abs).catch(() => false)) return rel;
   try {
     // fetch() only reads text, so the picture comes down with curl (also on Windows 10+).

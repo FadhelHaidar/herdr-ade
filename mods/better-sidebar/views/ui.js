@@ -15,8 +15,31 @@ export const TEXT = {
   menu: 12.8,
   body: 13,
 };
-export const RADIUS = { small: 4, control: 6, row: 7 };
+export const RADIUS = { small: 4, control: 6, row: 7, card: 10 };
 export const SIZE = { group: 30, menu: 31, row: 28, icon: 26, iconSmall: 20 };
+
+// Apply a 2-hex-digit alpha channel to any #rgb / #rrggbb / #rrggbbaa color.
+export function withAlpha(color, alpha) {
+  if (typeof color !== "string" || !color.startsWith("#")) return color;
+  if (color.length === 4) {
+    const [, r, g, b] = color;
+    return `#${r}${r}${g}${g}${b}${b}${alpha}`;
+  }
+  return `${color.slice(0, 7)}${alpha}`;
+}
+
+// Orca-style elevated card surface: unified rounded fill with a crisp subtle 1px outline
+// on active and hover states (transparent border when idle so layout never shifts).
+export function cardSurface(el, t, active = false) {
+  const activeBorder = withAlpha(t.foreground, "24");
+  const hoverBorder = withAlpha(t.foreground, "33");
+  return el
+    .rounded(RADIUS.card)
+    .border_1()
+    .border_color(active ? activeBorder : "#00000000")
+    .when(active, (x) => x.bg(t.selected).hover((s) => s.border_color(hoverBorder)))
+    .when(!active, (x) => x.hover((s) => s.bg(t.hover).border_color(hoverBorder)));
+}
 
 export const Icon = (name, size = 14) =>
   svg(`mods/better-sidebar/icons/${name}.svg`).size(size).flex_none();

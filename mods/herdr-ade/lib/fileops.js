@@ -4,6 +4,21 @@ import { localWindows, powershell } from "./powershell.js";
 const sh = (script, args, on) => exec("sh", ["-c", script, "herdr-ade", ...args], { on });
 const ok = (r) => { if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`); };
 
+// Translates a path on `on` to a path the local OS file manager or default app can open.
+// Supports local paths on every OS and WSL paths when Herdr runs on Windows.
+export async function resolveHostPath(path, on = null) {
+  if (!path) return null;
+  if (!on) return path;
+  if ((window()?.platform ?? "linux") !== "windows") return null;
+  const converted = await exec("wslpath", ["-w", path], { on, timeout: 5000 }).catch(() => null);
+  if (converted?.code === 0 && converted.stdout.trim()) return converted.stdout.trim();
+  const distroRes = await exec("printenv", ["WSL_DISTRO_NAME"], { on, timeout: 5000 }).catch(() => null);
+  const distro = distroRes?.code === 0 ? distroRes.stdout.trim() : "";
+  if (!distro) return null;
+  const clean = String(path).replace(/^\/+/, "").replace(/\//g, "\\");
+  return clean ? `\\\\wsl.localhost\\${distro}\\${clean}` : `\\\\wsl.localhost\\${distro}`;
+}
+
 export async function ensureFolder(path, on = null) {
   if (localWindows(on)) return powershell("param($p) [void] [IO.Directory]::CreateDirectory($p)", [path]);
   ok(await exec("mkdir", ["-p", "--", path], { on }));
@@ -60,12 +75,14 @@ export async function removePermanently(path, on) {
   ok(await sh('rm -rf -- "$1"', [path], on));
 }
 
-// Opens a file with the system's default app (this computer only).
-export async function openDefault(path) {
+// Opens a file with the system's default app (local paths, plus WSL paths on Windows).
+export async function openDefault(path, on = null) {
+  const target = await resolveHostPath(path, on);
+  if (!target) throw new Error("Cannot open this remote path in a local app");
   const p = window()?.platform;
-  if (p === "macos") return exec("open", [path]);
-  if (p === "windows") return powershell("param($p) Invoke-Item -LiteralPath $p", [path]);
-  return exec("xdg-open", [path]);
+  if (p === "macos") return exec("open", [target]);
+  if (p === "windows") return powershell("param($p) Invoke-Item -LiteralPath $p", [target.replace(/\//g, "\\")]);
+  return exec("xdg-open", [target]);
 }
 
 export const parentOf = (path) => path.replace(/[\\/][^\\/]*$/, "");

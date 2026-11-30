@@ -15,7 +15,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const window = () => ({ platform: "linux" });
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
-const { cacheImage, ensureDrawable, imageSize, imageVersions, isImage, isSvg, parseImageSize, formatBytes } = await import("../mods/herdr-ade/lib/images.js");
+const { IMAGE_CACHE, cacheImage, ensureDrawable, imageSize, imageVersions, isImage, isSvg, parseImageSize, formatBytes } = await import("../mods/herdr-ade/lib/images.js");
 hook.deregister();
 
 const png = (width, height) => {
@@ -39,8 +39,9 @@ test("an image from another machine is cached locally", async (t) => {
     exec: async (cmd, args, opts) => { calls.push([cmd, args, opts]); return { code: 0, stdout: bytes.toString("base64") + "\n", stderr: "" }; },
   });
 
-  await cacheImage("/home/x/logo.png", "mods/herdr-ade/.cache/view/abc.png", "wsl");
-  assert.deepEqual(await readFile(join(home, "mods/herdr-ade/.cache/view/abc.png")), bytes);
+  await cacheImage("/home/x/logo.png", `${IMAGE_CACHE}/view/abc.png`, "wsl");
+  assert.deepEqual(await readFile(join(home, `${IMAGE_CACHE}/view/abc.png`)), bytes);
+  assert.ok(IMAGE_CACHE.startsWith("data/") && !IMAGE_CACHE.includes("/."), "image cache must live under data/ without hidden dot segments");
   // One exec, on that machine, with the path as an argument.
   assert.equal(calls.length, 1);
   const [command, args, options] = calls[0];
@@ -48,14 +49,14 @@ test("an image from another machine is cached locally", async (t) => {
   assert.equal(options.on, "wsl");
   assert.equal(args[3], "/home/x/logo.png");
   // And the cached copy is readable by the image header parser.
-  assert.deepEqual(await imageSize("mods/herdr-ade/.cache/view/abc.png"), { w: 120, h: 80 });
+  assert.deepEqual(await imageSize(`${IMAGE_CACHE}/view/abc.png`), { w: 120, h: 80 });
 });
 
 test("an unreadable remote image is an error, not a broken picture", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "ade img "));
   t.after(() => rm(home, { recursive: true, force: true }));
   useHost({ home, exec: async () => ({ code: 1, stdout: "", stderr: "No such file" }) });
-  await assert.rejects(cacheImage("/home/x/gone.png", "mods/herdr-ade/.cache/view/gone.png", "wsl"), /could not read the image/);
+  await assert.rejects(cacheImage("/home/x/gone.png", `${IMAGE_CACHE}/view/gone.png`, "wsl"), /could not read the image/);
 });
 
 test("remote image diffs load both historical blob and working tree from that machine", async (t) => {
@@ -150,16 +151,16 @@ test("ensureDrawable converts non-native raster formats like JPEG to PNG and ski
   });
 
   // Native formats are untouched without running any converter.
-  assert.equal(await ensureDrawable("mods/herdr-ade/.cache/view/a.png"), "mods/herdr-ade/.cache/view/a.png");
-  assert.equal(await ensureDrawable("mods/herdr-ade/.cache/view/a.svg"), "mods/herdr-ade/.cache/view/a.svg");
+  assert.equal(await ensureDrawable(`${IMAGE_CACHE}/view/a.png`), `${IMAGE_CACHE}/view/a.png`);
+  assert.equal(await ensureDrawable(`${IMAGE_CACHE}/view/a.svg`), `${IMAGE_CACHE}/view/a.svg`);
   assert.equal(calls.length, 0);
 
   // JPEG is converted to PNG so GPUI image() can render it.
-  const jpgRel = "mods/herdr-ade/.cache/view/photo.jpg";
-  await mkdir(join(home, "mods/herdr-ade/.cache/view"), { recursive: true });
+  const jpgRel = `${IMAGE_CACHE}/view/photo.jpg`;
+  await mkdir(join(home, `${IMAGE_CACHE}/view`), { recursive: true });
   await writeFile(join(home, jpgRel), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   const outRel = await ensureDrawable(jpgRel);
-  assert.equal(outRel, "mods/herdr-ade/.cache/view/photo.png");
+  assert.equal(outRel, `${IMAGE_CACHE}/view/photo.png`);
   assert.equal(calls.length, 1);
   assert.deepEqual(await imageSize(outRel), { w: 64, h: 32 });
 });

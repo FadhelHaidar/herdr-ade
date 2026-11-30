@@ -11,7 +11,7 @@ come back here for the reasoning.
 | [`architecture.md`](architecture.md) | the mod map, the layout geometry, and the invariants that keep the pieces coherent |
 | [`remote-files.md`](remote-files.md) | the single write path, the SHA-256 save protocol, size caps, image decoding |
 | [`testing.md`](testing.md) | test suites, the headless panel harness, the live smoke checklist |
-| [`release.md`](release.md) | app homes, `sync.sh` flags, promoting a verified dev build with `--main` |
+| [`release.md`](release.md) | app homes, `sync.sh` flags (`--dev`, `--launch`), promoting a verified dev build |
 
 ## Prerequisites
 
@@ -28,19 +28,19 @@ come back here for the reasoning.
 Always develop in this checkout and sync into a **detached** app home:
 
 ```sh
-./scripts/sync.sh             # sync mods, layout, themes, keys -> herdr-app-dev
-./scripts/sync.sh --launch    # sync, then start the detached dev window
+./scripts/sync.sh --dev            # sync mods, layout, themes, keys -> herdr-app-dev
+./scripts/sync.sh --dev --launch   # sync, then start the detached dev window
 ```
 
 The dev window is a second app home (`.config/herdr-app-dev`): its own layouts,
 keys, mods, shared state and window size. The primary config is untouched, so
 the two never collide.
 
-`--launch` starts it with `HERDR_APP_HOME` set (on WSL it adds
-`WSLENV=HERDR_APP_HOME`, the only way a Win32 child sees that variable) and
-prints the launched executable, app home, and switch shortcut; without it,
-`sync.sh` prints the PowerShell to run by hand. It cannot be combined with
-`--main`. Switch the dev window with `Ctrl+Shift+L` → `herdr-ade`.
+`--launch` (which requires `--dev`) starts it with `HERDR_APP_HOME` set (on WSL
+it adds `WSLENV=HERDR_APP_HOME`, the only way a Win32 child sees that variable)
+and prints the launched executable, app home, and switch shortcut; without
+`--launch`, `sync.sh --dev` prints the PowerShell to run by hand. Switch the dev
+window with `Ctrl+Shift+L` → `herdr-ade`.
 
 **What is *not* separate: herdr-core.** Both windows attach to the same core, so
 they show the same spaces and terminals (`HERDR_APP_HOME` picks a window's
@@ -57,9 +57,37 @@ Once the dev window opens:
 Get-ChildItem $env:HERDR_APP_HOME -Filter '*.error' -Recurse
 ```
 
-`herdr-app check` loads a mod once and flags stranded async tasks, which catches
-most breakage before a restart. `Ctrl+Alt+Shift+Escape` is the escape hatch: it
-brings back the `main` layout and sets a broken `keys.json` aside.
+## What Herdr gives you
+
+There is no `herdr-app dev` command — `herdr-app dev` answers *unknown argument*.
+But mod and layout development is a default feature of the stock app:
+
+| Command | Does |
+|---|---|
+| *save* | **Save to reload.** A saved change under the app home's `mods/` reloads in the window; a broken save keeps the old version running and reports the error. |
+| `herdr-app check <mod dir>` | loads the mod, builds it and materializes its eager elements in a hidden window; exits nonzero with the exact error, and validates link rules and `handleLink`. `--print-spec` also dumps the element tree it built. |
+| `herdr-app status` | current layout, focus, overlays, zoom, and file/mod errors. |
+| `herdr-app shot /tmp/mod.png` | saves the window frame — the only visual check that counts. |
+| `herdr-app commands` | every command with its arguments (`layout.*`, `mod.*`, …). |
+| `mod.clone` / `layout.clone` | copy a shipped mod or layout before editing it; shipped ones belong to Herdr. |
+| `layout.set` / `toggle` / `show` / `hide` / `resize` / `select` / `reset` | live layout surgery; `reset` keeps the old file aside. |
+
+`check` only covers load and eager materialization — not layout, paint, deferred
+slots, nested view renders, later interaction or async state. So the loop is
+`check` → sync → look at `shot` → confirm in the window.
+
+Two files are generated, so they are never part of this repo: Herdr rewrites
+`$HERDR_APP_HOME/AGENTS.md` (1300 lines on settings, layouts, commands and the
+`herdr` module) and the `.d.ts` files beside it on every start. Do not edit them;
+`sync.sh` skips `*.d.ts` for the same reason.
+
+**Two files named `AGENTS.md`:** the one at this repo's root holds the rules for
+working on *this* checkout; `$HERDR_APP_HOME/AGENTS.md` is Herdr's installed guide
+to *its own* APIs. Read that one before writing a timer, a `watchFolder`, or a
+layout block.
+
+`Ctrl+Alt+Shift+Escape` is the escape hatch: it brings back the `main` layout and
+sets a broken `keys.json` aside.
 
 ## Verify before every commit
 
@@ -86,3 +114,9 @@ scripts/sync.sh            deploy to a detached or primary app home
 tests/                     node --test suites + the panel harness, Python sync tests
 plans/                     planning notes and per-commit reviews (historical)
 ```
+
+`mods/` here is **only** the ADE's own mods. The app home additionally holds
+Herdr's shipped mods (`workspace-chrome`, `menu`, `new-menu`, `pane`, `tabs`,
+`worktree`, `workspace-status`, …), which are neither in this repo nor synced.
+They matter: the layout mounts `workspace-chrome` as its brand block and the shell
+mods load 10 of its SVGs — see [`architecture.md`](architecture.md).

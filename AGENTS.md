@@ -6,6 +6,17 @@ multi-part ES module that provides the IDE (right panel `files`/`scm`/`search`,
 editor, main-panel `diff`, `review`, `finder`, `fileMenu`, `link.js`, and the 0 px
 `host`).
 
+Two things about the mod set that bite:
+
+- Only 6 of the 13 shell mods are drawn by the layout; the other 7
+  (`my-menu`, `my-new-menu`, `my-worktree`, `new-project`, `new-worktree`,
+  `open-vscode`, `project-settings`) open as overlays or popups. A change there
+  shows up only when you trigger it — see the tables in
+  [`docs/architecture.md`](docs/architecture.md).
+- The shell mods load their icons from **`mods/workspace-chrome/`**, which is a
+  stock Herdr mod and is not in this repo. Do not "fix" those paths or copy the
+  icons in; the IDE mod's own icons live in `mods/herdr-ade/icons/`.
+
 ## Documentation map
 
 | Page | Read it when |
@@ -18,6 +29,11 @@ editor, main-panel `diff`, `review`, `finder`, `fileMenu`, `link.js`, and the 0 
 | [`docs/testing.md`](docs/testing.md) | you add a panel, a test, or run the smoke test |
 | [`docs/release.md`](docs/release.md) | you run `sync.sh` or promote a build |
 | `plans/` | history only: planning notes and per-commit reviews. Do not edit or reorganize. |
+
+`$HERDR_APP_HOME/AGENTS.md` is a **different file**: Herdr's own installed guide to
+its APIs, rewritten by the app on every start. Read it for timers, `watchFolder`,
+layout blocks and the `herdr` module; never edit it. This file holds the rules for
+this checkout.
 
 ## Hard rules (short form — the *why* is in `docs/`)
 
@@ -68,5 +84,6 @@ python3 -c 'import json, glob; [json.load(open(f)) for f in glob.glob("**/*.json
 ```
 
 Develop in this repo and sync to the detached app home
-(`./scripts/sync.sh --launch`, never `--main` during development). Passing tests
-does not replace the live smoke test in [`docs/testing.md`](docs/testing.md).
+(`./scripts/sync.sh --dev --launch`; omit `--dev` only when promoting to the
+primary config). Passing tests does not replace the live smoke test in
+[`docs/testing.md`](docs/testing.md).

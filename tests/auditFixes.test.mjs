@@ -427,3 +427,109 @@ test("my-tabs drag-to-reorder survives capture-phase on_window_mouse_up", async 
   assert.equal(view.pressed, null);
   assert.deepEqual(runs, []);
 });
+
+test("better-sidebar renders Orca-style unified bordered hover/active cards for spaces and agents", async () => {
+  const { withAlpha } = await loadPanel("../mods/better-sidebar/views/ui.js?orca=1", {});
+  assert.equal(withAlpha("#fff", "24"), "#ffffff24");
+  assert.equal(withAlpha("#fafafa", "33"), "#fafafa33");
+  assert.equal(withAlpha("#ffffff1a", "24"), "#ffffff24");
+
+  const spaceList = [
+    { id: "s1", name: "herdr-ade", active: true, folder: "/repo", tabs: [{ id: "t1", name: "Antigravity" }] },
+    { id: "s2", name: "other", active: false, folder: "/repo2", tabs: [] },
+  ];
+  const agentList = [
+    { address: "t1", space: "s1", tab: "t1", pane: "p1", status: "idle", focused: true, program: { name: "Antigravity" } },
+  ];
+
+  const { Spaces, nodeOf: spNode } = await loadPanel("../mods/better-sidebar/views/spaces.js?orca=1", {
+    spaces: () => spaceList,
+    panes: () => [{ id: "p1", tab: "t1", cwd: "/repo" }],
+    agents: () => agentList,
+    terminals: () => [],
+  });
+  const cx = context();
+  const spacesView = new Spaces();
+  spacesView.init({}, cx);
+  const spNodes = walk(spNode, spacesView.render(cx));
+
+  const block1 = spNodes.find((x) => x.node.id === "space-block-s1")?.node;
+  const innerRow1 = spNodes.find((x) => x.node.id === "space-s1")?.node;
+  const row2 = spNodes.find((x) => x.node.id === "space-s2")?.node;
+  const inlineAgent = spNodes.find((x) => x.node.id === "sa-t1")?.node;
+
+  assert.ok(block1 && innerRow1 && row2 && inlineAgent, "expected unified space block, inner row, standalone row, and inline agent row");
+  assert.equal(block1.bg, "#333", "active space+agents card uses selected fill on the outer unified block");
+  assert.ok(block1.calls.some(([m]) => m === "border_1"), "unified card has 1px border");
+  assert.ok(block1.calls.some(([m, a]) => m === "border_color" && a[0] === "#ffffff24"), "active unified card uses subtle Orca outline");
+  assert.equal(innerRow1.bg, null, "inner space row must not draw a separate stacked background pill");
+  assert.ok(row2.calls.some(([m]) => m === "border_1"), "space without agents also uses the Orca bordered card");
+  assert.ok(row2.calls.some(([m, a]) => m === "border_color" && a[0] === "#00000000"), "idle card keeps transparent border to avoid layout shift");
+  assert.equal(inlineAgent.bg, "#ffffff0f", "focused inline agent uses soft translucent tint inside unified card");
+
+  const { Agents, nodeOf: agNode } = await loadPanel("../mods/better-sidebar/views/agents.js?orca=1", {
+    spaces: () => spaceList,
+    panes: () => [{ id: "p1", tab: "t1", cwd: "/repo" }],
+    agents: () => agentList,
+    terminals: () => [],
+  });
+  const agentsView = new Agents();
+  agentsView.init({}, cx);
+  const agNodes = walk(agNode, agentsView.render(cx));
+  const agRow = agNodes.find((x) => x.node.id === "ag-t1")?.node;
+  assert.ok(agRow, "expected standalone Agents panel row");
+  assert.ok(agRow.calls.some(([m]) => m === "border_1"), "Agents panel row uses Orca 1px bordered card");
+  assert.equal(agRow.bg, "#333", "focused Agents panel row uses selected card fill");
+});
+
+test("FileMenu and reveal open folders and select files in OS file explorer, including WSL on Windows", async () => {
+  const execCalls = [];
+  let platform = "windows";
+  const { FileMenu } = await loadPanel("../mods/herdr-ade/parts/fileMenu.js?reveal=1", {
+    window: () => ({ platform, active: true }),
+    exec: async (cmd, args, opts) => {
+      execCalls.push([cmd, args, opts]);
+      if (cmd === "wslpath") {
+        const win = `\\\\wsl.localhost\\Ubuntu${args[1].replace(/\//g, "\\")}`;
+        return { code: 0, stdout: `${win}\n`, stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+
+  // 1. WSL file on Windows shows "Reveal in File Explorer" and invokes explorer.exe /select, <uncPath>.
+  const fileMenu = new FileMenu();
+  fileMenu.init({ path: "/home/dev/repo/app.js", dir: false, root: "/home/dev/repo", on: "wsl", space: "s1" });
+  const fileItems = fileMenu.items();
+  const fileReveal = fileItems.find(([, label]) => label === "Reveal in File Explorer");
+  assert.ok(fileReveal, "WSL file menu on Windows must include Reveal in File Explorer");
+  assert.ok(fileItems.some(([, label]) => label === "Open in Default App"), "WSL file menu on Windows includes Open in Default App");
+  await fileReveal[2]();
+  assert.deepEqual(execCalls, [
+    ["wslpath", ["-w", "/home/dev/repo/app.js"], { on: "wsl", timeout: 5000 }],
+    ["explorer.exe", ["/select,", "\\\\wsl.localhost\\Ubuntu\\home\\dev\\repo\\app.js"], undefined],
+  ]);
+
+  // 2. WSL folder on Windows shows "Open in File Explorer" and invokes explorer.exe <uncPath>.
+  execCalls.length = 0;
+  const folderMenu = new FileMenu();
+  folderMenu.init({ path: "/home/dev/repo/src", dir: true, root: "/home/dev/repo", on: "wsl", space: "s1" });
+  const folderItems = folderMenu.items();
+  const folderReveal = folderItems.find(([, label]) => label === "Open in File Explorer");
+  assert.ok(folderReveal, "WSL folder menu on Windows must include Open in File Explorer");
+  await folderReveal[2]();
+  assert.deepEqual(execCalls, [
+    ["wslpath", ["-w", "/home/dev/repo/src"], { on: "wsl", timeout: 5000 }],
+    ["explorer.exe", ["\\\\wsl.localhost\\Ubuntu\\home\\dev\\repo\\src"], undefined],
+  ]);
+
+  // 3. Local macOS file reveals with `open -R <path>`.
+  execCalls.length = 0;
+  platform = "macos";
+  const macMenu = new FileMenu();
+  macMenu.init({ path: "/Users/dev/repo/app.js", dir: false, root: "/Users/dev/repo", on: null, space: "s1" });
+  const macReveal = macMenu.items().find(([, label]) => label === "Reveal in Finder");
+  assert.ok(macReveal, "macOS file menu includes Reveal in Finder");
+  await macReveal[2]();
+  assert.deepEqual(execCalls, [["open", ["-R", "/Users/dev/repo/app.js"], undefined]]);
+});

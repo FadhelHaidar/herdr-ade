@@ -28,7 +28,7 @@ would refuse to load, and an unbalanced brace in a JSON layout.
 | `i18n.test.mjs` | `en` and `zh` say the same things: no missing key, no duplicate, matching `{placeholders}` |
 | `platform.test.mjs` | a remote POSIX space keeps its own file ops on a Windows host; Windows creation quotes literal paths |
 | `auditFixes.test.mjs` | regression guards from the layout audit: scroll containers, runtime crash guards, host command dedup, editor ID uniqueness |
-| `test_sync.py` | `sync.sh` app-home selection, key merging, backups, and its refusal to touch the primary home |
+| `test_sync.py` | `sync.sh` primary/dev app-home selection, key merging, backups, `--dev` isolation, and `--launch` checks |
 
 ## The panel harness
 
@@ -62,9 +62,14 @@ space over a throwaway repo:
 ## When a mod fails to load
 
 ```powershell
-herdr-app check $env:HERDR_APP_HOME\mods\herdr-ade
+herdr-app check $env:HERDR_APP_HOME\mods\herdr-ade   # add --print-spec to see the tree
+herdr-app status                                    # layout, focus, overlays, mod errors
+herdr-app shot /tmp/mod.png                         # the visual check that counts
 Get-ChildItem $env:HERDR_APP_HOME -Filter '*.error' -Recurse
 ```
 
-`check` loads the mod once and reports stranded async tasks. `Ctrl+Alt+Shift+Escape`
-restores the `main` layout and sets a broken `keys.json` aside.
+`check` loads the mod, builds it and materializes its eager elements in a hidden
+window; it exits nonzero with the exact error. Remember that `init()` runs during a
+check, so a mod that spawns or writes needs `if (checking()) return;` — see
+[`runtime.md`](runtime.md). `Ctrl+Alt+Shift+Escape` restores the `main` layout and
+sets a broken `keys.json` aside.

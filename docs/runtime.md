@@ -41,15 +41,20 @@ for byte against Node. Keep every UTF-8/base64 encode and decode in that module 
 and keep the validation (encoded length `% 4 == 0`, trailing `={0,2}` padding) that
 makes a truncated remote read fail loudly instead of decoding garbage.
 
-## Guard infinite loops with `checking()`
+## `checking()`
 
-`herdr-app check` loads a mod once and then reports stranded async tasks. An
-endless `nextCommand()` loop therefore looks like a hang at check time even when
-it is correct at run time. Guard it:
+`herdr-app check` loads the mod for real. `init()` runs, shared state starts empty
+and stays in memory (your `shared.json` is untouched), and `exec`, `hc` and
+`writeTextFile` still execute — with a warning. `checking()` is true for the whole
+check and false in a live window, so guard both kinds of "only in a real window":
 
 ```js
-if (cx.spawn && !checking()) { /* loop */ }
+if (checking()) return;                     // side effects in init(): spawning, writing
+if (cx.spawn && !checking()) { /* loop */ }  // an endless nextCommand() loop
 ```
+
+Without the first, merely checking a mod starts agents and writes files. Without
+the second, a correct loop looks like a hang at check time.
 
 ## Windows host, WSL and SSH spaces
 

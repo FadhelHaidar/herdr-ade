@@ -2,7 +2,7 @@
 // new file / folder, rename and delete.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, theme, setShared, closeOverlay, openOverlay } from "herdr";
+import { props, theme, setShared, closeOverlay, openOverlay, window, notify } from "herdr";
 import { t } from "../lib/i18n.js";
 import { reveal } from "../lib/os.js";
 import { openFile, requestEditor, baseName } from "../lib/editor.js";
@@ -17,13 +17,21 @@ export class FileMenu {
   }
 
   items() {
-    const { path, dir, root, on, space } = this.p, local = !on;
+    const { path, dir, root, on, space } = this.p;
+    const platform = window()?.platform ?? "linux";
+    const canOpenLocal = !on || platform === "windows";
+    const revealLabel = platform === "windows"
+      ? t(dir ? "openInExplorer" : "revealInExplorer")
+      : platform === "macos"
+        ? t(dir ? "openInFinder" : "revealInFinder")
+        : t("reveal");
     const rel = path.startsWith(root + "/") ? path.slice(root.length + 1) : path;
     const folder = dir ? path : parentOf(path);
     const dialog = (part, extra = {}) => () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 220, props: { part, root, on, ...extra } });
     return [
       ...(!dir ? [["file", t("open"), (cx) => openFile(cx, { space, path, on, root })]] : []),
-      ...(local ? [["external-link", t("openDefault"), () => openDefault(path)], ["folder", t("reveal"), () => reveal(dir ? path : parentOf(path))]] : []),
+      ...(canOpenLocal && !dir ? [["external-link", t("openDefault"), () => openDefault(path, on)]] : []),
+      ...(canOpenLocal ? [["folder", revealLabel, () => reveal(path, { dir: Boolean(dir), on })]] : []),
       ["plus", t("newFile"), dialog("filePrompt", { mode: "file", folder })],
       ["folder", t("newFolder"), dialog("filePrompt", { mode: "folder", folder })],
       ["square-pen", t("rename"), dialog("filePrompt", { mode: "rename", path })],
@@ -40,7 +48,9 @@ export class FileMenu {
     this.busy = true;
     cx.notify();
     cx.spawn(async (cx) => {
-      try { await action(cx); } finally { closeOverlay(props().overlay); }
+      try { await action(cx); }
+      catch (e) { notify({ title: t("revealFailed", { error: String(e?.message ?? e) }), level: "error" }); }
+      finally { closeOverlay(props().overlay); }
     });
   }
 

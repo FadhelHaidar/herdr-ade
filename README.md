@@ -17,15 +17,17 @@ Building on it, testing it, or changing a mod? That lives in **[`docs/`](docs/in
 ## Install
 
 ```sh
-./scripts/sync.sh            # into ~/.config/herdr-app-dev (a second window)
-./scripts/sync.sh --main     # into your daily ~/.config/herdr-app
+./scripts/sync.sh            # install into your ~/.config/herdr-app
+./scripts/sync.sh --dev      # into ~/.config/herdr-app-dev (a second window)
 ```
 
-`sync.sh` copies `layouts/herdr-ade.json`, `themes/herdr-ade-*.json` and
-`mods/herdr-ade/`, and adds the `layout:herdr-ade` / `mod:herdr-ade` bindings to
-`keys.json` (backing it up first). Windows: launch with `HERDR_APP_HOME` set to
-the same folder; from WSL add `WSLENV=HERDR_APP_HOME` or the child process won't
-see it. Then switch with `Ctrl+Shift+L` → `herdr-ade`.
+`sync.sh` copies `mods/` (the 13 Orca shell mods and `herdr-ade`),
+`themes/herdr-ade-*.json` and `layouts/herdr-ade.json`, and adds the
+`layout:herdr-ade` / `mod:herdr-ade` bindings to `keys.json` (backing it up
+first). Then switch with `Ctrl+Shift+L` → `herdr-ade`. For `--dev`, launch
+the detached window with `--dev --launch` (or set `HERDR_APP_HOME` to the same
+folder; on Windows from WSL add `WSLENV=HERDR_APP_HOME` or the child process
+won't see it). Details in [`docs/release.md`](docs/release.md).
 
 `herdr-app check <app home>/mods/herdr-ade` reports what a bad edit broke before
 the window is restarted; `Ctrl+Alt+Shift+Escape` always brings back the `main`
@@ -150,7 +152,7 @@ and why it is the only write path in the codebase, is in
   away — the Explorer, Source Control and Diff views all read that one scan.
 - **Size caps.** 512 KiB per save, 5 MiB per image.
 - **Attribution:** the Orca shell and the IDE parts keep their notices in `NOTICE`
-  and `mods/herdr-ade/NOTICE`; keep those accurate when you add or remove files.
+  and `mods/herdr-ade/NOTICE`.
 
 ## Development
 
@@ -163,4 +165,4 @@ Everything about building, testing and shipping lives in [`docs/`](docs/index.md
 | [`docs/architecture.md`](docs/architecture.md) | mod map, layout geometry, the rules that keep it coherent |
 | [`docs/remote-files.md`](docs/remote-files.md) | the one write path, size caps, image decoding |
 | [`docs/testing.md`](docs/testing.md) | test suites, the panel harness, the live smoke checklist |
-| [`docs/release.md`](docs/release.md) | `sync.sh` app homes, promoting a dev build to `--main` |
+| [`docs/release.md`](docs/release.md) | `sync.sh` app homes, `--dev` testing, and promoting a dev build |

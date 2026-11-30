@@ -30,8 +30,23 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(run.returncode == 0, succeed, run.stdout + run.stderr)
         return run
 
-    def test_fresh_detached_deployment(self):
-        self.sync()
+    def test_default_installs_to_existing_primary(self):
+        run = self.sync(succeed=False)
+        self.assertIn("could not find the existing primary app home", run.stderr)
+        self.primary.mkdir(parents=True)
+        run = self.sync()
+        for name in ("layouts/herdr-ade.json", "layouts/herdr-ade.png", "mods/herdr-ade/main.js",
+                     "mods/herdr-ade/NOTICE", "mods/better-sidebar/main.js", "mods/my-tabs/main.js",
+                     "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json"):
+            self.assertEqual((self.primary / name).read_bytes(), (ROOT / name).read_bytes())
+        self.assertEqual(json.loads((self.primary / "keys.json").read_bytes()),
+                         json.loads((ROOT / "keys.json").read_bytes()))
+        self.assertIn("Ctrl+Shift+L", run.stdout)
+        self.assertNotIn("HERDR_APP_HOME", run.stdout)
+        self.assertFalse(self.dev.exists())
+
+    def test_fresh_detached_dev_deployment(self):
+        self.sync("--dev")
         for name in ("layouts/herdr-ade.json", "layouts/herdr-ade.png", "mods/herdr-ade/main.js",
                      "mods/herdr-ade/NOTICE", "mods/better-sidebar/main.js", "mods/my-tabs/main.js",
                      "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json"):
@@ -50,31 +65,31 @@ class SyncTest(unittest.TestCase):
         cached = self.dev / "mods/herdr-ade/.cache/recovery/draft.txt"
         cached.parent.mkdir(parents=True)
         cached.write_text("unsaved work")
-        self.sync(home=self.dev)
+        self.sync("--dev", home=self.dev)
         deployed = keys.read_bytes()
         merged = json.loads(deployed)
         for scope, bindings in old.items():
             for key, command in bindings.items():
                 self.assertEqual(merged[scope][key], command)
         self.assertEqual(merged["mod:herdr-ade"]["ctrl-s"], "herdr-ade.save")
-        self.sync()
+        self.sync("--dev")
         self.assertEqual(keys.read_bytes(), deployed)
         self.assertEqual(cached.read_text(), "unsaved work")
         self.assertEqual([p.read_bytes() for p in self.dev.glob("keys.json.bak-*")], [original])
 
-    def test_primary_requires_explicit_opt_in(self):
+    def test_dev_refuses_primary_and_default_ignores_herdr_app_home(self):
         self.primary.mkdir(parents=True)
-        run = self.sync(home=self.primary, succeed=False)
-        self.assertIn("without --main", run.stderr)
+        run = self.sync("--dev", home=self.primary, succeed=False)
+        self.assertIn("with --dev", run.stderr)
         self.assertEqual(list(self.primary.iterdir()), [])
-        self.sync("--main", home=self.dev)
+        self.sync(home=self.dev)
         self.assertTrue((self.primary / "mods/herdr-ade/main.js").exists())
         self.assertFalse(self.dev.exists())
 
     def test_malformed_keys_stops_before_installing(self):
         self.dev.mkdir(parents=True)
         (self.dev / "keys.json").write_text("{ ")
-        run = self.sync(succeed=False)
+        run = self.sync("--dev", succeed=False)
         self.assertIn("could not merge keys.json", run.stderr)
         self.assertEqual((self.dev / "keys.json").read_text(), "{ ")
         self.assertFalse((self.dev / "mods").exists())
@@ -84,14 +99,14 @@ class SyncTest(unittest.TestCase):
         target.mkdir(parents=True)
         self.dev.mkdir()
         (self.dev / "layouts").symlink_to(target, target_is_directory=True)
-        run = self.sync(succeed=False)
+        run = self.sync("--dev", succeed=False)
         self.assertIn("refusing to replace a symlink", run.stderr)
         self.assertEqual(list(target.iterdir()), [])
         self.assertFalse((self.dev / "mods").exists())
 
     def test_refuses_checkout_containment(self):
         for bad in (ROOT, ROOT / "nested-dev-home"):
-            run = self.sync(home=bad, succeed=False)
+            run = self.sync("--dev", home=bad, succeed=False)
             self.assertIn("outside the source checkout", run.stderr)
             self.assertFalse((ROOT / "nested-dev-home").exists())
 
@@ -101,20 +116,20 @@ class SyncTest(unittest.TestCase):
         link = Path(alias_dir.name) / "profile-link"
         link.symlink_to(self.user, target_is_directory=True)
         dev_via_link = link / ".config/herdr-app-dev"
-        self.sync(home=dev_via_link)
+        self.sync("--dev", home=dev_via_link)
         self.assertTrue((self.dev / "mods/herdr-ade/main.js").is_file())
 
-    def test_launch_refuses_main(self):
+    def test_launch_requires_dev(self):
         self.primary.mkdir(parents=True)
         stub = self.user / "app stub"
         marker = self.user / "ran.txt"
         stub.write_text('#!/bin/sh\necho ran > "$ADE_MARKER"\n')
         stub.chmod(0o755)
         env = {**self.env, "HERDR_APP_EXE": str(stub), "ADE_MARKER": str(marker)}
-        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--launch", "--main"], env=env,
+        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--launch"], env=env,
                              capture_output=True, text=True, timeout=20)
         self.assertNotEqual(run.returncode, 0)
-        self.assertIn("--launch cannot be used with --main", run.stderr)
+        self.assertIn("--launch requires --dev", run.stderr)
         self.assertFalse(marker.exists())
         self.assertEqual(list(self.primary.iterdir()), [])
 
@@ -126,7 +141,7 @@ class SyncTest(unittest.TestCase):
         stub.write_text('#!/bin/sh\nprintf "%s\\n%s\\n" "$HERDR_APP_HOME" "$WSLENV" > "$ADE_REPORT"\n')
         stub.chmod(0o755)
         env = {**self.env, "HERDR_APP_EXE": str(stub), "ADE_REPORT": str(report)}
-        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--launch"], env=env,
+        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--dev", "--launch"], env=env,
                              capture_output=True, text=True, timeout=20)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("Launched", run.stdout)
@@ -158,7 +173,7 @@ class SyncTest(unittest.TestCase):
                 (minimal / tool).symlink_to(found)
         env = {**self.env, "PATH": str(minimal)}
         env.pop("HERDR_APP_EXE", None)
-        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--launch"], env=env,
+        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--dev", "--launch"], env=env,
                              capture_output=True, text=True, timeout=20)
         self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("HERDR_APP_EXE", run.stderr)

@@ -15,12 +15,15 @@ import sys
 from tempfile import NamedTemporaryFile
 
 root = Path(sys.argv[1]).resolve()
-parser = argparse.ArgumentParser(prog="sync.sh", description="Deploy Herdr ADE to a detached app home.")
-parser.add_argument("--main", action="store_true", help="deploy to the primary Herdr app home instead")
-parser.add_argument("--launch", action="store_true", help="start the detached dev app home in its own window once synced")
+parser = argparse.ArgumentParser(
+    prog="sync.sh",
+    description="Install Herdr ADE into your primary Herdr app home (or a detached dev home with --dev).",
+)
+parser.add_argument("--dev", action="store_true", help="deploy to a detached dev app home instead of the primary app home")
+parser.add_argument("--launch", action="store_true", help="start the detached dev app home in its own window once synced (requires --dev)")
 args = parser.parse_args(sys.argv[2:])
-if args.main and args.launch:
-    parser.error("--launch cannot be used with --main; launch the primary app directly")
+if args.launch and not args.dev:
+    parser.error("--launch requires --dev; launch the primary app directly")
 wsl = "microsoft" in platform.release().lower() and bool(shutil.which("wslpath"))
 windows = wsl or os.name == "nt"
 exe = shutil.which("herdr-app.exe") if windows else None
@@ -47,11 +50,7 @@ elif wsl and exe:
         profile = install.parents[4]
 primary = profile / ".config" / "herdr-app" if profile else None
 
-if args.main:
-    if not primary or not primary.is_dir():
-        parser.error("could not find the existing primary app home; check USERPROFILE")
-    home = primary.resolve()
-else:
+if args.dev:
     override = os.environ.get("HERDR_APP_HOME")
     if not override and not primary:
         parser.error("set HERDR_APP_HOME to a detached directory or set USERPROFILE")
@@ -59,7 +58,11 @@ else:
     if any(part.lower() == "herdr-app" for part in home.parts) or (
         primary and (home == primary.resolve() or primary.resolve() in home.parents)
     ):
-        parser.error("refusing to write to the primary app home without --main")
+        parser.error("refusing to write to the primary app home with --dev; omit --dev to install there")
+else:
+    if not primary or not primary.is_dir():
+        parser.error("could not find the existing primary app home; check USERPROFILE")
+    home = primary.resolve()
 if home == root or root in home.parents:
     parser.error("app home must be outside the source checkout")
 
@@ -148,6 +151,8 @@ if args.launch:
     print(f"Launched {launch}")
     print(f"  HERDR_APP_HOME={inner['HERDR_APP_HOME']}")
     print("Switch that window to the ADE: Ctrl+Shift+L, then herdr-ade.")
+elif not args.dev:
+    print("Restart Herdr if needed, then switch to the ADE: Ctrl+Shift+L, then herdr-ade.")
 elif windows:
     psquote = lambda s: "'" + str(s).replace("'", "''") + "'"
     app = wslpath("-w", exe) if wsl and exe else (exe or "herdr-app.exe")

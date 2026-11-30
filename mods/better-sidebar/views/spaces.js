@@ -29,7 +29,7 @@ import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
 import { findRepoIcon, pickedIcon } from "../git/project-icons.js";
 import { loadSettings, duration } from "../settings.js";
 import { findNode } from "./find-node.js";
-import { TEXT, Icon, IconButton, Badge } from "./ui.js";
+import { TEXT, RADIUS, Icon, IconButton, Badge, cardSurface } from "./ui.js";
 import { HOVER_KEY, LIVE_KEY } from "./card.js";
 import { noteOf, openNote } from "./notes.js";
 import { SpaceAgents, inlineAgents, setInlineAgents } from "./space-agents.js";
@@ -1250,6 +1250,7 @@ export class Spaces {
 
   row({ w, i, g, tree }, t) {
     const detail = this.hasDetail(w, g);
+    const showAgents = inlineAgents() && !this.agentsHidden(w, g) && this.agents.has(w.id);
     const row = v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -1257,9 +1258,8 @@ export class Spaces {
       .h(rowHeight({ tree }) + (detail ? 20 : 0))
       .flex_none()
       .justify_center()
-      .rounded(8)
-      .when(w.active, (el) => el.bg(t.selected))
-      .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(!showAgents, (el) => cardSurface(el, t, w.active))
+      .when(showAgents, (el) => el.rounded(RADIUS.card))
       .when(this.pressed === w.id && this.over !== i, (el) => el.opacity(0.5))
       .on_mouse_down("right", () => this.menu(w))
       .child(this.rowTitle(w, g, tree, t))
@@ -1277,9 +1277,10 @@ export class Spaces {
       })
       .on_hover((hovered, cx) => this.hoverRow(w, g, hovered, cx))
       .child(this.withDragging(row, w, i));
-    if (!inlineAgents() || this.agentsHidden(w, g) || !this.agents.has(w.id)) return wrap;
+    if (!showAgents) return wrap;
+    // Unified Orca-style card enclosing both the space row and its inline agents.
     // Agents line up with the space's name: past the avatar, or past a worktree's branch icon.
-    return v_flex().id(`space-block-${w.id}`).flex_none().pb(2)
+    return cardSurface(v_flex().id(`space-block-${w.id}`).flex_none().pb(4), t, w.active)
       .child(wrap)
       .children(this.agents.rows(w.id, t, tree ? 52 : 35));
   }

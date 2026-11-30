@@ -20,7 +20,7 @@ import {
   checking,
 } from "herdr";
 import { findNode, hasSpacesView } from "./find-node.js";
-import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
+import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption, cardSurface } from "./ui.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
@@ -361,18 +361,20 @@ export class Agents {
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
     const on = k.address === shown;
-    return h_flex()
-      .id(`sub-${k.address}`)
-      .pl(39)
-      .pr(8)
-      .rounded(8)
-      .h(26)
-      .flex_none()
-      .gap(0)
-      .items_center()
-      .text_size(12.5)
-      .when(on, (el) => el.bg(t.raised))
-      .hover((s) => s.bg(t.hover))
+    return cardSurface(
+      h_flex()
+        .id(`sub-${k.address}`)
+        .pl(39)
+        .pr(8)
+        .h(26)
+        .flex_none()
+        .gap(0)
+        .items_center()
+        .text_size(12.5)
+        .cursor_pointer(),
+      t,
+      on,
+    )
       .on_click(() => this.peek(k.address))
       .children(
         s.lines.map((l) =>
@@ -646,17 +648,18 @@ export class Agents {
     const when = this.since(a);
     // An agent on another machine (`vps/t7`) says which.
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
-    return h_flex()
-      .id(`ag-${a.address}`)
-      .px(8)
-      .h(30)
-      .flex_none()
-      .rounded(8)
-      .items_center()
-      .gap(9)
-      .when(a.focused, (el) => el.bg(t.selected))
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover))
+    return cardSurface(
+      h_flex()
+        .id(`ag-${a.address}`)
+        .px(8)
+        .h(30)
+        .flex_none()
+        .items_center()
+        .gap(9)
+        .cursor_pointer(),
+      t,
+      a.focused,
+    )
       .on_hover((on, cx) => {
         const prev = this.hovered;
         if (on) this.hovered = a.address;
