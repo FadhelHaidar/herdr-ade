@@ -21,20 +21,23 @@ test("DrawerTabs switches between Files, Source Control, and Search in the right
   tabs.init({}, cx);
   const found = walk(nodeOf, tabs.render(cx));
   const ids = found.map((entry) => entry.node.id).filter(Boolean);
-  for (const id of ["drawer-tabs", "drawer-tab-files", "drawer-tab-scm", "drawer-tab-search", "drawer-close"]) {
+  for (const id of ["drawer-tabs", "drawer-tab-files", "drawer-tab-scm", "drawer-tab-search"]) {
     assert.ok(ids.includes(id), `missing ${id}`);
   }
-  assert.equal(found.find((entry) => entry.node.id === "drawer-tab-scm").node.bg, "#000", "active tab highlighted");
-  assert.equal(found.find((entry) => entry.node.id === "drawer-tab-files").node.bg, "#111");
+  const borderOf = (id) => found.find((entry) => entry.node.id === id).node.calls.find(([prop]) => prop === "border_color")?.[1]?.[0];
+  assert.equal(borderOf("drawer-tab-scm"), "#fff", "active tab underlined");
+  assert.equal(borderOf("drawer-tab-files"), "#00000000");
+  for (const id of ["drawer-tab-files", "drawer-tab-scm", "drawer-tab-search"]) {
+    assert.equal(found.find((entry) => entry.node.id === id).node.bg, null, `${id} has no pill fill`);
+  }
 
   found.find((entry) => entry.node.id === "drawer-tab-files").node.onClick({}, cx);
   found.find((entry) => entry.node.id === "drawer-tab-search").node.onClick({}, cx);
-  found.find((entry) => entry.node.id === "drawer-close").node.onClick({}, cx);
   assert.deepEqual(runCalls, [
     ["layout.show", { id: "panel" }],
     ["layout.select", { stack: "panel-body", child: "files" }],
     ["layout.show", { id: "panel" }],
     ["layout.select", { stack: "panel-body", child: "search" }],
-    ["layout.hide", { id: "panel" }],
   ]);
+  assert.ok(!ids.includes("drawer-close"), "no close button: the layout toggle hides the panel");
 });
