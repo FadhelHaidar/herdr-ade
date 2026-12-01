@@ -642,3 +642,23 @@ test("unified Diff prevents vertical trackpad scrolls from scrolling horizontall
   assert.equal(runWheel({ x: -24, y: 2 }), false, "horizontal trackpad scroll bubbles to outer horizontal container");
   assert.equal(runWheel({ x: 0, y: -24 }, true), false, "Shift+wheel bubbles for horizontal scrolling");
 });
+
+// The architecture page prints PARTS as a code block. It went stale once (10 of the 13 parts)
+// because nothing compared the two copies. This does.
+test("the architecture page's PARTS snippet matches the real export", async () => {
+  const repoRoot = join(import.meta.dirname, "..");
+  const doc = await readFile(join(repoRoot, "docs/architecture.md"), "utf8");
+  const main = await readFile(join(repoRoot, "mods/herdr-ade/main.js"), "utf8");
+  const partsOf = (src, pattern, label) => {
+    const block = src.match(pattern)?.[1];
+    assert.ok(block, `could not find ${label}`);
+    return [...block.matchAll(/(\w+)\s*:/g)].map(([, name]) => name);
+  };
+  const documented = partsOf(doc, /export const PARTS = \{([^}]*)\}/, "the PARTS snippet in docs/architecture.md");
+  const real = partsOf(main, /export const PARTS = \{([\s\S]*?)\n\};/, "the PARTS export in mods/herdr-ade/main.js");
+  assert.deepEqual(
+    documented,
+    real,
+    "docs/architecture.md must list every part in mods/herdr-ade/main.js, in the same order",
+  );
+});
