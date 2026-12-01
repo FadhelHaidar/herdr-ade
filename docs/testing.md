@@ -59,7 +59,7 @@ In the dev window (see [`index.md`](index.md)), on a temporary space over a temp
 ## Screenshots in the README
 
 The README shows two shots of the real window, both taken with `herdr-app shot` from the dev app home:
-the full window at the top (`layouts/herdr-ade.png`, which is also the layout switcher `preview`) and the Source Control drawer (`docs/images/source-control.png`).
+the full window at the top (`preview.png`, which is also the layout switcher `preview`) and the Source Control drawer (`docs/images/source-control.png`).
 Retake them after a visible change.
 `app.theme` cannot force the light theme, so both shots are dark (`atom-one-dark`).
 Then resize to 1600 px before you commit:

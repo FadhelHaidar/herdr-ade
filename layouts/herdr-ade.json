@@ -15,7 +15,7 @@
     12
   ],
   "terminal_menu": "my-menu",
-  "preview": "layouts/herdr-ade.png",
+  "preview": "preview.png",
   "children": [
     {
       "id": "body",

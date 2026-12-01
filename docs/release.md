@@ -24,7 +24,7 @@ See [`index.md`](index.md).
 
 - Each file below `mods/`, minus dotfiles, minus `*.d.ts`, minus `*.error`
 - `themes/herdr-ade-*.json` (dark and light)
-- `layouts/herdr-ade.json` and `layouts/herdr-ade.png`
+- `layouts/herdr-ade.json`, and `preview.png` (its layout switcher picture)
 - `keys.json`, merged (below)
 
 The app writes its own `AGENTS.md` guide and the `.d.ts` files into the home on each start.

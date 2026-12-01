@@ -34,8 +34,8 @@ class SyncTest(unittest.TestCase):
         names = ["layouts/herdr-ade.json", "mods/herdr-ade/main.js",
                  "mods/herdr-ade/NOTICE", "mods/better-sidebar/main.js", "mods/my-tabs/main.js",
                  "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json"]
-        if (ROOT / "layouts/herdr-ade.png").is_file():
-            names.append("layouts/herdr-ade.png")
+        if (ROOT / "preview.png").is_file():
+            names.append("preview.png")
         return names
 
     def test_default_installs_to_existing_primary(self):

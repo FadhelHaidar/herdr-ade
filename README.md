@@ -7,7 +7,7 @@ It adds main-panel Git diff and agent review.
 It adds terminal `Ctrl+Click` file links.
 It adds an editor that saves files on any machine.
 
-![The Herdr ADE window](layouts/herdr-ade.png)
+![The Herdr ADE window](preview.png)
 
 The IDE parts come from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9).
 See [`NOTICE`](NOTICE) and [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE).
