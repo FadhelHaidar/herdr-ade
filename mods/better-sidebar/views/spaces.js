@@ -1224,7 +1224,7 @@ export class Spaces {
     cx.notify();
   }
 
-  // The header's switch between agents in spaces and the Agents panel.
+  // The header's switch for agents in spaces: agents show under each space or nowhere.
   agentsSwitch(t) {
     const on = inlineAgents();
     return h_flex()
@@ -1239,9 +1239,9 @@ export class Spaces {
       .cursor_pointer()
       .when(on, (el) => el.bg(t.hover).text_color(t.foreground))
       .when(!on, (el) => el.text_color(t.dim))
-      .tooltip(on ? "Agents show in spaces · click for the Agents panel" : "Show agents in spaces")
+      .tooltip(on ? "Agents show in spaces" : "Show agents in spaces")
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(() => setInlineAgents(!on, findNode(layout(), "agents")))
+      .on_click(() => setInlineAgents(!on))
       .child(Icon("bot", 13))
       .child("Agents");
   }
@@ -1581,7 +1581,7 @@ export class Spaces {
     this.agents.refresh(this._spaces, this._panes);
     const rows = this.grouped(t, collapsed);
     this.scrollToActive(this._spaces.find((w) => w.active)?.id);
-    // agent.next / agent.prev follow this list's space order, Agents panel or not.
+    // agent.next / agent.prev follow this list's space order.
     const agentOrder = this.agents.order(this.navOrder());
     const agentOrderText = agentOrder.join(",");
     if (agentOrderText !== this.lastAgentOrder) {
@@ -1615,7 +1615,7 @@ export class Spaces {
             h_flex()
               .gap(2)
               .items_center()
-              // The Agents panel toggle lives in the footer, beside Settings.
+              // The agent count and the toggle for agents in spaces live in the footer.
               .when(!collapsed, (el) => el.child(this.agentsSwitch(t)))
               .when(!collapsed, (el) =>
                 el.child(

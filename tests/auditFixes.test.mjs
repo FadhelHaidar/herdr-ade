@@ -165,7 +165,7 @@ test("EditorPart gives split instances distinct IDs and defers handleRequest out
   assert.ok(scheduled > beforeSched, "handleRequest should be deferred via cx.timer.after(0, ...)");
 });
 
-test("Files, Review, Finder, Spaces, Agents, and ProjectSettings render native scroll + paired Scrollbar", async () => {
+test("Files, Review, Finder, Spaces, and ProjectSettings render native scroll + paired Scrollbar", async () => {
   const cx = context();
 
   const { Files, nodeOf: filesNode } = await loadPanel("../mods/herdr-ade/parts/files.js?scroll=1", {
@@ -201,15 +201,6 @@ test("Files, Review, Finder, Spaces, Agents, and ProjectSettings render native s
   const spNodes = walk(spNode, spacesView.render(cx));
   assert.ok(spNodes.some((x) => x.node.id === "spaces-list" && x.node.calls.some(([m]) => m === "overflow_y_scroll")));
   assert.ok(spNodes.some((x) => x.node.tag === "scrollbar" && x.node.id === "vertical:spaces-list"));
-
-  const { Agents, nodeOf: agNode } = await loadPanel("../mods/better-sidebar/views/agents.js?scroll=1", {
-    agents: () => [],
-  });
-  const agentsView = new Agents();
-  agentsView.init({}, cx);
-  const agNodes = walk(agNode, agentsView.render(cx));
-  assert.ok(agNodes.some((x) => x.node.id === "ag-list" && x.node.calls.some(([m]) => m === "overflow_y_scroll")));
-  assert.ok(agNodes.some((x) => x.node.tag === "scrollbar" && x.node.id === "vertical:ag-list"));
 
   const { default: ProjectSettings, nodeOf: psNode } = await loadPanel("../mods/project-settings/main.js?scroll=1", {
     props: () => ({ folder: "/repo", overlay: "ov1" }),
@@ -466,20 +457,6 @@ test("better-sidebar renders Orca-style unified bordered hover/active cards for 
   assert.ok(row2.calls.some(([m]) => m === "border_1"), "space without agents also uses the Orca bordered card");
   assert.ok(row2.calls.some(([m, a]) => m === "border_color" && a[0] === "#00000000"), "idle card keeps transparent border to avoid layout shift");
   assert.equal(inlineAgent.bg, "#ffffff0f", "focused inline agent uses soft translucent tint inside unified card");
-
-  const { Agents, nodeOf: agNode } = await loadPanel("../mods/better-sidebar/views/agents.js?orca=1", {
-    spaces: () => spaceList,
-    panes: () => [{ id: "p1", tab: "t1", cwd: "/repo" }],
-    agents: () => agentList,
-    terminals: () => [],
-  });
-  const agentsView = new Agents();
-  agentsView.init({}, cx);
-  const agNodes = walk(agNode, agentsView.render(cx));
-  const agRow = agNodes.find((x) => x.node.id === "ag-t1")?.node;
-  assert.ok(agRow, "expected standalone Agents panel row");
-  assert.ok(agRow.calls.some(([m]) => m === "border_1"), "Agents panel row uses Orca 1px bordered card");
-  assert.equal(agRow.bg, "#333", "focused Agents panel row uses selected card fill");
 });
 
 test("FileMenu and reveal open folders and select files in OS file explorer, including WSL on Windows", async () => {

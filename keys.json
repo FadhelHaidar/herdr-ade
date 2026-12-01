@@ -22,8 +22,6 @@
         "id": "panel"
       }
     },
-    "cmd-shift-a": "layout.toggle:agents",
-    "ctrl-shift-a": "layout.toggle:agents",
     "cmd-alt-]": "better-sidebar.next-space",
     "cmd-alt-[": "better-sidebar.prev-space",
     "ctrl-alt-]": "better-sidebar.next-space",

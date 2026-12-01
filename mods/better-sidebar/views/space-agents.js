@@ -266,10 +266,9 @@ export class SpaceAgents {
   }
 }
 
-// Turns agents in spaces on or off; the Agents panel shows when they're off.
-export function setInlineAgents(on, layoutNode) {
+// Turns agents in spaces on or off; the footer's count follows the same flag.
+export function setInlineAgents(on) {
   setShared(INLINE_KEY, on);
-  if (layoutNode) run(on ? "layout.hide" : "layout.show", { id: layoutNode.id });
 }
 
 // Spaces' ids, for counting everything (the footer).

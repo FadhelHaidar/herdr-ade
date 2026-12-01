@@ -20,10 +20,10 @@ import { Search } from "./parts/search.js";
 import { DrawerTabs } from "./parts/drawerTabs.js";
 
 // Invisible 0px host block kept mounted so global herdr-ade commands (Find,
-// Diff, Search, Agents), locale detection, and tab pruning keep working even
+// Diff, Search), locale detection, and tab pruning keep working even
 // when the right panel is hidden.
 class Host {
-  static COMMANDS = ["newTerminal", "focusSidebar", "find", "diff", "search", "agents"];
+  static COMMANDS = ["newTerminal", "focusSidebar", "find", "diff", "search"];
 
   init(_p, cx) {
     if (cx.spawn && !checking()) {
@@ -51,8 +51,6 @@ class Host {
       run("layout.show", { id: "panel" });
       run("layout.select", { stack: "panel-body", child: "search" });
       setShared("herdr-ade.command", { name: "search", nonce: `${Date.now()}:${++commandSeq}` });
-    } else if (name === "agents") {
-      run("layout.toggle", { id: "agents" });
     }
   }
 

@@ -61,21 +61,6 @@
                   "content": {
                     "mod": "better-sidebar"
                   }
-                },
-                {
-                  "id": "agents",
-                  "type": "block",
-                  "size": {
-                    "weight": 1
-                  },
-                  "min": 90,
-                  "hidden": true,
-                  "content": {
-                    "mod": "better-sidebar",
-                    "props": {
-                      "view": "agents"
-                    }
-                  }
                 }
               ]
             },

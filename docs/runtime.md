@@ -24,7 +24,7 @@ and how the panel receives `{ name, nonce }` on `shared("herdr-ade.command")`.
 
 A part that is not drawn never receives a request to act.
 Thus the layout keeps a 0 px `ade-host` block (`part: "host"`) mounted at all times.
-It makes the global `herdr-ade.*` commands (`newTerminal`, `focusSidebar`, `find`, `diff`, `search`, `agents`) operate while the right panel is hidden.
+It makes the global `herdr-ade.*` commands (`newTerminal`, `focusSidebar`, `find`, `diff`, `search`) operate while the right panel is hidden.
 
 Panel-owned commands cannot use that host alone:
 `TAB_COMMANDS` in `main.js` must show the `panel` block,

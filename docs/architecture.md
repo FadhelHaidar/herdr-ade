@@ -12,11 +12,11 @@ The remaining mods are never mounted as a layout block.
 A different mod opens them as an overlay or a popup.
 Thus an edit to one of them shows nothing until you open it.
 
-**Drawn by the layout** (`better-sidebar` shows four times, once per `props.view`):
+**Drawn by the layout** (`better-sidebar` shows three times, once per `props.view`):
 
 | Mod | Block | Function |
 |---|---|---|
-| `better-sidebar` | `spaces`, `agents`, `sidebar-footer`, `panel-toggle` | Shows machines, folders, projects, worktrees, inline agents, hover cards, notes, footer, and the right-panel toggle in the tab row |
+| `better-sidebar` | `spaces`, `sidebar-footer`, `panel-toggle` | Shows machines, folders, projects, worktrees, inline agents under their space, hover cards, notes, footer, and the right-panel toggle in the tab row |
 | `my-tabs` | `tabs` | Shows pill tab bar, window controls, dirty dots, unsaved-close confirmation, worktree-space close, and a sidebar toggle while the sidebar is hidden |
 | `my-pane` | pane `header` | Shows pane frames and headers: program icon, agent name, header actions |
 | `t3-actions` | `actions` (108 px) | Shows run button and its menu |
