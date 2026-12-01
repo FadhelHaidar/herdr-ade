@@ -136,37 +136,50 @@
             {
               "id": "work-body",
               "type": "row",
-              "padding": 8,
-              "gap": 8,
+              "divider": {
+                "width": 1,
+                "color": "border",
+                "hover": "accent"
+              },
               "children": [
                 {
-                  "id": "main",
-                  "type": "block",
-                  "content": {
-                    "tab": "active",
-                    "pane": {
-                      "header": {
-                        "content": {
-                          "mod": "my-pane"
-                        },
-                        "reveal": "always",
-                        "height": 30,
-                        "position": "top"
-                      },
-                      "background": "background",
-                      "border": {
-                        "width": 1,
-                        "color": "border"
-                      },
-                      "focus": {
-                        "width": 1,
-                        "color": "accent"
-                      },
-                      "radius": 10,
-                      "gap": 8,
-                      "lone": true
+                  "id": "main-frame",
+                  "type": "column",
+                  "padding": [
+                    8,
+                    8
+                  ],
+                  "children": [
+                    {
+                      "id": "main",
+                      "type": "block",
+                      "content": {
+                        "tab": "active",
+                        "pane": {
+                          "header": {
+                            "content": {
+                              "mod": "my-pane"
+                            },
+                            "reveal": "always",
+                            "height": 30,
+                            "position": "top"
+                          },
+                          "background": "background",
+                          "border": {
+                            "width": 1,
+                            "color": "border"
+                          },
+                          "focus": {
+                            "width": 1,
+                            "color": "accent"
+                          },
+                          "radius": 10,
+                          "gap": 8,
+                          "lone": true
+                        }
+                      }
                     }
-                  }
+                  ]
                 },
                 {
                   "id": "panel",
@@ -182,7 +195,7 @@
                       "id": "drawer-header",
                       "type": "block",
                       "size": {
-                        "px": 36
+                        "px": 42
                       },
                       "content": {
                         "mod": "herdr-ade",

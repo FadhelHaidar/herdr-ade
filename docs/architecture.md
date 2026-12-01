@@ -125,9 +125,9 @@ body
 ├─ sidebar (268 px) → brand 46 px, spaces, agents, footer 69 px
 └─ work
    ├─ tabs-row (42 px) → tabs, actions 108 px, panel-toggle 36 px
-   └─ work-body
-      ├─ main
-      └─ panel (368 px) → drawer-header 36 px, stack panel-body { files, scm, search }
+   └─ work-body (divider 1 px)
+      ├─ main-frame (padding 8) → main (pane frame: radius 10, border, focus ring)
+      └─ panel (368 px, flush to the window edge) → drawer-header 42 px, stack panel-body { files, scm, search }
 status-row (28 px) → status-commands, live-ports 64 px, status 120 px
 ade-host (0 px)    → part "host", always mounted
 ```
