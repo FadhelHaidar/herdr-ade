@@ -20,6 +20,10 @@ This is how `live-ports` sends its scan to `my-status`,
 how `project-settings` reaches `better-sidebar` and `new-worktree`,
 and how the panel receives `{ name, nonce }` on `shared("herdr-ade.command")`.
 
+An overlay mod copy also gets `View.close()` when the host closes its overlay
+(Esc, a press beside it, `closeOverlay`), which `herdr.d.ts` does not say. A mod
+that opens its own popup uses it to forget the popup: see `mods/live-ports/main.js`.
+
 ## A Hidden Part Receives No `nextCommand()`
 
 A part that is not drawn never receives a request to act.

@@ -6,6 +6,8 @@ import { spaces, panes, machines, theme, run, props, exec, shared, setShared, se
 import { scanPorts, portUrl, SHARED_KEY } from "./scan.js";
 
 const SCAN_MS = 4000;
+// The open popup's overlay id, so the button closes it instead of opening a second copy.
+const OPEN_KEY = "live-ports.popup";
 // Fixed row heights let the bar place the popup exactly above its button.
 const SIZE = { width: 380, head: 40, group: 34, row: 54, empty: 44, max: 440 };
 const icon = (name, size = 13) => svg(`mods/live-ports/${name}.svg`).size(size).flex_none();
@@ -29,13 +31,15 @@ export default class LivePorts extends View {
     this.showExternal = false;
     this.lastJson = null;
     if (this.popup || checking()) return;
+    // Forget a popup the last session left in shared state: its id may name another overlay by now.
+    setShared(OPEN_KEY, null);
     this.scan(cx);
     cx.timer.every(SCAN_MS, (cx) => {
       const w = window();
       if (w?.active && w?.visible !== false) this.scan(cx);
     });
-    // "live-ports.open" in keys.json opens the popup over the button.
-    if (cx.spawn) cx.spawn(async () => { for (;;) if ((await nextCommand()) === "open") this.open(); });
+    // "live-ports.open" in keys.json toggles the popup over the button.
+    if (cx.spawn) cx.spawn(async () => { for (;;) if ((await nextCommand()) === "open") this.toggle(); });
   }
 
   scan(cx) {
@@ -73,10 +77,25 @@ export default class LivePorts extends View {
         .cursor_pointer().hover((s) => s.bg(t.hover))
         .tooltip(`${count} workspace · ${d.external.length} external ports`)
         .on_mouse_move((e) => { this.anchor = e.bounds; })
-        .on_mouse_down("left", (e) => { this.anchor = e.bounds ?? this.anchor; })
-        .on_click(() => this.open())
+        .on_mouse_down("left", (e) => { this.anchor = e.bounds ?? this.anchor; this.pressedAt = Date.now(); })
+        .on_click(() => this.toggle())
         .child(icon("plug"))
         .child(String(count)));
+  }
+
+  // A popup stays until something closes it, so the button both opens and closes it.
+  toggle() {
+    // The press of this same click, when the button got one: compared to the dismissal below,
+    // so a click held past any fixed window still counts. A key command has none.
+    const pressedAt = this.pressedAt ?? 0;
+    this.pressedAt = 0;
+    const open = shared(OPEN_KEY);
+    if (open) setShared(OPEN_KEY, null);
+    // The host dismissed the popup during this very press, and its release lands here too:
+    // don't put it back.
+    if (pressedAt && open?.closedAt >= pressedAt) return;
+    if (!open?.id) return this.open();
+    closeOverlay(open.id);
   }
 
   // Bottom edge 6px above the button, right edges aligned.
@@ -86,7 +105,13 @@ export default class LivePorts extends View {
     const v = this.viewport;
     const b = this.anchor ?? (v && { x: v.width - 40, y: v.height - 24, width: 32, height: 20 });
     const at = b ? { x: Math.max(8, b.x + b.width - SIZE.width * zoom), y: Math.max(8, b.y - height * zoom - 6) } : "pointer";
-    openOverlay({ mod: "live-ports", kind: "popup", at, props: { view: "popup", height }, width: SIZE.width, height });
+    const id = openOverlay({ mod: "live-ports", kind: "popup", at, props: { view: "popup", height }, width: SIZE.width, height });
+    setShared(OPEN_KEY, { id });
+  }
+
+  // The host closed the popup (Esc, a press beside it, a picked space): the button forgets it.
+  close() {
+    if (this.popup) setShared(OPEN_KEY, { closedAt: Date.now() });
   }
 
   renderPopup(cx) {
