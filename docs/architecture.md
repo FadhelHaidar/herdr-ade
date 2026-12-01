@@ -7,7 +7,8 @@ and the single **`herdr-ade`** mod fills it with the IDE (right panel, editor, d
 ## The Shell: 13 Orca Mods
 
 Only six of the thirteen mods are drawn by the layout.
-The remaining mods are never in `layouts/herdr-ade.json`.
+The remaining mods are never mounted as a layout block.
+`layouts/herdr-ade.json` names one of them, `my-menu`, only as its `terminal_menu`.
 A different mod opens them as an overlay or a popup.
 Thus an edit to one of them shows nothing until you open it.
 
@@ -16,7 +17,7 @@ Thus an edit to one of them shows nothing until you open it.
 | Mod | Block | Function |
 |---|---|---|
 | `better-sidebar` | `spaces`, `agents`, `sidebar-footer`, `panel-toggle` | Shows machines, folders, projects, worktrees, inline agents, hover cards, notes, footer, and the right-panel toggle in the tab row |
-| `my-tabs` | `tabs` | Shows pill tab bar, window controls, dirty dots, unsaved-close confirmation, worktree-space close |
+| `my-tabs` | `tabs` | Shows pill tab bar, window controls, dirty dots, unsaved-close confirmation, worktree-space close, and a sidebar toggle while the sidebar is hidden |
 | `my-pane` | pane `header` | Shows pane frames and headers: program icon, agent name, header actions |
 | `t3-actions` | `actions` (108 px) | Shows run button and its menu |
 | `my-status` | `status-commands`, `status` | Shows status bar: focused folder, branch, PR state |
@@ -77,9 +78,10 @@ Herdr cannot import across mod folders, so all parts are here.
 The layout selects one part with `props.part`.
 
 ```js
-export const PARTS = { host: Host, files: Files, scm: Scm, search: Search,
-                       editor: EditorPart, diff: Diff, review: Review,
-                       finder: Finder, fileMenu: FileMenu, drawerTabs: DrawerTabs }
+export const PARTS = { host: Host, diff: Diff, review: Review, editor: EditorPart,
+                       fileMenu: FileMenu, filePrompt: FilePrompt, fileDelete: FileDelete,
+                       unsaved: Unsaved, finder: Finder, files: Files, scm: Scm,
+                       search: Search, drawerTabs: DrawerTabs }
 ```
 
 | Part | Function |
@@ -143,6 +145,7 @@ It makes a backup of the existing file first.
 - **One scan.** Panels read `readStatus`, `readDiffStat` or `readChangesCached`.
   No panel starts its own `git status`.
   Call `invalidate(root, on)` after a change instead.
+  The poll is the backstop: Files and Source Control also scan at once after a CLI branch switch, a finished terminal command, a window refocus, or a local `watchFolder` event.
 - **Staged-only commit, and `--` always.** `commitStaged` commits the index and nothing else: no pathspec, no `add`, and an empty index causes an error.
   All paths go after `--`, and `createBranch`/`deleteBranch` reject names that start with `-`.
   Thus a file name is never read as a revision or an option.

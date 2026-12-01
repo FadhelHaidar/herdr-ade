@@ -22,7 +22,7 @@ and an unbalanced brace in a JSON layout.
 | `graph.test.mjs` | Tests the graph's log parsing, refs, and `assignLanes` against real checkouts: merges, a lane cap, a windowed history |
 | `repoCache.test.mjs` | Tests one `git status` per checkout, one scan at a time, faster while an agent works, none while the window is away |
 | `search.test.mjs` | Tests `rg --vimgrep` and `git grep` output, grouping, and which tool answers when `rg` is absent or refuses |
-| `panelHarness.mjs` + `scmPanel` / `searchPanel` / `drawerTabs` | Tests the panel element trees, headless |
+| `panelHarness.mjs` + `filesPanel` / `scmPanel` / `searchPanel` / `drawerTabs` | Tests the panel element trees, headless |
 | `mainDispatch.test.mjs` | Tests a key or palette entry for a hidden panel: `main.js` shows its tab and transfers the command |
 | `editor-link.test.mjs` | Tests `./path/to/file:12:3` parsing: diagnostics kept, remote paths kept, URLs and bare names rejected |
 | `images.test.mjs` | Tests base64 over `exec`, decode, cache write, and the metadata path for an image that is too large |

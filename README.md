@@ -46,7 +46,7 @@ It also moves a broken `keys.json` aside.
 | Area | Content |
 |---|---|
 | Left sidebar (268 px) | Orca `better-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (PR, issue, live ports), worktree notes, and a footer (`Ctrl+Shift+A` shows the Agents panel). |
-| Center workspace | Pill tab bar (`my-tabs`, with Windows window controls, editor dirty dots and unsaved-close confirmation) and run actions (`t3-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `my-pane` headers. Bottom status bar, 28 px (`my-status` and `live-ports`). |
+| Center workspace | Pill tab bar (`my-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`t3-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `my-pane` headers. Bottom status bar, 28 px (`my-status` and `live-ports`). |
 | Right panel (368 px) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 
 A 0 px command host is always mounted.
@@ -169,7 +169,7 @@ The box stops at 300 hits and tells you.
 Live agents and sub-agents show below each project and worktree.
 The Agents view (`Ctrl+Shift+A`) lists them for all spaces.
 Select changed lines in a diff and send review notes.
-The notes go to the agent that runs in that space (`hc send).
+The notes go to the agent that runs in that space (`hc send`).
 Thus review reaches the terminal that can act on it.
 
 ## Files on a Different Machine
@@ -199,6 +199,7 @@ It is the only write path in the code.
 - **No LSP.** The Herdr editor highlights and folds code, but it gives no completion or go-to-definition.
   Available functions: find in file, go to line, soft wrap, auto-save and terminal-link jump.
 - **One scan per checkout.** `git status` and `--numstat` run each 2.5 s while an agent works, each 10 s when no agent works, and never when the window is away.
+  A CLI branch switch, a finished terminal command, a window refocus or a local file change scans at once instead of waiting for the next tick.
   Explorer, Source Control and Diff views all read that one scan.
 - **Size limits.** 512 KiB per save, 5 MiB per image.
 - **Attribution:** The Orca shell and the IDE parts keep their notices in `NOTICE` and `mods/herdr-ade/NOTICE`.
