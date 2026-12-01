@@ -20,7 +20,7 @@ Thus an edit to one of them shows nothing until you open it.
 | `my-tabs` | `tabs` | Shows pill tab bar, window controls, dirty dots, unsaved-close confirmation, worktree-space close, and a sidebar toggle while the sidebar is hidden |
 | `my-pane` | pane `header` | Shows pane frames and headers: program icon, agent name, header actions |
 | `t3-actions` | `actions` (108 px) | Shows run button and its menu |
-| `my-status` | `status-commands`, `status` | Shows status bar: focused folder, branch, PR state |
+| `my-status` | `status-commands`, `status` | Shows status bar: focused folder, branch, palette hint |
 | `live-ports` | `live-ports` (64 px) | Shows port button and the popup list it opens |
 
 **Opened on demand, never in the layout:**

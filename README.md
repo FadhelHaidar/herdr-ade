@@ -45,7 +45,7 @@ It also moves a broken `keys.json` aside.
 
 | Area | Content |
 |---|---|
-| Left sidebar (268 px) | Orca `better-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (PR, issue, live ports), worktree notes, and a footer with the agent count. |
+| Left sidebar (268 px) | Orca `better-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (note, live ports), worktree notes, and a footer with the agent count. |
 | Center workspace | Pill tab bar (`my-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`t3-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `my-pane` headers. Bottom status bar, 28 px (`my-status` and `live-ports`). |
 | Right panel (368 px) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 
@@ -200,6 +200,7 @@ It is the only write path in the code.
 - **One scan per checkout.** `git status` and `--numstat` run each 2.5 s while an agent works, each 10 s when no agent works, and never when the window is away.
   A CLI branch switch, a finished terminal command, a window refocus or a local file change scans at once instead of waiting for the next tick.
   Explorer, Source Control and Diff views all read that one scan.
+- **No PR or issue status.** The sidebar and status bar show branch, ahead/behind and ports, not GitHub PRs, checks or linked issues; no `gh` CLI is needed or run. Use `gh` in a terminal, or the GitHub page, when you want that.
 - **Size limits.** 512 KiB per save, 5 MiB per image.
 - **Attribution:** The Orca shell and the IDE parts keep their notices in `NOTICE` and `mods/herdr-ade/NOTICE`.
 

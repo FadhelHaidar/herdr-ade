@@ -67,6 +67,51 @@ Never assume `pbcopy`, `osascript`, `sysctl` or a local `sh`:
 - local Windows operations → `lib/powershell.js`
 - operations on the other machine → POSIX `sh` with positional argv (`"$1"`) through `{ on }`, never string interpolation into the script
 
+### Remote tools must work in a bare non-login shell
+
+**Why.** A mod's `exec(..., { on })` does not run in your terminal.
+The app asks herdr-core, and herdr-core runs it on the target machine as a plain `sh -c` —
+`wsl.exe -e sh -c` for a WSL machine, ssh command execution for an SSH machine.
+That shell is **non-login**: it reads nothing from `$HOME`.
+No `.profile`, no `.bashrc` (its interactivity guard returns early).
+So its PATH is only the system dirs (`/usr/local/bin`, `/usr/bin`, …).
+Anything your terminal finds only because `.profile` or `.bashrc` added a per-user dir —
+`~/.local/bin/gh`, `~/.cargo/bin`, nvm's node — is not on that PATH.
+`HOME` and `USER` are correct, so a tool's per-user config (`~/.config/gh/hosts.yml`) works fine;
+only finding the binary fails.
+
+**What happens if you ignore it.** `exec("gh", …)` rejects with
+`herdr.exec: cannot start gh: No such file or directory (os error 2)` —
+the same text as "gh not installed", although it is installed.
+A mod that shells out to a user-installed tool therefore sees a failure the user cannot explain,
+while `git` (`/usr/bin/git`) keeps working.
+A mod that catches it can hide the failure, which makes it harder still to find.
+Verified live: `hc exec --on wsl 'command -v gh'` → nothing, while `command -v git` → `/usr/bin/git`.
+
+**How to fix.** One-time setup **per machine**, not a mod change:
+install the tool system-wide, or link the existing user binary into a system PATH dir:
+
+```sh
+sudo ln -s "$HOME/.local/bin/gh" /usr/local/bin/gh
+```
+
+A symlink tracks gh's own updates; a copy goes stale.
+Do not solve it by exporting PATH in `.profile` (never read) or below `.bashrc`'s interactivity guard (never reached).
+
+**How to check** before writing an `exec` to a user-installed tool:
+
+```sh
+hc exec --on <machine> 'command -v <tool>'   # empty output = the app won't find it either
+```
+
+`hc run` obeys the same rule, and fails the same way: `hc run --bg --name helper ghost "…"` reports
+`cannot start "ghost": No such file or directory`, while `hc run --bg --name helper ~/.local/bin/ghost "…"` works.
+Herdr-core spawns from its own environment, not from yours; a login shell exporting PATH does not reach it.
+
+**Local checkouts** (`machine: null`) are different: no shell is involved.
+The app spawns the program directly with its own inherited environment,
+so on Windows a user-scope install on the user PATH works — no symlink needed there.
+
 **PowerShell curly quotes:**
 `lib/powershell.js` intentionally doubles ASCII `'` **and** typographic `‘’‚‛` inside single-quoted PowerShell literals, because PowerShell reads typographic quotes as string limits.
 Do not simplify it to `'` only.

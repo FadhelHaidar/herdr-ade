@@ -6,8 +6,7 @@ This mod is Better Sidebar 3.0.0 from [munza/herdr-mods](https://github.com/munz
 Modified files:
 
 - `main.js`: registers the `card` and `groups` views.
-- `views/spaces.js`: issue badges beside PR badges, both opening the issues mod's viewer;
-  a live-ports plug icon on the branch line; the hover card; repo-row hover buttons
+- `views/spaces.js`: the live-ports plug icon on the branch line; the hover card; repo-row hover buttons
   (fold worktrees, menu, new worktree); one section per machine (bold bar, green dot while connected, a
   rule between machines); folders (`views/groups.js`): any space or repo can be filed, by dragging
   it onto a folder header, beside a row in another folder, onto the take-out or new-folder targets
@@ -28,10 +27,15 @@ Modified files:
 - `views/agents.js`: the agents panel is removed; the file keeps the helpers the spaces list and the footer share (status mark, icon, labels, durations);
   a sub-agent kept as a pane shows only nested under its parent (not also
   as its own row), and clicking it focuses its pane instead of peeking.
-- `git/pr-status.js`: finds each checkout's issue (git-config link, PR closing references,
-  "Closes #N", or a branch number checked against GitHub) and carries it with the PRs.
 - `mod.json`: settings for this layout.
 
+Removed from the upstream mod: the GitHub PR and issue status (upstream's `git/pr-status.js`, the
+PR/issue badges, the hover card's PR and issue sections, and `pull_request_status`).
+It needed the `gh` CLI on every machine that hosts a checkout, which the app reaches through a plain
+non-login shell; where `gh` was installed per-user the badge could only report a failure.
+The sidebar and status bar now show branch, ahead/behind and ports only.
+
 Added files: `views/card.js`, `views/groups.js`, `views/space-agents.js`, `views/space-nav.js`, `git/project-icons.js`, and icons
-(`bot`, `moon`, `copy`, `ellipsis`, `external`, `folder`, `folder-plus`, `github`, `issue`, `issue-closed`,
-`panel-bottom`, `plug`). Removed: `mod.schema.json`, `icons/sliders.svg`.
+(`bot`, `moon`, `copy`, `ellipsis`, `external`, `folder`, `folder-plus`, `panel-bottom`, `plug`).
+Removed: `mod.schema.json`, `icons/sliders.svg`, and with the PR status `git/pr-status.js` and the icons
+`closed`, `draft`, `github`, `issue`, `issue-closed`, `merged`, `pull-request`.

@@ -1,4 +1,4 @@
-// The spaces list: the branch and PR status under each name, nested worktrees.
+// The spaces list: the branch under each name, nested worktrees.
 // Repository facts follow each space's first terminal.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
@@ -24,13 +24,12 @@ import {
   checking,
   settings,
 } from "herdr";
-import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
 import { findRepoIcon, pickedIcon } from "../git/project-icons.js";
 import { loadSettings, duration } from "../settings.js";
 import { findNode } from "./find-node.js";
 import { TEXT, RADIUS, Icon, IconButton, Badge, cardSurface } from "./ui.js";
-import { HOVER_KEY, LIVE_KEY } from "./card.js";
+import { HOVER_KEY } from "./card.js";
 import { noteOf, openNote } from "./notes.js";
 import { SpaceAgents, inlineAgents, setInlineAgents } from "./space-agents.js";
 import { ORDER_KEY } from "./space-nav.js";
@@ -51,7 +50,7 @@ const rowHeight = ({ tree }) => (tree ? 28 : 30);
 // occasionally to catch edits and commits made outside Herdr.
 const GIT_FALLBACK_MS = 15000;
 // Preferences a person may change in the installed mod.json under `settings`.
-const DEFAULT_SETTINGS = { git: { retry_after: "15s" }, pull_request_status: true };
+const DEFAULT_SETTINGS = { git: { retry_after: "15s" } };
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -77,11 +76,10 @@ export class Spaces {
   // ── Lifecycle and refresh scheduling ──────────────────────────────────────
 
   init(_props, cx) {
-    this.prObserver = new PRStatusObserver();
     this.settings = DEFAULT_SETTINGS;
     if (!checking()) this.applySettings(cx);
     // Repository caches are keyed by [machine, folder], so equal paths on
-    // different machines cannot share Git or PR state. null means not a repo.
+    // different machines cannot share Git state. null means not a repo.
     this.git = Object.create(null);
     this.checked = {}; // Checkout key -> last Git read time.
     this.unsure = new Set(); // Transient failures, eligible for retry.
@@ -191,18 +189,6 @@ export class Spaces {
     for (const id of [...this.shown]) if (!liveIds.has(id)) { this.shown.delete(id); delete this.born[id]; delete this.rowBounds[id]; }
     this.publishParents(sp, ps);
     this.publishOrder();
-    const places = sp.map((s) => {
-      const tabs = new Set((s.tabs ?? []).map((tab) => tab.id));
-      const folder = spaceFolder(s, ps);
-      return {
-        folder,
-        machine: s.machine,
-        branch:
-          ps.find((p) => tabs.has(p.tab) && p.cwd === folder)?.branch ??
-          this.git[prPlaceKey(s.machine, folder)]?.branch,
-      };
-    });
-    if (this.settings.pull_request_status) this.prObserver.refresh(places, cx);
     const due = this.due(now, sp, ps);
     this.pruneCheckoutCaches(sp, ps);
     if (due.size) this.refreshGit(due, cx);
@@ -1002,7 +988,7 @@ export class Spaces {
       .child(bar);
   }
 
-  // ── Branch and PR descriptions ───────────────────────────────────────────
+  // ── Branch descriptions ────────────────────────────────────────────────
 
   // The checkout's branch; null outside a repository.
   shownBranch(g) {
@@ -1010,94 +996,10 @@ export class Spaces {
     return g.branch === "(detached)" ? "detached" : (g.branch ?? "detached");
   }
 
-  // The branch and PR must describe the same checkout: the space's first
-  // terminal, matching Herdr's space naming and worktree grouping semantics.
-  checkoutStatus(w) {
-    if (this._statusCache?.has(w.id)) return this._statusCache.get(w.id);
-    const ps = this._panes ?? panes();
-    const folder = spaceFolder(w, ps);
-    const tabs = new Set((w.tabs ?? []).map((tab) => tab.id));
-    const branch =
-      ps.find((pane) => tabs.has(pane.tab) && pane.cwd === folder)?.branch ??
-      this.git[prPlaceKey(w.machine, folder)]?.branch;
-    const status = this.prObserver.entries.get(prPlaceKey(w.machine, folder));
-    const result = status?.branch === branch ? status : null;
-    this._statusCache?.set(w.id, result);
-    return result;
-  }
-
-  checkoutPRs(w) {
-    return this.checkoutStatus(w)?.prs ?? [];
-  }
-
-  // Click opens the issue or PR on GitHub.
-  // Presses stop here: the row selects (and drags) on mouse-up.
-  linkBadge(id, w, { repo, number, url, title, label, color, icon, compact }) {
-    return h_flex()
-      .id(id)
-      .gap(3)
-      .flex_none()
-      .items_center()
-      .cursor_pointer()
-      .text_color(color)
-      .tooltip(`${repo}#${number} · ${label}\n${title}\nClick to open on GitHub`)
-      .on_mouse_down("left", (_e, cx) => {
-        cx.stop_propagation();
-        this.pressed = null;
-        this.over = null;
-      })
-      .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_event, cx) => {
-        cx.stop_propagation();
-        if (url) cx.open_url(url);
-      })
-      .child(Icon(icon).size(13).flex_none())
-      .when(!compact, (el) => el.child(div().text_size(TEXT.caption).child(`#${number}`)));
-  }
-
-  issueBadge(w, t) {
-    const issue = this.checkoutStatus(w)?.issue;
-    if (!issue) return null;
-    const open = issue.state === "OPEN";
-    return this.linkBadge(`space-issue-${w.id}-${issue.repository}-${issue.number}`, w, {
-      repo: issue.repository, number: issue.number, pr: false, url: issue.url, title: issue.title,
-      label: open ? "Open issue" : "Closed issue", color: open ? t.ansi2 : t.ansi5, icon: open ? "issue" : "issue-closed",
-    });
-  }
-
-  prBadge(w, t, compact = false) {
-    const prs = this.checkoutPRs(w);
-    if (!prs.length) return null;
-    const badge = h_flex().gap(5).flex_none().items_center();
-    // Keep the sidebar width bounded when a branch targets several base repos.
-    for (const pr of prs.slice(0, 1)) {
-      const status = prAppearance(pr, t);
-      badge.child(this.linkBadge(`space-pr-${w.id}-${pr.repository}-${pr.number}`, w, {
-        repo: pr.repository, number: pr.number, pr: true, title: pr.title, label: status.label,
-        url: pr.url || `https://github.com/${pr.repository}/pull/${pr.number}`, color: status.color, icon: status.icon, compact,
-      }));
-    }
-    if (!compact && prs.length > 1)
-      badge.child(
-        div()
-          .text_size(TEXT.caption)
-          .text_color(t.dim)
-          .tooltip(
-            prs
-              .slice(1)
-              .map((pr) => `${pr.repository}#${pr.number} · ${pr.title}`)
-              .join("\n"),
-          )
-          .child(`+${prs.length - 1}`),
-      );
-    return badge;
-  }
-
   // Whether a row needs the line under its name.
   hasDetail(w, g) {
-    const status = this.checkoutStatus(w);
     const moved = w.active && (g?.ahead > 0 || g?.behind > 0);
-    return Boolean(this.shownBranch(g) || moved || status?.prs.length || status?.issue || status?.error || this.ports(w).length || this.foldedSummary(w, g) || this.sleeping(w) || noteOf(w));
+    return Boolean(this.shownBranch(g) || moved || this.ports(w).length || this.foldedSummary(w, g) || this.sleeping(w) || noteOf(w));
   }
 
   // Set by the hibernate mod while a space is asleep: { at, count }.
@@ -1110,9 +1012,8 @@ export class Spaces {
     return shared("live-ports")?.bySpace?.[w.id] ?? [];
   }
 
-  // Under the name: the branch on the left; ahead/behind and the PR on the right.
+  // Under the name: the branch on the left; ahead/behind and ports on the right.
   detailLine(w, g, t, tree) {
-    const status = this.checkoutStatus(w);
     const branch = this.shownBranch(g);
     const ports = this.ports(w);
     const note = noteOf(w);
@@ -1158,17 +1059,6 @@ export class Spaces {
             .text_color(t.muted)
             .tooltip(`${ports.length} live port${ports.length === 1 ? "" : "s"}: ${ports.map((p) => p.port).join(", ")}`)
             .child(Icon("plug", 13)),
-        ),
-      )
-      .when(Boolean(status?.issue), (el) => el.child(this.issueBadge(w, t)))
-      .when(Boolean(status?.prs.length), (el) => el.child(this.prBadge(w, t)))
-      .when(Boolean(status?.error), (el) =>
-        el.child(
-          div()
-            .flex_none()
-            .text_size(TEXT.caption)
-            .tooltip(`PR refresh failed: ${status.error}`)
-            .child(status.prs.length ? "· stale" : "PR unavailable"),
         ),
       )
       .when(Boolean(summary), (el) => el.child(summary))
@@ -1285,7 +1175,7 @@ export class Spaces {
       .children(this.agents.rows(w.id, t, tree ? 52 : 35));
   }
 
-  // ── Hover card: the row's PR, issue and ports (views/card.js) ────────────
+  // ── Hover card: the row's live ports and its note (views/card.js) ────────
 
   // Sync `this.card` if the Card overlay closed itself.
   syncCard() {
@@ -1329,33 +1219,14 @@ export class Spaces {
       this.syncCard();
       if (this.hoverToken !== token || this.pressed !== null || this.hovering !== w.id) return;
       this.openCard(w);
-      this.refreshHovered(w, cx);
     });
-  }
-
-  // A row the pointer rests on gets its PR, checks and issue fresh from GitHub (at most every
-  // 20s per checkout); the open card follows through shared LIVE_KEY.
-  refreshHovered(w, cx) {
-    if (!this.settings.pull_request_status) return;
-    const folder = spaceFolder(w, panes());
-    const started = this.prObserver.refreshNow({ folder, machine: w.machine ?? null }, cx, (entry, ok) => {
-      this.syncCard();
-      if (this.hovering !== w.id && this.card?.space !== w.id) return;
-      setShared(LIVE_KEY, { space: w.id, prs: (entry?.prs ?? []).map(({ body, ...pr }) => pr), issue: entry?.issue ?? null,
-        updated: entry?.updated ?? null, loading: false, failed: !ok });
-      // Found something a card can show for a row that had nothing: open it while still hovered.
-      if (this.hovering === w.id && !this.card) this.openCard(w);
-    });
-    if (started) setShared(LIVE_KEY, { space: w.id, loading: true, at: Date.now() });
   }
 
   openCard(w) {
     this.syncCard();
-    const status = this.checkoutStatus(w);
-    const prs = status?.prs ?? [], issue = status?.issue ?? null;
     const ports = shared("live-ports")?.bySpace?.[w.id] ?? [];
     const b = this.rowBounds[w.id];
-    if ((!prs.length && !issue && !ports.length && !noteOf(w)) || !b) return;
+    if ((!ports.length && !noteOf(w)) || !b) return;
     if (this.card?.space === w.id) return;
     this.closeCard();
     const h = shared(HOVER_KEY) ?? {};
@@ -1371,9 +1242,6 @@ export class Spaces {
         space: w.id,
         folder: spaceFolder(w, panes()),
         machine: w.machine ?? null,
-        prs: prs.map(({ body, ...pr }) => pr),
-        issue,
-        updated: status?.updated ?? null,
       },
     });
     this.card = { id, space: w.id };
@@ -1533,7 +1401,6 @@ export class Spaces {
   }
 
   compact({ w, i }, t) {
-    const badge = this.prBadge(w, t, true);
     return h_flex()
       .id(`space-${w.id}`)
       .h(26)
@@ -1548,8 +1415,7 @@ export class Spaces {
           .text_color(w.active ? t.foreground : t.muted)
           .child(String(i + 1)),
       )
-      .when(Boolean(badge), (el) => el.child(badge))
-      .when(!badge, (el) => el.child(div().text_color(tone(t, w.status)).child(glyph(w.status))));
+      .child(div().text_color(tone(t, w.status)).child(glyph(w.status)));
   }
 
   // Share avatar colors with Herdr's own space menus. Do this during data
@@ -1574,7 +1440,6 @@ export class Spaces {
     const t = theme();
     this._spaces = spaces();
     this._panes = panes();
-    this._statusCache = new Map();
     const zoom = Number(settings()?.zoom) || 1;
     const logicalWidth = this.width != null ? this.width / zoom : (findNode(layout(), "sidebar")?.size?.px ?? Infinity);
     const collapsed = logicalWidth < 160;
