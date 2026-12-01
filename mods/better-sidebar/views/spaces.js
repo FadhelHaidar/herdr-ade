@@ -1277,7 +1277,7 @@ export class Spaces {
       })
       .on_hover((hovered, cx) => this.hoverRow(w, g, hovered, cx))
       .child(this.withDragging(row, w, i));
-    if (!showAgents) return wrap;
+    if (!showAgents) return wrap.mb(4);
     // Unified Orca-style card enclosing both the space row and its inline agents.
     // Agents line up with the space's name: past the avatar, or past a worktree's branch icon.
     return cardSurface(v_flex().id(`space-block-${w.id}`).flex_none().mb(4).pb(4), t, w.active)
