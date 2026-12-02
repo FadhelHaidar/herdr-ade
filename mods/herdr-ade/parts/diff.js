@@ -183,7 +183,7 @@ export class Diff {
       catch (e) { this.error = t(failKey, { error: String(e?.message ?? e) }); }
       finally {
         this.busy = false;
-        if (this.root) invalidate(this.root, this.on);
+        if (this.root) invalidate(this.root, this.on, { refs: true });
         await this.reload(cx);
       }
     });

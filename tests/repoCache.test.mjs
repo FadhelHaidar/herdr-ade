@@ -256,7 +256,7 @@ test("a watcher-style invalidate does not force a graph re-read", posix, async (
   assert.equal(logs(), 1, "one watcher debounce does not run git log again");
 
   // A ref event asks for the graph explicitly and does re-read it.
-  invalidate(repo.root, "ssh-box", { graph: true });
+  invalidate(repo.root, "ssh-box", { refs: true });
   await readGraphCached(repo.root, "ssh-box");
   assert.equal(logs(), 2);
 });
@@ -279,7 +279,7 @@ test("the stat scan reuses the status it is handed", posix, async (t) => {
   assert.equal(revParseHeadCalls(calls), 1, "only the status read asks for HEAD");
 });
 
-test("ahead/behind is read once until an invalidation", posix, async (t) => {
+test("ahead/behind is read once until a ref changes", posix, async (t) => {
   const repo = await repository(t);
   const { calls } = useHost({ status: "idle" });
   invalidate();
@@ -295,7 +295,11 @@ test("ahead/behind is read once until an invalidation", posix, async (t) => {
 
   invalidate(repo.root, null);
   await readAheadBehind(repo.root, null);
-  assert.equal(upstreamCalls(), 2, "an invalidation asks again");
+  assert.equal(upstreamCalls(), 1, "a working-tree event keeps ahead/behind");
+
+  invalidate(repo.root, null, { refs: true });
+  await readAheadBehind(repo.root, null);
+  assert.equal(upstreamCalls(), 2, "a ref change asks again");
 });
 
 test("the graph stays cached until its own TTL, not the poll pace", posix, async (t) => {

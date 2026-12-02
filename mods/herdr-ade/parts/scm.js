@@ -105,11 +105,11 @@ export class Scm {
 
   // Invalidates the checkout's cache and refreshes now, or queues one fresh scan
   // if another scan is already in flight (common on WSL/SSH round trips).
-  // `graph` is only set when the event can have moved a ref: a branch switch, a
-  // finished command, a refocus, or a `.git` watch batch. A source edit keeps
-  // the graph until its own TTL expires.
-  invalidateAndRefresh(cx, { graph = false } = {}) {
-    if (this.root) invalidate(this.root, this.on, { graph });
+  // `refs` is only set when the event can have moved a ref: a branch switch, a
+  // finished command, a mutation, a refocus, or a `.git` watch batch. A source
+  // edit keeps the graph and ahead/behind until their own pace expires.
+  invalidateAndRefresh(cx, { refs = false } = {}) {
+    if (this.root) invalidate(this.root, this.on, { refs });
     else invalidate();
     if (this.busy || this.loading) {
       this.pendingRefresh = true;
@@ -135,7 +135,7 @@ export class Scm {
     const isPaused = paused();
     if (this.wasPaused && !isPaused) changed = true;
     this.wasPaused = isPaused;
-    if (changed) this.invalidateAndRefresh(cx, { graph: true });
+    if (changed) this.invalidateAndRefresh(cx, { refs: true });
   }
 
   watch(root, cx) {
@@ -156,9 +156,9 @@ export class Scm {
           this.watchDebounce?.cancel?.();
           this.watchDebounce = cx.timer.after(WATCH_DEBOUNCE_MS, (nextCx) => {
             this.watchDebounce = null;
-            const graph = this.watchGraph;
+            const refs = this.watchGraph;
             this.watchGraph = false;
-            if (this.context === context) this.invalidateAndRefresh(nextCx, { graph });
+            if (this.context === context) this.invalidateAndRefresh(nextCx, { refs });
           });
         }
       } catch {
@@ -265,7 +265,7 @@ export class Scm {
       catch (e) { if (contextKey() === context) this.note = String(e?.message ?? e); }
       finally {
         this.busy = false; this.loading = false; this.pendingRefresh = false;
-        if (this.root) invalidate(this.root, this.on, { graph: true });
+        if (this.root) invalidate(this.root, this.on, { refs: true });
         this.refresh(cx);
         cx.notify();
       }

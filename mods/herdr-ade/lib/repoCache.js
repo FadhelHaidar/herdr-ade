@@ -176,10 +176,10 @@ export function readAheadBehind(root, on = null) {
  * Marks one checkout's cached fields stale, or drops every checkout's cache
  * when `root` is left out. A stale field keeps its old value but is read again
  * on the next call; the other fields stay fresh. The graph is TTL-driven, so a
- * working-tree event leaves it alone unless the caller passes `{ graph: true }`
- * (a branch switch, a commit, or a `.git` change).
+ * working-tree event leaves the graph and ahead/behind alone unless the caller
+ * passes `{ refs: true }` (a branch switch, a commit, a fetch, a `.git` change).
  */
-export function invalidate(root, on = null, { graph = false } = {}) {
+export function invalidate(root, on = null, { refs = false } = {}) {
   if (root === undefined) {
     cache.clear();
     resetUntrackedLines();
@@ -189,7 +189,7 @@ export function invalidate(root, on = null, { graph = false } = {}) {
   const entry = cache.get(keyOf(root, on));
   if (!entry) return;
   for (const field of Object.keys(entry)) {
-    if (field === "graph" && !graph) continue;
+    if (!refs && (field === "graph" || field === "aheadBehind")) continue;
     markStale(entry, field);
   }
 }
