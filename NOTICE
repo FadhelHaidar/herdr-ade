@@ -8,6 +8,11 @@ Included Orca shell mods (Apache-2.0):
   (https://github.com/munza/herdr-mods), Copyright 2026 Tawsif Aqib, modified
   for herdr-orca and adapted for Windows/WSL clipboard and browser links.
   Its original NOTICE and LICENSE are kept in licenses/.
+  Its `git/project-icons.js` is not from Better Sidebar: it arrived with the
+  herdr-orca fork, which states at the top of that file that it was ported from
+  "the paddock" Herdr mod. That mod is not bundled here and its repository,
+  author and licence are not recorded, so no attribution beyond that line is
+  claimed for the file.
 - mods/t3-actions: t3-actions from JinJieBeWater/herdr-t3
   (https://github.com/JinJieBeWater/herdr-t3), Apache-2.0.
 - mods/my-menu, mods/my-new-menu, mods/my-pane, mods/my-status, mods/my-tabs,

@@ -419,7 +419,9 @@ export class Spaces {
       const [on] = JSON.parse(g.repo);
       cx.spawn(async (cx) => {
         const found = await findRepoIcon(repoRoot(g), on).then((v) => ({ v }), () => null);
-        this.iconAt[g.repo] = { t: Date.now(), failed: !found };
+        // A resolved `{ v: null }` and a rejection are both a miss: either way the retry
+        // delay must read the value, not the wrapper, so a miss retries in a minute.
+        this.iconAt[g.repo] = { t: Date.now(), failed: !found || !found.v };
         if (!found || (this.repoIcons[g.repo] ?? null) === found.v) return;
         if (found.v) this.repoIcons[g.repo] = found.v;
         else delete this.repoIcons[g.repo];

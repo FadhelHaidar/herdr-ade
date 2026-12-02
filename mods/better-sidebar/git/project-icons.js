@@ -135,16 +135,31 @@ const CANDIDATES = [
   "static/favicon.svg", "static/favicon.png", "docs/logo.svg", "docs/logo.png",
   "build/icon.png", "resources/icon.png", "favicon.svg", "favicon.png",
 ];
-const FIND = `cd "$1" 2>/dev/null || exit 0
-pick() { printf '%s\\n' "$1"; cksum < "$1" | cut -d' ' -f1; exit 0; }
+// A logo carries a colour of its own. An SVG that leans on the ambient colour — no
+// `fill` at all, or `fill="currentColor"` — paints black on the dark sidebar and
+// reads as no icon, so it is not a logo. Anything concrete counts: hex, rgb(), a
+// gradient `url(#…)`, a `stop-color`, or an embedded raster. Kept in step with the
+// check in `pick` below.
+const COLOURED_SVG = /#[0-9a-f]{3,8}|rgb\(|url\(|<image|stop-color=/i;
+// The repo's own logo: the candidate list above, then the shallowest match for a
+// logo-shaped name. Depth 3 is the deepest a real logo sits (`static/img/logo.png`);
+// past it the match is an icon library, a template set or another mod's glyphs,
+// which is how a fill-less `skills/…/templates/icons/icon.svg` became a blank tile.
+// Exported so a test can run it in a throwaway repository.
+export const FIND = `cd "$1" 2>/dev/null || exit 0
+pick() {
+  case "$1" in *.svg|*.SVG) grep -qiE '#[0-9a-f]{3,8}|rgb\\(|url\\(|<image|stop-color=' "$1" || return 0;; esac
+  printf '%s\\n' "$1"; cksum < "$1" | cut -d' ' -f1; exit 0
+}
 for f in ${CANDIDATES.join(" ")}; do [ -f "$f" ] && pick "$f"; done
-f=$(git ls-files 2>/dev/null | grep -v node_modules | grep -iE '(^|/)(logo|icon|favicon|app-icon|apple-touch-icon|logomark)\\.(svg|png|jpe?g|gif|webp)$' | awk -F/ '{print NF"\\t"$0}' | sort -n | head -1 | cut -f2-)
+f=$(git ls-files 2>/dev/null | grep -v node_modules | grep -iE '(^|/)(logo|icon|favicon|app-icon|apple-touch-icon|logomark)\\.(svg|png|jpe?g|gif|webp)$' | grep -viE '(^|/)(icons?|icon-sets?|templates?|fixtures?|__fixtures__|vendor|node_modules|third_party)(/|$)' | awk -F/ 'NF<=3 {print NF"\\t"$0}' | sort -n | head -1 | cut -f2-)
 [ -n "$f" ] && [ -f "$f" ] && pick "$f"; true`;
 
 async function findLocalWindowsIcon(root) {
   for (const rel of CANDIDATES) {
     const full = `${root}/${rel}`;
     if (!(await fileExists(full))) continue;
+    if (/\.svg$/i.test(rel) && !COLOURED_SVG.test(await fs.readFile(full, "utf8").catch(() => ""))) continue;
     const bytes = await fs.readFile(full).catch(() => null);
     if (bytes) return { file: rel, sum: `${bytes.length}-${hashBytes(bytes)}` };
   }
