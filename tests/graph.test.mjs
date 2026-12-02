@@ -144,3 +144,17 @@ test("graphLog reads a repository newest first, with the branch on the newest co
   const window = await graphLog(root, null, 2);
   assert.equal(window.length, 2, "the window is what was asked for");
 });
+
+test("an unborn branch is an empty graph, a broken repository is an error", async (t) => {
+  const { root } = await repository(t);
+  // A fresh repository has no HEAD commit: nothing to draw, and no error to show.
+  globalThis.adeGraphHost = { exec: (...args) => run(...args) };
+  const commits = await (await import("../mods/herdr-ade/lib/graph.js")).graphLog(root, null, 5);
+  assert.deepEqual(commits, []);
+});
+
+test("git log failing for any other reason reaches the panel", async () => {
+  globalThis.adeGraphHost = { exec: async () => ({ code: 128, stdout: "", stderr: "fatal: detected dubious ownership" }) };
+  const { graphLog } = await import("../mods/herdr-ade/lib/graph.js");
+  await assert.rejects(() => graphLog("/repo", null, 5), /dubious ownership/);
+});

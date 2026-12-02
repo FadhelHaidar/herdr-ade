@@ -15,8 +15,16 @@ const SEP = "\x1f";
 export async function graphLog(root, on = null, count = GRAPH_COUNT) {
   if (!root) return [];
   const r = await exec("git", [...READ, "log", `-${Math.max(1, count)}`, "--date-order", "--decorate=short",
-    `--pretty=format:%H${SEP}%h${SEP}%P${SEP}%an${SEP}%cr${SEP}%D${SEP}%s`], { cwd: root, on });
-  if (r.code !== 0) return [];
+    // %x1f, not a raw 0x1f byte: the command line stays printable, and a host
+    // that bridges argv (Windows to WSL) cannot eat the separator.
+    "--pretty=format:%H%x1f%h%x1f%P%x1f%an%x1f%cr%x1f%D%x1f%s"], { cwd: root, on });
+  // An unborn branch is the one empty answer: every other failure is a reason
+  // the panel has to show, not an empty graph that looks like a healthy repo.
+  if (r.code !== 0) {
+    const why = (r.stderr || r.stdout || "").trim();
+    if (/does not have any commits yet|unknown revision|bad revision/i.test(why)) return [];
+    throw new Error(why || `git log exited ${r.code}`);
+  }
   return r.stdout.split("\n").filter(Boolean).map(parseCommit);
 }
 

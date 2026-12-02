@@ -211,7 +211,7 @@ export class Scm {
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
-        let top = this.repoKnown ? this.root : null;
+        let top = this.repoKnown ? this.root : null, graphError = null;
         if (!this.repoKnown) {
           const repo = await repoOf(cwd, on).catch(() => null);
           if (contextKey() !== context) return;
@@ -227,13 +227,13 @@ export class Scm {
           statusTask,
           readAheadBehind(top, on).catch(() => ({ upstream: null, ahead: 0, behind: 0 })),
           readDiffStat(top, on, statusTask).catch(() => ({ add: 0, del: 0 })),
-          readGraphCached(top, on).catch(() => []),
+          readGraphCached(top, on).catch((e) => { graphError = String(e?.message ?? e); return []; }),
         ]);
         if (contextKey() !== context) return;
         this.staged = status.staged; this.unstaged = status.unstaged;
         this.untracked = status.untracked; this.conflicts = status.conflicts;
         this.hasHead = status.hasHead; this.limited = status.limited;
-        this.sync = sync; this.stats = stats; this.commits = assignLanes(log); this.error = null;
+        this.sync = sync; this.stats = stats; this.commits = assignLanes(log); this.graphError = graphError; this.error = null;
       } catch (e) { if (contextKey() === context) this.error = String(e?.message ?? e); }
       finally {
         this.loading = false;
@@ -426,6 +426,15 @@ export class Scm {
       .on_mouse_down("left", (e, cx) => this.startDrag(e, cx));
   }
 
+  // An unborn branch and a scan that failed both look empty from here; the
+  // repo, branch and machine, and git's own words, say which one it is.
+  emptyGraph(th) {
+    return div().p(10).gap(2)
+      .child(div().text_size(12).text_color(th.dim).child(t("noCommits")))
+      .child(div().text_size(11).text_color(th.dim).child(`${this.branch ?? "?"} · ${this.root ?? "?"} · ${this.on ?? "local"}`))
+      .when(Boolean(this.graphError), (row) => row.child(div().text_size(11).text_color(th.ansi1).child(this.graphError)));
+  }
+
   graphSection(th) {
     const header = h_flex().id("scm-graph-header").h(26).flex_none().px(10).gap(6).items_center().cursor_pointer()
       .hover((s) => s.bg(th.hover))
@@ -441,11 +450,7 @@ export class Scm {
       .child(div().flex_none().h(this.graphHeight).min_h(0).relative()
         .child(v_flex().id("scm-graph").absolute().inset_0().overflow_y_scroll().py(2)
           .children(this.commits.map((commit) => this.commitRow(commit, th)))
-          .when(!this.commits.length, (el) => el.child(div().p(10).gap(2)
-            .child(div().text_size(12).text_color(th.dim).child(t("noCommits")))
-            // An unborn branch and a scan that failed both look empty from here;
-            // the repo and branch say which one it is.
-            .child(div().text_size(11).text_color(th.dim).child(`${this.branch ?? "?"} · ${this.root ?? "?"}`)))))
+          .when(!this.commits.length, (el) => el.child(this.emptyGraph(th))))
         .child(Scrollbar.vertical("scm-graph").absolute().inset_0()));
   }
 
