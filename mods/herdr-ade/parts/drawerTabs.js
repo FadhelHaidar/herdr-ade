@@ -16,6 +16,13 @@ export class DrawerTabs {
     this.fallback = "scm";
   }
 
+  // The panel squeezes to 220 px in the layout; below ~250 there is no room for
+  // a label beside three icons, so the icons stay and the name moves to a tooltip.
+  narrow() {
+    const px = find(layout(), "panel")?.size?.px;
+    return Number.isFinite(px) && px < 250;
+  }
+
   active() {
     return find(layout(), "panel-body")?.active ?? this.fallback;
   }
@@ -29,7 +36,7 @@ export class DrawerTabs {
   render() {
     const th = theme();
     shared("herdr-ade.locale");
-    const current = this.active();
+    const current = this.active(), narrow = this.narrow();
     return h_flex().id("drawer-tabs").size_full().px(4).gap(2).items_stretch().bg(th.chrome)
       .children(MODES.map(([id, glyph, label]) => {
         const on = current === id;
@@ -39,7 +46,8 @@ export class DrawerTabs {
           .hover((s) => s.text_color(th.foreground))
           .on_click((_e, cx) => { this.select(id); cx.notify(); })
           .child(icon(glyph, 12).flex_none())
-          .child(div().truncate().text_size(11.5).child(t(label)));
+          .when(!narrow, (el) => el.child(div().truncate().text_size(11.5).child(t(label))))
+          .tooltip(t(label));
       }));
   }
 }

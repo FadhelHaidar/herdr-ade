@@ -41,3 +41,20 @@ test("DrawerTabs switches between Files, Source Control, and Search in the right
   ]);
   assert.ok(!ids.includes("drawer-close"), "no close button: the layout toggle hides the panel");
 });
+
+test("a squeezed panel keeps the icons and drops the labels", () => {
+  const cx = context();
+  const labels = (px) => {
+    layoutTree = {
+      id: "root",
+      children: [{ id: "panel", hidden: false, size: { px }, children: [{ id: "panel-body", active: "files" }] }],
+    };
+    const tabs = new DrawerTabs();
+    tabs.init({}, cx);
+    const found = walk(nodeOf, tabs.render(cx));
+    return found.find((entry) => entry.node.id === "drawer-tab-files").node.children.length;
+  };
+  assert.equal(labels(368), 2, "icon and label at the default width");
+  assert.equal(labels(250), 2, "the label still fits at the threshold");
+  assert.equal(labels(220), 1, "icons only when squeezed to the layout minimum");
+});
