@@ -123,10 +123,10 @@ Libraries (`lib/`) that are not a UI:
 
 ```
 body
-├─ sidebar (268 px) → brand 46 px, spaces, agents, footer 69 px
+├─ sidebar (268 px, divider 1 px, hover: accent) → brand 46 px, spaces, agents, footer 69 px
 └─ work
    ├─ tabs-row (42 px) → tabs, actions 108 px, panel-toggle 36 px
-   └─ work-body (divider 1 px)
+   └─ work-body (divider 1 px, hover: accent)
       ├─ main-frame → main (flush pane: no padding, no radius, no border, border-coloured focus ring)
       └─ panel (368 px, min 220, flush to the window edge) → drawer-header 42 px, stack panel-body { files, scm, search }
 status-row (28 px) → status-commands, live-ports 64 px, status 120 px

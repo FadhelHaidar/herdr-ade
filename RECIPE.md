@@ -8,7 +8,7 @@ An Agent Development Environment for Herdr: the spaces sidebar and pill tab bar 
 
 ```
 column root (titlebar: none, background: canvas)
-├─ row body
+├─ row body (divider 1 px, hover: accent)
 │  ├─ column sidebar (268 px, background: chrome)
 │  │  ├─ block brand (46 px, draggable) — Herdr logo, search and sidebar buttons
 │  │  ├─ block spaces (weight 1) — machines, folders, spaces, agents, footer
@@ -34,6 +34,7 @@ column root (titlebar: none, background: canvas)
 - The center pane is flush: no padding, no radius, no border; a 1 px `border`-coloured ring on focus matches every other outline, so focus never tints the editor. Inner gap 8.
 - Sidebar and tab row sit on `chrome` (`#0a0a0a`); the panel and editor on `background`; overlays on `popover` (`#262626`).
 - The panel is flush to the window edge; the 1 px `work-body` divider is the only line between the editor and the panel.
+- Both lines that touch the center pane — the `body` divider on its left edge and the `work-body` one on its right — turn `accent` on hover, so neither edge is the odd one out.
 
 ## How it behaves
 
