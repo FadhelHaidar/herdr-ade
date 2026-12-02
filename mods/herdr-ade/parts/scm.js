@@ -441,7 +441,11 @@ export class Scm {
       .child(div().flex_none().h(this.graphHeight).min_h(0).relative()
         .child(v_flex().id("scm-graph").absolute().inset_0().overflow_y_scroll().py(2)
           .children(this.commits.map((commit) => this.commitRow(commit, th)))
-          .when(!this.commits.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(t("noCommits")))))
+          .when(!this.commits.length, (el) => el.child(div().p(10).gap(2)
+            .child(div().text_size(12).text_color(th.dim).child(t("noCommits")))
+            // An unborn branch and a scan that failed both look empty from here;
+            // the repo and branch say which one it is.
+            .child(div().text_size(11).text_color(th.dim).child(`${this.branch ?? "?"} · ${this.root ?? "?"}`)))))
         .child(Scrollbar.vertical("scm-graph").absolute().inset_0()));
   }
 
