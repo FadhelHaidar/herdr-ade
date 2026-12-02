@@ -154,7 +154,9 @@ test("an unborn branch is an empty graph, a broken repository is an error", asyn
 });
 
 test("git log failing for any other reason reaches the panel", async () => {
-  globalThis.adeGraphHost = { exec: async () => ({ code: 128, stdout: "", stderr: "fatal: detected dubious ownership" }) };
+  globalThis.adeGraphHost = { exec: async (_cmd, args) => args.includes("log")
+    ? { code: 128, stdout: "", stderr: "fatal: detected dubious ownership" }
+    : { code: 0, stdout: "abc1234\n", stderr: "" } };
   const { graphLog } = await import("../mods/herdr-ade/lib/graph.js");
   await assert.rejects(() => graphLog("/repo", null, 5), /dubious ownership/);
 });

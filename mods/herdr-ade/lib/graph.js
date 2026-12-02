@@ -21,9 +21,11 @@ export async function graphLog(root, on = null, count = GRAPH_COUNT) {
   // An unborn branch is the one empty answer: every other failure is a reason
   // the panel has to show, not an empty graph that looks like a healthy repo.
   if (r.code !== 0) {
-    const why = (r.stderr || r.stdout || "").trim();
-    if (/does not have any commits yet|unknown revision|bad revision/i.test(why)) return [];
-    throw new Error(why || `git log exited ${r.code}`);
+    // An unborn branch is the one empty answer, and it is told apart by HEAD
+    // rather than by git's message, which a localized git translates.
+    const head = await exec("git", [...READ, "rev-parse", "--verify", "HEAD"], { cwd: root, on });
+    if (head.code !== 0) return [];
+    throw new Error((r.stderr || r.stdout || "").trim() || `git log exited ${r.code}`);
   }
   return r.stdout.split("\n").filter(Boolean).map(parseCommit);
 }
