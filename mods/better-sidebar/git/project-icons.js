@@ -127,39 +127,38 @@ async function githubAvatar(root, machine) {
 }
 
 const CANDIDATES = [
-  ".github/logo.svg", ".github/logo.png", "logo.svg", "logo.png", "icon.svg", "icon.png",
-  "assets/logo.svg", "assets/logo.png", "assets/icon.svg", "assets/icon.png",
-  "app/icon.svg", "app/icon.png", "src/app/icon.svg", "src/app/icon.png",
-  "public/logo.svg", "public/logo.png", "public/icon.svg", "public/icon.png",
-  "public/favicon.svg", "public/favicon.png", "public/apple-touch-icon.png",
-  "static/favicon.svg", "static/favicon.png", "docs/logo.svg", "docs/logo.png",
-  "build/icon.png", "resources/icon.png", "favicon.svg", "favicon.png",
+  ".github/logo.png", "logo.png", "icon.png",
+  "assets/logo.png", "assets/icon.png",
+  "app/icon.png", "src/app/icon.png",
+  "public/logo.png", "public/icon.png",
+  "public/favicon.png", "public/apple-touch-icon.png",
+  "static/favicon.png", "docs/logo.png",
+  "build/icon.png", "resources/icon.png", "favicon.png",
+  ".github/logo.jpg", "logo.jpg", "assets/logo.jpg", "public/logo.jpg",
+  ".github/logo.gif", "logo.gif", "assets/logo.gif", "public/logo.gif",
+  ".github/logo.webp", "logo.webp", "assets/logo.webp", "public/logo.webp",
 ];
-// A logo carries a colour of its own. An SVG that leans on the ambient colour — no
-// `fill` at all, or `fill="currentColor"` — paints black on the dark sidebar and
-// reads as no icon, so it is not a logo. Anything concrete counts: hex, rgb(), a
-// gradient `url(#…)`, a `stop-color`, or an embedded raster. Kept in step with the
-// check in `pick` below.
-const COLOURED_SVG = /#[0-9a-f]{3,8}|rgb\(|url\(|<image|stop-color=/i;
+// Rasters only. An SVG can be a logo, but it can also be a toolbar glyph or an icon
+// set's template: one with no `fill` of its own paints black on the dark sidebar and
+// reads as no icon at all, and `image()` has no way to report that it drew nothing.
+// A raster we copied ourselves either has pixels or was never picked, so the letter
+// tile is the only remaining fallback.
+const RASTER = "\\.(png|jpe?g|gif|webp)$";
 // The repo's own logo: the candidate list above, then the shallowest match for a
 // logo-shaped name. Depth 3 is the deepest a real logo sits (`static/img/logo.png`);
-// past it the match is an icon library, a template set or another mod's glyphs,
-// which is how a fill-less `skills/…/templates/icons/icon.svg` became a blank tile.
+// past it the match is an icon library, a template set or another mod's glyphs, which
+// is how a template `skills/…/templates/icons/icon.svg` became a blank tile.
 // Exported so a test can run it in a throwaway repository.
 export const FIND = `cd "$1" 2>/dev/null || exit 0
-pick() {
-  case "$1" in *.svg|*.SVG) grep -qiE '#[0-9a-f]{3,8}|rgb\\(|url\\(|<image|stop-color=' "$1" || return 0;; esac
-  printf '%s\\n' "$1"; cksum < "$1" | cut -d' ' -f1; exit 0
-}
+pick() { printf '%s\\n' "$1"; cksum < "$1" | cut -d' ' -f1; exit 0; }
 for f in ${CANDIDATES.join(" ")}; do [ -f "$f" ] && pick "$f"; done
-f=$(git ls-files 2>/dev/null | grep -v node_modules | grep -iE '(^|/)(logo|icon|favicon|app-icon|apple-touch-icon|logomark)\\.(svg|png|jpe?g|gif|webp)$' | grep -viE '(^|/)(icons?|icon-sets?|templates?|fixtures?|__fixtures__|vendor|node_modules|third_party)(/|$)' | awk -F/ 'NF<=3 {print NF"\\t"$0}' | sort -n | head -1 | cut -f2-)
+f=$(git ls-files 2>/dev/null | grep -v node_modules | grep -iE '(^|/)(logo|icon|favicon|app-icon|apple-touch-icon|logomark)${RASTER}' | grep -viE '(^|/)(icons?|icon-sets?|templates?|fixtures?|__fixtures__|vendor|node_modules|third_party)(/|$)' | awk -F/ 'NF<=3 {print NF"\\t"$0}' | sort -n | head -1 | cut -f2-)
 [ -n "$f" ] && [ -f "$f" ] && pick "$f"; true`;
 
 async function findLocalWindowsIcon(root) {
   for (const rel of CANDIDATES) {
     const full = `${root}/${rel}`;
     if (!(await fileExists(full))) continue;
-    if (/\.svg$/i.test(rel) && !COLOURED_SVG.test(await fs.readFile(full, "utf8").catch(() => ""))) continue;
     const bytes = await fs.readFile(full).catch(() => null);
     if (bytes) return { file: rel, sum: `${bytes.length}-${hashBytes(bytes)}` };
   }
@@ -202,4 +201,12 @@ async function repoFileIcon(root, machine) {
 export async function findRepoIcon(root, machine) {
   const avatar = await githubAvatar(root, machine).catch(() => null);
   return avatar ?? (await repoFileIcon(root, machine).catch(() => null));
+}
+
+/** Whether an icon `findRepoIcon` or `pickedIcon` named is still on disk, so the
+ *  sidebar never draws an `image()` that renders nothing and leaves an empty tile. */
+export async function iconOnDisk(rel) {
+  if (!rel || typeof rel !== "string") return false;
+  if (/^data:/i.test(rel)) return true;
+  return fileExists(`${appHome()}/${rel}`);
 }

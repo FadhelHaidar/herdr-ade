@@ -52,6 +52,9 @@ It also moves a broken `keys.json` aside.
 A 0 px command host is always mounted.
 Thus the global commands (`newTerminal`, `find`, `diff`, `search`, `focusSidebar`) operate even when the right panel is hidden.
 
+A project's sidebar icon is the GitHub owner's avatar once it downloads, else a raster logo in the repository (`logo.png`, `public/favicon.png`; not an SVG, which can be a template glyph and draw nothing), else a coloured tile with the project's initial.
+A space menu closes the hover card and the live-ports popup, so neither is left underneath the Project settings dialog.
+
 ## Keys
 
 | Key | Function |

@@ -29,10 +29,15 @@ Modified files:
   as its own row), and clicking it focuses its pane instead of peeking.
 - `mod.json`: settings for this layout.
 - `git/project-icons.js`: not part of munza's Better Sidebar; it came with the Orca fork and says at
-  its top that it was ported from "the paddock" mod. The repo-logo search now keeps only a shallow
-  (depth 3 or less) match that is not filed under an icon set, a template or a vendor folder, and
-  skips an SVG that carries no colour of its own, so a monochrome `icon.svg` can no longer become an
-  invisible tile; a miss now retries in a minute instead of ten.
+  its top that it was ported from "the paddock" mod. A repo logo is now a raster only (an SVG can be
+  an icon set's template and draw nothing at all), no deeper than three path components and not filed
+  under `icons`, `templates`, `fixtures`, `vendor` or a vendor-style folder, so a template
+  `icon.svg` can no longer become an invisible tile. `iconOnDisk` keeps the sidebar from drawing an
+  icon whose file is gone, and a miss retries in a minute instead of ten.
+- `views/spaces.js`: icons chosen by the old rule are dropped once (`repo.icons.rule`) instead of
+  being drawn until they age out, so a bad pick becomes the letter tile at the next draw; the space
+  menu closes the hover card and the live-ports popup, which used to stay up under the Project
+  settings dialog because the host only dismisses a popup on a press beside it.
 
 Removed from the upstream mod: the GitHub PR and issue status (upstream's `git/pr-status.js`, the
 PR/issue badges, the hover card's PR and issue sections, and `pull_request_status`).

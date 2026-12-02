@@ -25,7 +25,7 @@ import {
   settings,
 } from "herdr";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
-import { findRepoIcon, pickedIcon } from "../git/project-icons.js";
+import { findRepoIcon, pickedIcon, iconOnDisk } from "../git/project-icons.js";
 import { loadSettings, duration } from "../settings.js";
 import { findNode } from "./find-node.js";
 import { TEXT, RADIUS, Icon, IconButton, Badge, cardSurface } from "./ui.js";
@@ -51,6 +51,12 @@ const rowHeight = ({ tree }) => (tree ? 28 : 30);
 const GIT_FALLBACK_MS = 15000;
 // Preferences a person may change in the installed mod.json under `settings`.
 const DEFAULT_SETTINGS = { git: { retry_after: "15s" } };
+// Bumped when the rule for choosing a repo icon changes, so a cache filled by the old
+// rule is dropped once instead of drawing its picks until they age out.
+const ICON_RULE = "2";
+// Where the live-ports mod remembers its open popup's overlay id, so a menu opened on top
+// of it can close it (the host only dismisses a popup on a press beside it).
+const PORTS_KEY = "live-ports.popup";
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -106,6 +112,18 @@ export class Spaces {
     this.repoIcons = {};
     try {
       this.repoIcons = JSON.parse(localStorage.getItem("repo.icons") ?? "{}");
+    } catch {
+      /* Ignore invalid saved UI state. */
+    }
+    // An older rule could keep a glyph or a template icon that draws nothing at all.
+    // Drop those once, instead of waiting out the ten-minute re-lookup, so the letter
+    // tile shows at the next draw.
+    try {
+      if (localStorage.getItem("repo.icons.rule") !== ICON_RULE) {
+        this.repoIcons = {};
+        localStorage.setItem("repo.icons", "{}");
+        localStorage.setItem("repo.icons.rule", ICON_RULE);
+      }
     } catch {
       /* Ignore invalid saved UI state. */
     }
@@ -419,11 +437,14 @@ export class Spaces {
       const [on] = JSON.parse(g.repo);
       cx.spawn(async (cx) => {
         const found = await findRepoIcon(repoRoot(g), on).then((v) => ({ v }), () => null);
+        // Only an icon that is still on disk is published: `image()` draws nothing for a
+        // path it can't load, which leaves a blank tile where a letter belongs.
+        const icon = found?.v && (await iconOnDisk(found.v).catch(() => false)) ? found.v : null;
         // A resolved `{ v: null }` and a rejection are both a miss: either way the retry
         // delay must read the value, not the wrapper, so a miss retries in a minute.
-        this.iconAt[g.repo] = { t: Date.now(), failed: !found || !found.v };
-        if (!found || (this.repoIcons[g.repo] ?? null) === found.v) return;
-        if (found.v) this.repoIcons[g.repo] = found.v;
+        this.iconAt[g.repo] = { t: Date.now(), failed: !icon };
+        if ((this.repoIcons[g.repo] ?? null) === icon) return;
+        if (icon) this.repoIcons[g.repo] = icon;
         else delete this.repoIcons[g.repo];
         localStorage.setItem("repo.icons", JSON.stringify(this.repoIcons));
         cx.notify();
@@ -490,6 +511,15 @@ export class Spaces {
 
   menu(w) {
     // A popup is as tall as its items; height is only the most.
+    // The hover card and the live-ports popup are overlays of their own, and the host only
+    // dismisses a popup on a press beside it: a right-click lands on this row, so both stay
+    // up under this menu and under the dialog the menu opens (Project settings…, Note).
+    this.closeCard();
+    const ports = shared(PORTS_KEY);
+    if (ports?.id) {
+      setShared(PORTS_KEY, null);
+      closeOverlay(ports.id);
+    }
     openOverlay({
       mod: "my-menu",
       kind: "popup",
