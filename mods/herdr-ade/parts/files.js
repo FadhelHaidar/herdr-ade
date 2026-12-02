@@ -23,7 +23,7 @@ function location() {
 }
 const key = () => JSON.stringify(location());
 const PER_FOLDER = 500, TOTAL = 5000, MAX_SAVED_CONTEXTS = 32, WATCH_DEBOUNCE_MS = 300;
-const IGNORED_TTL_MS = 60_000, MAX_IGNORED_ROOTS = 16, DRAG_PX = 4;
+const LISTING_TTL_MS = 60_000, MAX_LISTING_ROOTS = 16, DRAG_PX = 4;
 const normPath = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 
 // A cheap, order-independent fingerprint of a set or a path->mark map. Two
@@ -94,7 +94,7 @@ export class Files {
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.capped = new Set(); this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set();
-    this.entryRev = 0; this.entrySigs = new Map(); this.markSig = ""; this.dirtySig = ""; this.ignoredSig = ""; this.shown = null; this.ignoredCache = new Map();
+    this.entryRev = 0; this.entrySigs = new Map(); this.markSig = ""; this.dirtySig = ""; this.ignoredSig = ""; this.untrackedSig = ""; this.shown = null; this.untrackedDirs = new Set(); this.listingCache = new Map(); this.untrackedDirs = new Set(); this.untrackedSig = "";
     this.watchHandle = null; this.watchDebounce = null; this.watchPaths = new Set(); this.watched = null;
     this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingScan = null;
     this.selected = new Set(); this.anchor = null; this.order = []; this.press = null; this.drop = null;
@@ -234,23 +234,26 @@ export class Files {
     return reload;
   }
 
-  // Ignored files and folders (folders end with "/"), to dim them. Cached per
-  // checkout and host for a minute: it changes far less often than a poll.
-  async readIgnored(root, on) {
-    const cacheKey = `${on ?? ""}\u0000${root}`;
-    const hit = this.ignoredCache.get(cacheKey);
-    if (hit && Date.now() - hit.at < IGNORED_TTL_MS) return hit;
-    const r = await exec("git", [...READ, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], { cwd: root, on }).catch(() => null);
+  // One Git listing per checkout and host for a minute: these change far less
+  // often than a poll. `keep` decides which entries matter: every ignored path,
+  // or only the folders Git collapses because nothing inside them is tracked.
+  async readListing(kind, root, on, args, keep) {
+    const cacheKey = `${kind}\u0000${on ?? ""}\u0000${root}`;
+    const hit = this.listingCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < LISTING_TTL_MS) return hit;
+    const r = await exec("git", [...READ, ...args], { cwd: root, on }).catch(() => null);
     const set = new Set();
     if (r?.code === 0) {
       const rootNorm = normPath(root);
-      for (const p of r.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) set.add(`${rootNorm}/${p.replace(/\/$/, "")}`);
+      for (const p of r.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
+        if (keep(p)) set.add(`${rootNorm}/${p.replace(/\/$/, "")}`);
+      }
     }
     if (r?.code !== 0) return { set, sig: setSignature(set) };
     const entry = { at: Date.now(), set, sig: setSignature(set) };
-    this.ignoredCache.delete(cacheKey);
-    this.ignoredCache.set(cacheKey, entry);
-    if (this.ignoredCache.size > MAX_IGNORED_ROOTS) this.ignoredCache.delete(this.ignoredCache.keys().next().value);
+    this.listingCache.delete(cacheKey);
+    this.listingCache.set(cacheKey, entry);
+    if (this.listingCache.size > MAX_LISTING_ROOTS) this.listingCache.delete(this.listingCache.keys().next().value);
     return entry;
   }
 
@@ -260,7 +263,7 @@ export class Files {
   viewSnapshot() {
     return JSON.stringify([
       this.entries.size, this.entryRev, [...this.folders].sort().join("\u0000"),
-      this.markSig, this.dirtySig, this.ignoredSig,
+      this.markSig, this.dirtySig, this.ignoredSig, this.untrackedSig,
       this.error ?? "", Boolean(this.limited), Boolean(this.loading),
     ]);
   }
@@ -292,7 +295,7 @@ export class Files {
       this.branch = branch; this.paneBusy = this.snapshotPanes(space); this.pendingScan = null;
       this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set(); this.error = null;
       this.capped = new Set(); this.limited = false;
-      this.entryRev = 0; this.entrySigs = new Map(); this.markSig = ""; this.dirtySig = ""; this.ignoredSig = ""; this.shown = null;
+      this.entryRev = 0; this.entrySigs = new Map(); this.markSig = ""; this.dirtySig = ""; this.ignoredSig = ""; this.untrackedSig = ""; this.shown = null; this.untrackedDirs = new Set();
       this.selected = new Set(); this.anchor = null; this.order = []; this.press = null; this.drop = null;
       this.loading = false;
       scope = allScope();
@@ -327,14 +330,16 @@ export class Files {
           context.gitTop = top?.code === 0 ? top.stdout.trim() : null;
         }
         const marks = {}, dirty = new Set();
-        let ignored = new Set(), ignoredSig = "";
+        let ignored = new Set(), ignoredSig = "", untrackedDirs = new Set(), untrackedSig = "";
         if (context.gitTop) {
           const root = context.gitTop, rootNorm = normPath(root);
-          const [ign, status] = await Promise.all([
-            this.readIgnored(root, on),
+          const [ign, dirs, status] = await Promise.all([
+            this.readListing("ignored", root, on, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], () => true),
+            this.readListing("untracked", root, on, ["ls-files", "--others", "--exclude-standard", "--directory", "-z"], (path) => path.endsWith("/")),
             readStatus(root, on).catch(() => null),
           ]);
           ignored = ign.set; ignoredSig = ign.sig;
+          untrackedDirs = dirs.set; untrackedSig = dirs.sig;
           // The same scan the Source Control panel and the top bar read.
           if (status) {
             const entries = [
@@ -354,6 +359,7 @@ export class Files {
         this.marks = marks; this.markSig = markSignature(marks);
         this.dirty = dirty; this.dirtySig = setSignature(dirty);
         this.ignored = ignored; this.ignoredSig = ignoredSig;
+        this.untrackedDirs = untrackedDirs; this.untrackedSig = untrackedSig;
         this.error = null; this.watch(cwd, cx);
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally {
@@ -513,9 +519,12 @@ export class Files {
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
       const abs = `${this.root}/${path}`, norm = `${this.normRoot}/${path}`;
       const mark = this.marks[norm], changed = entry.dir && this.dirty.has(norm), ignored = this.isIgnored(norm);
+      // A folder Git collapsed as wholly untracked, or a file status calls "?",
+      // reads as new work and is dimmed the way ignored entries are.
+      const untracked = entry.dir ? this.untrackedDirs.has(norm) : mark === "U";
       this.order.push(abs);
       out.push(h_flex().id(`file-${path}`).h(24).flex_none().mx(4).pl(4 + depth * 12).pr(6).gap(5).items_center().rounded(4).cursor_pointer()
-        .when(ignored, (el) => el.opacity(0.5))
+        .when(ignored || untracked, (el) => el.opacity(0.5))
         .when(this.selected.has(abs), (el) => el.bg(th.selected))
         .when(this.drop === abs, (el) => el.bg(th.accent))
         .text_color(mark ? markColor(mark, th) : th.muted).hover((s) => s.bg(this.selected.has(abs) ? th.selected : th.hover).text_color(mark ? markColor(mark, th) : th.foreground))

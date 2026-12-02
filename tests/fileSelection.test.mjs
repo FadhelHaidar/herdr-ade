@@ -12,6 +12,7 @@ const part = () => {
   files.root = "/r"; files.normRoot = "/r"; files.on = null;
   files.selected = new Set(); files.anchor = null; files.order = ["/r/a.txt", "/r/b.txt", "/r/sub"];
   files.press = null; files.drop = null;
+  files.untrackedDirs = new Set(); files.untrackedSig = ""; files.ignored = new Set(); files.listingCache = new Map();
   files.entries = new Map([["", [{ name: "a.txt" }, { name: "b.txt" }, { name: "sub", dir: true }]]]);
   files.folders = new Set();
   files.invalidateAndRefresh = () => {};
@@ -98,4 +99,48 @@ test("every row carries the press, release and drag handlers", async () => {
   assert.ok(names.includes("on_mouse_up"), "release opens, toggles, or drops");
   assert.ok(names.includes("on_mouse_move"), "moving over a row picks the drop target");
   assert.ok(!names.includes("on_click"), "click is not used, so a drag never opens the file");
+});
+
+// Rows are built with .when(cond, fn); the harness records the call, so the
+// opacity a row asked for is visible in its calls.
+const rowCalls = (files, id) => {
+  const { nodeOf } = files.__kit;
+  const seek = (node) => {
+    if (!node) return null;
+    if (node.id === id) return node;
+    for (const child of node.children ?? []) { const found = seek(nodeOf(child)); if (found) return found; }
+    return null;
+  };
+  return seek(nodeOf(files.render(context())))?.calls ?? [];
+};
+
+test("ignored and untracked rows are dimmed, tracked ones are not", async () => {
+  const { nodeOf } = await loadPanel("../mods/herdr-ade/parts/files.js");
+  const files = part();
+  files.__kit = { nodeOf };
+  files.entries = new Map([["", [
+    { name: "keep.js" }, { name: "new.txt" }, { name: "build", dir: true }, { name: "src", dir: true },
+  ]]]);
+  files.marks = { "/r/new.txt": "U" };
+  files.dirty = new Set();
+  files.ignored = new Set(["/r/build"]);
+  files.untrackedDirs = new Set(["/r/src"]);
+  files.limited = false; files.loading = false; files.error = null; files.pending = new Set();
+  files.refresh = () => {}; files.detectExternalChanges = () => {};
+
+  const dim = (id) => rowCalls(files, id).some(([name, args]) => name === "opacity" && args[0] === 0.5);
+  assert.equal(dim("file-keep.js"), false, "a tracked, clean file is full strength");
+  assert.equal(dim("file-new.txt"), true, "an untracked file is dimmed");
+  assert.equal(dim("file-build"), true, "an ignored folder is dimmed");
+  assert.equal(dim("file-src"), true, "a folder Git reports as wholly untracked is dimmed");
+});
+
+test("only the collapsed untracked folders come out of the untracked listing", async () => {
+  const { Files } = await loadPanel("../mods/herdr-ade/parts/files.js");
+  globalThis.__adePanelHost = { exec: async () => ({ code: 0, stdout: "src/new/\0notes.txt\0", stderr: "" }) };
+  const files = new Files();
+  files.listingCache = new Map(); files.normRoot = "/r";
+  const entry = await files.readListing("untracked", "/r", null,
+    ["ls-files", "--others", "--exclude-standard", "--directory", "-z"], (path) => path.endsWith("/"));
+  assert.deepEqual([...entry.set], ["/r/src/new"]);
 });
