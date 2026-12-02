@@ -69,9 +69,14 @@ const pathsOf = (files) => files.flatMap((f) => (f.from ? [f.from, f.path] : [f.
  *   hasHead?: boolean, summary: string, body?: string }} request
  */
 export async function commitPicked(root, on, { picked, unticked = [], hasHead = true, summary, body = "" }) {
+  // With a HEAD, empty the index first: a staged path the dialog never listed
+  // (a change list past its row limit) must not ride into this commit.
+  if (hasHead) await unstageAll(root, on, true);
   await stage(root, on, pathsOf(picked));
-  const tracked = unticked.filter((f) => f.status !== "?" && !f.fresh);
-  if (tracked.length) await unstage(root, on, pathsOf(tracked), hasHead);
+  if (!hasHead) {
+    const tracked = unticked.filter((f) => f.status !== "?" && !f.fresh);
+    if (tracked.length) await unstage(root, on, pathsOf(tracked), false);
+  }
   await commitStaged(root, on, { summary, body });
 }
 

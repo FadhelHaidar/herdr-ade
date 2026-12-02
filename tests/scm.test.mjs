@@ -191,7 +191,26 @@ test("an unticked path staged elsewhere leaves the index, change kept", posix, a
   assert.deepEqual((await repo.ok("show", "--format=", "--name-only", "HEAD")).stdout.trim().split("\n"), ["b.txt"]);
   assert.deepEqual(await repo.status(), [" M a.txt"]);
   assert.equal(await readFile(join(repo.root, "a.txt"), "utf8"), "a2\n");
-  assert.ok(calls.exec.some(([, args]) => args.includes("restore")), "the unticked path went back out of the index");
+  assert.equal((await repo.ok("diff", "--cached", "--name-only")).stdout.trim(), "", "nothing stays staged");
+});
+
+test("a staged path the dialog never listed does not ride along", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n"); await repo.write("b.txt", "b1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  // a.txt is staged but sits past the change list's row limit, so the dialog
+  // neither shows nor ticks it.
+  await repo.write("a.txt", "a2\n"); await repo.ok("add", "a.txt");
+  await repo.write("b.txt", "b2\n");
+
+  await commitPicked(repo.root, null, {
+    picked: [{ path: "b.txt", status: "M" }],
+    unticked: [],
+    hasHead: true,
+    summary: "b only",
+  });
+  assert.deepEqual((await repo.ok("show", "--format=", "--name-only", "HEAD")).stdout.trim().split("\n"), ["b.txt"]);
+  assert.equal((await repo.ok("diff", "--cached", "--name-only")).stdout.trim(), "", "the unseen staged path did not stay staged");
 });
 
 test("an unticked untracked path does not fail the commit", posix, async (t) => {
