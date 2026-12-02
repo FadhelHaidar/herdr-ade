@@ -98,8 +98,10 @@ export class Files {
     this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingScan = null;
     this.refresh(cx);
     // The timer is the backstop: it re-reads the root and the Git marks, while
-    // watchFolder reloads only the folders its changed paths reach.
-    poll(cx, (cx) => this.refresh(cx, rootScope()));
+    // watchFolder reloads only the folders its changed paths reach. Without a
+    // live watch (WSL and SSH spaces) the timer is the only trigger, so it runs
+    // the full pass the old poll did.
+    poll(cx, (cx) => this.refresh(cx, this.watchHandle ? rootScope() : allScope()));
   }
 
   stopWatch() {
