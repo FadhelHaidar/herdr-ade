@@ -22,7 +22,47 @@ function location() {
 }
 const key = () => JSON.stringify(location());
 const PER_FOLDER = 500, TOTAL = 5000, MAX_SAVED_CONTEXTS = 32, WATCH_DEBOUNCE_MS = 300;
+const IGNORED_TTL_MS = 60_000, MAX_IGNORED_ROOTS = 16;
 const normPath = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+
+// A cheap, order-independent fingerprint of a set or a path->mark map. Two
+// refreshes with the same values skip the redraw without comparing every row.
+function hashText(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+function setSignature(set) {
+  let sum = 0, xor = 0;
+  for (const value of set) {
+    const h = hashText(value);
+    sum = (sum + h) >>> 0; xor = (xor ^ h) >>> 0;
+  }
+  return `${set.size}:${sum}:${xor}`;
+}
+function markSignature(marks) {
+  let count = 0, sum = 0, xor = 0;
+  for (const path of Object.keys(marks)) {
+    const h = hashText(`${path}\u0000${marks[path]}`);
+    count++; sum = (sum + h) >>> 0; xor = (xor ^ h) >>> 0;
+  }
+  return `${count}:${sum}:${xor}`;
+}
+function entriesSignature(entries) {
+  let sum = 0, xor = 0;
+  for (const entry of entries) {
+    const h = hashText(`${entry.dir ? "d" : "f"}\u0000${entry.name}`);
+    sum = (sum + h) >>> 0; xor = (xor ^ h) >>> 0;
+  }
+  return `${entries.length}:${sum}:${xor}`;
+}
+const allScope = () => ({ all: true, root: false, paths: null });
+const rootScope = () => ({ all: false, root: true, paths: null });
+const pathsScope = (paths) => ({ all: false, root: false, paths: new Set(paths) });
+function mergeScopes(a, b) {
+  if (a.all || b.all) return allScope();
+  return { all: false, root: a.root || b.root, paths: new Set([...(a.paths ?? []), ...(b.paths ?? [])]) };
+}
 
 async function directory(path, on) {
   const windowsDirectory = async () => {
@@ -52,16 +92,20 @@ const markColor = (mark, th) => (mark === "U" || mark === "A" ? th.ansi2 : mark 
 export class Files {
   init(_props, cx) {
     this.saved = new Map();
-    this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set();
-    this.watchHandle = null; this.watchDebounce = null; this.watched = null;
-    this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingRefresh = false;
+    this.entries = new Map(); this.folders = new Set(); this.capped = new Set(); this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set();
+    this.entryRev = 0; this.entrySigs = new Map(); this.markSig = ""; this.dirtySig = ""; this.ignoredSig = ""; this.shown = null; this.ignoredCache = new Map();
+    this.watchHandle = null; this.watchDebounce = null; this.watchPaths = new Set(); this.watched = null;
+    this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingScan = null;
     this.refresh(cx);
-    poll(cx, (cx) => this.refresh(cx));
+    // The timer is the backstop: it re-reads the root and the Git marks, while
+    // watchFolder reloads only the folders its changed paths reach.
+    poll(cx, (cx) => this.refresh(cx, rootScope()));
   }
 
   stopWatch() {
     this.watchDebounce?.cancel?.();
     this.watchDebounce = null;
+    this.watchPaths?.clear();
     this.watchHandle?.cancel?.();
     this.watchHandle = null;
     this.watched = null;
@@ -81,15 +125,12 @@ export class Files {
     return busy;
   }
 
-  invalidateAndRefresh(cx) {
+  invalidateAndRefresh(cx, paths) {
     if (this.context?.gitTop) invalidate(this.context.gitTop, this.on);
     else if (this.root) invalidate(this.root, this.on);
     else invalidate();
-    if (this.loading) {
-      this.pendingRefresh = true;
-      return;
-    }
-    this.refresh(cx);
+    if (paths?.length) this.refresh(cx, pathsScope(paths));
+    else this.refresh(cx);
   }
 
   // React to CLI file and Git changes (local, WSL and SSH) without waiting for
@@ -126,10 +167,13 @@ export class Files {
           if (this.watchHandle === handle) this.watchHandle = null;
           if (!this.current(context) || this.watched !== root) break;
           if (!batch?.length) { this.watched = null; break; }
+          for (const path of batch) this.watchPaths.add(path);
           this.watchDebounce?.cancel?.();
           this.watchDebounce = cx.timer.after(WATCH_DEBOUNCE_MS, (nextCx) => {
             this.watchDebounce = null;
-            if (this.current(context)) this.invalidateAndRefresh(nextCx);
+            const paths = [...this.watchPaths];
+            this.watchPaths.clear();
+            if (paths.length && this.current(context)) this.invalidateAndRefresh(nextCx, paths);
           });
         }
       } catch {
@@ -147,11 +191,89 @@ export class Files {
     const entries = await directory(path ? `${root}/${path}` : root, on);
     if (!this.current(context) || (path && !this.folders.has(path))) return;
     const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
-    this.entries.set(path, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
-    if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
+    const next = entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+    const signature = entriesSignature(next);
+    if (this.entrySigs.get(path) !== signature) this.entryRev++;
+    this.entrySigs.set(path, signature);
+    this.entries.set(path, next);
+    if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.capped.add(path);
+    else this.capped.delete(path);
+    this.limited = this.capped.size > 0;
   }
 
-  refresh(cx) {
+  // The expanded folders a watch batch reaches: root for a root-level entry,
+  // every expanded ancestor for a deeper one. null means refresh everything.
+  affected(paths) {
+    const root = this.normRoot ?? "";
+    const windows = window()?.platform === "windows";
+    const fold = (path) => (windows ? path.toLowerCase() : path);
+    const base = fold(root);
+    const known = windows ? new Map([...this.folders].map((folder) => [folder.toLowerCase(), folder])) : null;
+    const rootDirs = new Set((this.entries.get("") ?? []).filter((entry) => entry.dir).map((entry) => fold(entry.name)));
+    const reload = new Set();
+    for (const raw of paths) {
+      const path = normPath(raw);
+      if (!path) return null;
+      const cmp = fold(path);
+      if (cmp === base) return null;
+      if (base ? !cmp.startsWith(base + "/") : !cmp.startsWith("/")) return null;
+      const rel = path.slice(root ? root.length + 1 : 1);
+      if (!rel.includes("/")) { reload.add(""); continue; }
+      // A new first-level folder can arrive as a child path only; the root row is new.
+      if (!rootDirs.has(fold(rel.slice(0, rel.indexOf("/"))))) reload.add("");
+      for (let at = rel.lastIndexOf("/"); at > 0; at = rel.lastIndexOf("/", at - 1)) {
+        const folder = rel.slice(0, at);
+        const match = known ? known.get(folder.toLowerCase()) : (this.folders.has(folder) ? folder : undefined);
+        if (match !== undefined) reload.add(match);
+      }
+    }
+    return reload;
+  }
+
+  // Ignored files and folders (folders end with "/"), to dim them. Cached per
+  // checkout and host for a minute: it changes far less often than a poll.
+  async readIgnored(root, on) {
+    const cacheKey = `${on ?? ""}\u0000${root}`;
+    const hit = this.ignoredCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < IGNORED_TTL_MS) return hit;
+    const r = await exec("git", [...READ, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], { cwd: root, on }).catch(() => null);
+    const set = new Set();
+    if (r?.code === 0) {
+      const rootNorm = normPath(root);
+      for (const p of r.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) set.add(`${rootNorm}/${p.replace(/\/$/, "")}`);
+    }
+    if (r?.code !== 0) return { set, sig: setSignature(set) };
+    const entry = { at: Date.now(), set, sig: setSignature(set) };
+    this.ignoredCache.delete(cacheKey);
+    this.ignoredCache.set(cacheKey, entry);
+    if (this.ignoredCache.size > MAX_IGNORED_ROOTS) this.ignoredCache.delete(this.ignoredCache.keys().next().value);
+    return entry;
+  }
+
+  // What the last redraw showed, in cheap pieces: the loader bumps entryRev
+  // only when a folder's rows really changed, and the signatures cover marks
+  // and the dimmed/dirty membership without comparing every row.
+  viewSnapshot() {
+    return JSON.stringify([
+      this.entries.size, this.entryRev, [...this.folders].sort().join("\u0000"),
+      this.markSig, this.dirtySig, this.ignoredSig,
+      this.error ?? "", Boolean(this.limited), Boolean(this.loading),
+    ]);
+  }
+
+  notifyIfChanged(cx) {
+    const snapshot = this.viewSnapshot();
+    if (snapshot === this.shown) return false;
+    this.shown = snapshot;
+    cx.notify();
+    return true;
+  }
+
+  queue(scope) {
+    this.pendingScan = this.pendingScan ? mergeScopes(this.pendingScan, scope) : scope;
+  }
+
+  refresh(cx, scope = allScope()) {
     const { cwd, on } = location(), next = key();
     const { space, branch } = here();
     if (next !== this.context?.key) {
@@ -163,19 +285,34 @@ export class Files {
       }
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on, gitTop: undefined }; this.root = cwd; this.normRoot = normPath(cwd); this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
-      this.branch = branch; this.paneBusy = this.snapshotPanes(space); this.pendingRefresh = false;
-      this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set(); this.error = null; this.limited = false;
+      this.branch = branch; this.paneBusy = this.snapshotPanes(space); this.pendingScan = null;
+      this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set(); this.error = null;
+      this.capped = new Set(); this.limited = false;
+      this.entryRev = 0; this.entrySigs = new Map(); this.markSig = ""; this.dirtySig = ""; this.ignoredSig = ""; this.shown = null;
       this.loading = false;
+      scope = allScope();
     } else {
       this.branch = branch;
     }
-    if (!cwd || this.loading) return;
+    if (!cwd) return;
+    if (this.loading) { this.queue(scope); return; }
     const context = this.context;
+    let full = Boolean(scope.all), folders = null;
+    if (!full) {
+      const list = new Set();
+      if (scope.root) list.add("");
+      if (scope.paths?.size) {
+        const reached = this.affected(scope.paths);
+        if (reached === null) full = true;
+        else for (const folder of reached) list.add(folder);
+      }
+      if (!full) folders = [...list];
+    }
+    if (full) { this.capped.clear(); this.limited = false; }
     this.loading = true;
-    this.limited = false;
     cx.spawn(async (cx) => {
       try {
-        const list = ["", ...this.folders];
+        const list = folders ?? ["", ...this.folders];
         for (let i = 0; i < list.length; i += 6) {
           if (!this.current(context)) return;
           await Promise.all(list.slice(i, i + 6).map((path) => this.loadFolder(path, context)));
@@ -184,15 +321,15 @@ export class Files {
           const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
           context.gitTop = top?.code === 0 ? top.stdout.trim() : null;
         }
-        const marks = {}, dirty = new Set(), ignored = new Set();
+        const marks = {}, dirty = new Set();
+        let ignored = new Set(), ignoredSig = "";
         if (context.gitTop) {
           const root = context.gitTop, rootNorm = normPath(root);
-          // Ignored files and folders (folders end with "/"), to dim them.
           const [ign, status] = await Promise.all([
-            exec("git", [...READ, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], { cwd: root, on }).catch(() => null),
+            this.readIgnored(root, on),
             readStatus(root, on).catch(() => null),
           ]);
-          if (ign?.code === 0) for (const p of ign.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) ignored.add(`${rootNorm}/${p.replace(/\/$/, "")}`);
+          ignored = ign.set; ignoredSig = ign.sig;
           // The same scan the Source Control panel and the top bar read.
           if (status) {
             const entries = [
@@ -209,17 +346,19 @@ export class Files {
           }
         }
         if (!this.current(context)) return;
-        this.marks = marks; this.dirty = dirty; this.ignored = ignored; this.error = null; this.watch(cwd, cx);
+        this.marks = marks; this.markSig = markSignature(marks);
+        this.dirty = dirty; this.dirtySig = setSignature(dirty);
+        this.ignored = ignored; this.ignoredSig = ignoredSig;
+        this.error = null; this.watch(cwd, cx);
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally {
         if (this.context === context) {
           this.loading = false;
-          if (this.pendingRefresh) {
-            this.pendingRefresh = false;
-            this.refresh(cx);
-          }
+          const pending = this.pendingScan;
+          this.pendingScan = null;
+          this.notifyIfChanged(cx);
+          if (pending) this.refresh(cx, pending);
         }
-        cx.notify();
       }
     });
   }
@@ -229,7 +368,10 @@ export class Files {
       for (const folder of [...this.folders]) if (folder === path || folder.startsWith(path + "/")) {
         this.folders.delete(folder);
         this.entries.delete(folder);
+        this.entrySigs.delete(folder);
+        this.capped.delete(folder);
       }
+      this.limited = this.capped.size > 0;
     } else {
       this.folders.add(path);
       if (!this.entries.has(path) && !this.pending.has(path)) {
@@ -238,11 +380,11 @@ export class Files {
         cx.spawn(async (cx) => {
           try { await this.loadFolder(path, context); }
           catch (e) { if (this.current(context)) this.error = String(e); }
-          finally { if (this.context === context) this.pending.delete(path); cx.notify(); }
+          finally { if (this.context === context) this.pending.delete(path); this.notifyIfChanged(cx); }
         });
       }
     }
-    cx.notify();
+    this.notifyIfChanged(cx);
   }
 
   isIgnored(abs) {

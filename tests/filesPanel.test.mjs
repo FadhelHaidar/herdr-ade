@@ -179,3 +179,201 @@ test("local Files panel debounces watchFolder events and invalidates Git marks",
   assert.equal(part.marks["/local-repo/a.txt"], "M");
   part.close();
 });
+
+// A local checkout whose folders can be expanded and whose watch batches the
+// test releases by hand, so the panel's listing and timer calls are countable.
+function localTree(root, tree, options = {}) {
+  const calls = { list: 0, status: 0, ignored: 0 };
+  const watches = [], timers = [];
+  let status = options.status ?? "";
+  const ignored = options.ignored ?? "";
+  const space = { id: "s1", active: true, machine: null, folder: root, branch: "main", tabs: [{ id: "t1" }] };
+  const pane = { pane: "p1", tab: "t1", terminal: "local/t1", cwd: root, branch: "main", status: "idle", program: { shell: true, agent: false } };
+  globalThis.__adePanelHost = {
+    spaces: () => [space],
+    panes: () => [pane],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: root }),
+    window: () => ({ platform: "linux", active: true }),
+    watchFolder: () => {
+      let resolve;
+      const watch = new Promise((done) => { resolve = done; });
+      watches.push(resolve);
+      watch.cancel = () => resolve([]);
+      return watch;
+    },
+    exec: async (cmd, args) => {
+      if (cmd === "sh") {
+        calls.list++;
+        const path = args[3], folder = path === root ? "" : path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null;
+        assert.ok(folder !== null, `unexpected listing path ${path}`);
+        const entries = tree[folder] ?? [];
+        return { code: 0, stdout: entries.map((entry) => `${entry.dir ? "d" : "f"}\0${entry.name}\0`).join(""), stderr: "" };
+      }
+      if (args.includes("--ignored")) { calls.ignored++; return { code: 0, stdout: ignored, stderr: "" }; }
+      if (args.includes("status")) { calls.status++; return { code: 0, stdout: status, stderr: "" }; }
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: `${root}\n`, stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  const cx = context();
+  cx.timer = {
+    after: (ms, fn) => {
+      const handle = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } };
+      timers.push(handle);
+      return handle;
+    },
+    every: () => ({ cancel() {}, is_done: () => true }),
+  };
+  const part = new Files();
+  part.init({}, cx);
+  return {
+    part, cx, calls, timers,
+    setStatus(value) { status = value; },
+    async release(paths) {
+      const resolve = watches.shift();
+      assert.ok(resolve, "a watchFolder call is pending");
+      resolve(paths);
+      await flush();
+      const debounce = timers.find((entry) => entry.ms === 300 && !entry.cancelled);
+      assert.ok(debounce, "watchFolder debounces the batch");
+      debounce.cancelled = true;
+      debounce.fn(cx);
+      await flush();
+    },
+  };
+}
+
+test("a watch batch reloads only the folders its paths reach, and a root batch reloads all", async () => {
+  const root = "/watch-repo";
+  const tree = {
+    "": [{ name: "src", dir: true }, { name: "other", dir: true }, { name: "loose", dir: true }, { name: "a.txt", dir: false }],
+    src: [{ name: "in.txt", dir: false }],
+    other: [{ name: "out.txt", dir: false }],
+  };
+  const host = localTree(root, tree);
+  await flush();
+  assert.equal(host.calls.list, 1, "the root listing");
+
+  host.part.toggle("src", host.cx);
+  await flush();
+  host.part.toggle("other", host.cx);
+  await flush();
+  assert.equal(host.calls.list, 3, "both expanded folders have their own listing");
+
+  await host.release([`${root}/src/in.txt`]);
+  assert.equal(host.calls.list, 4, "only src is listed again");
+  assert.equal(host.calls.status, 2, "the watch batch still rescans the Git marks");
+
+  await host.release([`${root}/loose/deep.txt`]);
+  assert.equal(host.calls.list, 4, "a path under a collapsed folder lists nothing");
+  assert.equal(host.calls.status, 3, "its Git marks still update");
+
+  await host.release([`${root}/brandnew/deep.txt`]);
+  assert.equal(host.calls.list, 5, "a path under a new first-level folder lists the root");
+
+  await host.release([`${root}/a.txt`]);
+  assert.equal(host.calls.list, 6, "a root-level entry lists the root only");
+
+  await host.release([`${root}/other/out.txt`]);
+  assert.equal(host.calls.list, 7, "only other is listed again");
+
+  await host.release([root]);
+  assert.equal(host.calls.list, 10, "a root path in the batch refreshes everything");
+  assert.deepEqual(host.part.entries.get("src").map((entry) => entry.name), ["in.txt"]);
+  assert.deepEqual(host.part.entries.get("other").map((entry) => entry.name), ["out.txt"]);
+  host.part.close();
+});
+
+test("the poll fallback lists the root and refreshes the marks without listing expanded folders", async () => {
+  const root = "/poll-repo";
+  const tree = {
+    "": [{ name: "src", dir: true }, { name: "a.txt", dir: false }],
+    src: [{ name: "in.txt", dir: false }],
+  };
+  const host = localTree(root, tree);
+  await flush();
+  assert.equal(host.calls.list, 1);
+  host.part.toggle("src", host.cx);
+  await flush();
+  assert.equal(host.calls.list, 2);
+  assert.equal(host.calls.status, 1);
+  assert.equal(host.calls.ignored, 1);
+
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    host.setStatus(" M a.txt\0");
+    clock += 20_000;
+    const poll = host.timers.find((entry) => entry.ms === 10_000);
+    assert.ok(poll, "poll() keeps the adaptive 10 s interval");
+    poll.fn(host.cx);
+    await flush();
+    assert.equal(host.calls.list, 3, "the root is listed, not the expanded src");
+    assert.equal(host.calls.status, 2, "the Git marks are read again");
+    assert.equal(host.calls.ignored, 1, "the ignored listing comes from the 60 s cache");
+    assert.equal(host.part.marks[`${root}/a.txt`], "M");
+    assert.deepEqual(host.part.entries.get("src").map((entry) => entry.name), ["in.txt"]);
+
+    clock += 45_000;
+    host.part.refresh(host.cx);
+    await flush();
+    assert.equal(host.calls.ignored, 2, "the ignored listing is fetched again after 60 s");
+  } finally {
+    Date.now = realNow;
+  }
+  host.part.close();
+});
+
+test("refresh notifies only when the visible snapshot changed", async () => {
+  const root = "/notify-repo";
+  const tree = { "": [{ name: "src", dir: true }, { name: "a.txt", dir: false }], src: [{ name: "in.txt", dir: false }] };
+  const host = localTree(root, tree);
+  let notifies = 0;
+  host.cx.notify = () => { notifies++; };
+  await flush();
+  assert.equal(notifies, 1, "the first scan draws the tree");
+
+  host.part.refresh(host.cx);
+  await flush();
+  assert.equal(notifies, 1, "an identical refresh does not redraw");
+
+  tree[""].push({ name: "b.txt", dir: false });
+  host.part.refresh(host.cx);
+  await flush();
+  assert.equal(notifies, 2, "a changed row redraws the tree");
+
+  host.setStatus(" M a.txt\0");
+  host.part.invalidateAndRefresh(host.cx);
+  await flush();
+  assert.equal(notifies, 3, "a changed Git mark redraws the tree");
+  assert.equal(host.part.marks[`${root}/a.txt`], "M");
+
+  host.part.refresh(host.cx);
+  await flush();
+  assert.equal(notifies, 3, "and an unchanged refresh still does not redraw");
+
+  host.part.toggle("src", host.cx);
+  await flush();
+  assert.equal(notifies, 5, "expanding a folder draws its chevron and rows");
+  host.part.refresh(host.cx);
+  await flush();
+  assert.equal(notifies, 5, "a poll after the expand does not redraw again");
+  host.part.close();
+});
+
+test("a Windows watch path reaches expanded folders regardless of drive-letter case", () => {
+  globalThis.__adePanelHost = { window: () => ({ platform: "windows", active: true }) };
+  const part = new Files();
+  part.normRoot = "C:/Work/Repo";
+  part.folders = new Set(["src", "src/lib"]);
+  part.entries = new Map([
+    ["", [{ name: "src", dir: true }, { name: "A.txt", dir: false }]],
+    ["src", [{ name: "lib", dir: true }]],
+  ]);
+  assert.deepEqual([...part.affected(["c:\\work\\repo\\src\\a.txt"])], ["src"]);
+  assert.deepEqual([...part.affected(["C:/Work/Repo/src/lib/a.ts"])], ["src/lib", "src"]);
+  assert.deepEqual([...part.affected(["C:/Work/Repo/A.TXT"])], [""]);
+  assert.equal(part.affected(["C:/Work/Repo"]), null);
+  assert.equal(part.affected(["D:/Other/a.txt"]), null);
+});
