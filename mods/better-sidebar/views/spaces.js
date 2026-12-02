@@ -53,7 +53,7 @@ const GIT_FALLBACK_MS = 15000;
 const DEFAULT_SETTINGS = { git: { retry_after: "15s" } };
 // Bumped when the rule for choosing a repo icon changes, so a cache filled by the old
 // rule is dropped once instead of drawing its picks until they age out.
-const ICON_RULE = "2";
+const ICON_RULE = "3";
 // Where the live-ports mod remembers its open popup's overlay id, so a menu opened on top
 // of it can close it (the host only dismisses a popup on a press beside it).
 const PORTS_KEY = "live-ports.popup";

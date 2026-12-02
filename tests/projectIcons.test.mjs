@@ -78,3 +78,14 @@ test("an icon path that is no longer on disk is not drawn", async () => {
   assert.equal(await iconOnDisk(null), false);
   assert.equal(await iconOnDisk("data:image/png;base64,AAAA"), true, "an inline icon needs no file");
 });
+
+test("an empty icon file is not drawn, so the tile falls back to the letter", async () => {
+  // What the app home really held: a 0-byte hugohe3.png, which image() draws as nothing.
+  const home = "/tmp/ade-panel-home"; // the harness's appHome()
+  mkdirSync(join(home, "data/paddock-icons/github"), { recursive: true });
+  writeFileSync(join(home, "data/paddock-icons/github/empty.png"), "");
+  writeFileSync(join(home, "data/paddock-icons/github/full.png"), PNG);
+  assert.equal(await iconOnDisk("data/paddock-icons/github/empty.png"), false);
+  assert.equal(await iconOnDisk("data/paddock-icons/github/full.png"), true);
+  rmSync(join(home, "data/paddock-icons"), { recursive: true, force: true });
+});

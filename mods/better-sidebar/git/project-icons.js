@@ -66,32 +66,53 @@ export function pickedIcon(machine, root) {
 }
 
 // image() draws no JPEG in this build, so those become PNGs.
-async function place(src, dest, type) {
-  if (!isJpeg(type)) {
-    try {
-      const bytes = await fs.readFile(src);
-      await fs.writeFile(dest, bytes);
-      return null;
-    } catch {
-      if (window()?.platform === "windows") {
-        const cmd = `$ErrorActionPreference='Stop'; [IO.File]::Copy(${psQuote(src.replace(/\//g, "\\"))}, ${psQuote(dest.replace(/\//g, "\\"))}, $true)`;
-        const r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd]).catch(() => ({ code: 1 }));
-        return r.code === 0 ? null : (r.stderr || r.stdout || "failed").trim();
-      }
-      const r = await exec("cp", ["--", src, dest]).catch(() => ({ code: 1 }));
-      return r.code === 0 ? null : (r.stderr || r.stdout || "failed").trim();
-    }
+//
+// Every copy is checked on disk afterwards. The mod runtime's own `fs.writeFile` can
+// accept a byte array and leave an empty file behind, which succeeds as far as the
+// caller can tell, and `image()` then draws nothing: a blank 18 px tile with nothing
+// to explain it. A copy that cannot be proven is a miss, so the letter tile draws.
+async function bytesAt(path) {
+  try {
+    const bytes = await fs.readFile(path);
+    return bytes?.length ?? bytes?.byteLength ?? 0;
+  } catch {
+    return 0;
   }
-  const platform = window()?.platform;
-  if (platform === "windows") {
-    const cmd = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; $img=[System.Drawing.Image]::FromFile(${psQuote(src.replace(/\//g, "\\"))}); try { $img.Save(${psQuote(dest.replace(/\//g, "\\"))}, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $img.Dispose() }`;
+}
+
+// A file copy through the shell, which moves bytes as bytes.
+async function shellCopy(src, dest) {
+  if (window()?.platform === "windows") {
+    const cmd = `$ErrorActionPreference='Stop'; [IO.File]::Copy(${psQuote(src.replace(/\//g, "\\"))}, ${psQuote(dest.replace(/\//g, "\\"))}, $true)`;
     const r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd]).catch(() => ({ code: 1 }));
-    return r.code === 0 ? null : (r.stderr || r.stdout || "failed").trim();
+    if (r.code === 0) return null;
   }
-  const r = platform === "macos"
-    ? await exec("sips", ["-s", "format", "png", src, "--out", dest]).catch(() => ({ code: 1 }))
-    : await exec("convert", [src, `png:${dest}`]).catch(() => ({ code: 1, stderr: "needs ImageMagick" }));
-  return r.code === 0 ? null : (r.stderr || r.stdout || "failed").trim();
+  const r = await exec("cp", ["--", src, dest]).catch(() => ({ code: 1 }));
+  return r.code === 0 ? null : (r.stderr || r.stdout || "copy failed").trim();
+}
+
+async function place(src, dest, type) {
+  const want = await bytesAt(src);
+  if (!want) return "the download was empty";
+  if (isJpeg(type)) {
+    const platform = window()?.platform;
+    const r = platform === "windows"
+      ? await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; $img=[System.Drawing.Image]::FromFile(${psQuote(src.replace(/\//g, "\\"))}); try { $img.Save(${psQuote(dest.replace(/\//g, "\\"))}, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $img.Dispose() }`]).catch(() => ({ code: 1 }))
+      : platform === "macos"
+        ? await exec("sips", ["-s", "format", "png", src, "--out", dest]).catch(() => ({ code: 1 }))
+        : await exec("convert", [src, `png:${dest}`]).catch(() => ({ code: 1, stderr: "needs ImageMagick" }));
+    if (r.code !== 0) return (r.stderr || r.stdout || "failed").trim();
+    return (await bytesAt(dest)) ? null : "the conversion wrote nothing";
+  }
+  const failed = await shellCopy(src, dest);
+  if (!failed && (await bytesAt(dest)) === want) return null;
+  // No shell to copy with (or it copied short): the runtime's own writer, checked.
+  try {
+    await fs.writeFile(dest, await fs.readFile(src));
+  } catch (e) {
+    return failed ?? String(e?.message ?? e);
+  }
+  return (await bytesAt(dest)) === want ? null : "the copy wrote nothing";
 }
 
 async function githubAvatar(root, machine) {
@@ -105,10 +126,18 @@ async function githubAvatar(root, machine) {
   const ts = Number(tsRaw);
   for (const file of existing) {
     if (!file.startsWith(`${name}.`) || !iconType(file)) continue;
+    // An empty one is a copy that never arrived: drop it so the download below runs again.
+    if (!(await bytesAt(`${dir}/${file}`))) {
+      await fs.unlink(`${dir}/${file}`).catch(() => {});
+      continue;
+    }
     if (ts && Date.now() - ts < 86400000) return `${DATA_DIR}/github/${file}`;
   }
   await fs.mkdir(dir, { recursive: true });
   const tmp = `${dir}/${name}.download`;
+  // The download lands in this computer's app home, so it runs here even when the space
+  // lives on another machine: the machine only supplied the owner name above, and a
+  // process there cannot write a path this computer owns.
   const d = await exec("curl", [
     "-fsSL", "--max-time", "10", "-o", tmp, "-w", "%{content_type}",
     `https://github.com/${owner}.png?size=96`,
@@ -187,8 +216,12 @@ async function repoFileIcon(root, machine) {
   const decoded = decodeBase64(b.stdout);
   if (!decoded?.length) return null;
   if (!isJpeg(type)) {
-    await fs.writeFile(dest, decoded);
-    return rel;
+    try {
+      await fs.writeFile(dest, decoded);
+    } catch {
+      return null;
+    }
+    return (await bytesAt(dest)) === decoded.length ? rel : null;
   }
   const raw = `${dest}.src`;
   await fs.writeFile(raw, decoded);
@@ -203,10 +236,11 @@ export async function findRepoIcon(root, machine) {
   return avatar ?? (await repoFileIcon(root, machine).catch(() => null));
 }
 
-/** Whether an icon `findRepoIcon` or `pickedIcon` named is still on disk, so the
- *  sidebar never draws an `image()` that renders nothing and leaves an empty tile. */
+/** Whether an icon `findRepoIcon` or `pickedIcon` named can actually be drawn: a file
+ *  that is there and has bytes. `image()` draws nothing for an empty or missing one, so
+ *  publishing it would leave an 18 px hole where the letter tile belongs. */
 export async function iconOnDisk(rel) {
   if (!rel || typeof rel !== "string") return false;
   if (/^data:/i.test(rel)) return true;
-  return fileExists(`${appHome()}/${rel}`);
+  return (await bytesAt(`${appHome()}/${rel}`)) > 0;
 }

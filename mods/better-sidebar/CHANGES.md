@@ -32,8 +32,11 @@ Modified files:
   its top that it was ported from "the paddock" mod. A repo logo is now a raster only (an SVG can be
   an icon set's template and draw nothing at all), no deeper than three path components and not filed
   under `icons`, `templates`, `fixtures`, `vendor` or a vendor-style folder, so a template
-  `icon.svg` can no longer become an invisible tile. `iconOnDisk` keeps the sidebar from drawing an
-  icon whose file is gone, and a miss retries in a minute instead of ten.
+  `icon.svg` can no longer become an invisible tile. Every copy is checked on disk afterwards (the
+  runtime's `fs.writeFile` can accept a byte array and leave an empty file), and an avatar download
+  runs on this computer even when the space lives on another machine, because the file lands in this
+  computer's app home. `iconOnDisk` keeps the sidebar from drawing an icon whose file is missing or
+  empty; a miss retries in a minute instead of ten.
 - `views/spaces.js`: icons chosen by the old rule are dropped once (`repo.icons.rule`) instead of
   being drawn until they age out, so a bad pick becomes the letter tile at the next draw; the space
   menu closes the hover card and the live-ports popup, which used to stay up under the Project
