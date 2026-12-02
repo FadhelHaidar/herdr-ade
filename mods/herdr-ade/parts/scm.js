@@ -9,9 +9,9 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar }
 import { theme, settings, shared, openOverlay, panes, watchFolder, checking } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { readStatus, readDiffStat, readGraphCached, invalidate, paused, poll } from "../lib/repoCache.js";
+import { readStatus, readDiffStat, readGraphCached, readAheadBehind, invalidate, paused, poll } from "../lib/repoCache.js";
 import { assignLanes } from "../lib/graph.js";
-import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, aheadBehind, fetch, pull, push } from "../lib/scm.js";
+import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, fetch, pull, push } from "../lib/scm.js";
 import { here, repoOf } from "../lib/git.js";
 import { openFile, openDiffTab } from "../lib/editor.js";
 import { icon, badge } from "../lib/ui.js";
@@ -27,6 +27,9 @@ const pathsOf = (entry) => (entry.from ? [entry.from, entry.path] : [entry.path]
 // The graph rows: one 22 px line each, lanes drawn 10 px apart at the left.
 const LANE_W = 10, GRAPH_ROW = 22, GRAPH_MIN = 90, PAGE_MIN = 260, WATCH_DEBOUNCE_MS = 300;
 const laneColors = (th) => [th.ansi5, th.ansi4, th.ansi6, th.ansi2, th.ansi3, th.ansi1];
+// A watcher batch under `.git` may have moved a ref or the index; a source
+// edit cannot change the commit graph.
+const touchesGit = (paths) => paths.some((path) => /(^|[\\/])\.git([\\/]|$)/.test(String(path)));
 
 const stored = (key, fallback) => {
   try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
@@ -68,7 +71,7 @@ export class Scm {
     this.note = null; this.error = null; this.confirm = null; this.hoverRow = null;
     this.root = null; this.on = null; this.context = null; this.focus = null;
     this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingRefresh = false;
-    this.watchHandle = null; this.watchDebounce = null; this.watched = null;
+    this.watchHandle = null; this.watchDebounce = null; this.watched = null; this.watchGraph = false;
     this.repoKnown = false; this.rebuildingInputs = false;
     this.makeInputs();
     this.refresh(cx);
@@ -81,6 +84,7 @@ export class Scm {
     this.watchHandle?.cancel?.();
     this.watchHandle = null;
     this.watched = null;
+    this.watchGraph = false;
   }
 
   close() {
@@ -101,8 +105,11 @@ export class Scm {
 
   // Invalidates the checkout's cache and refreshes now, or queues one fresh scan
   // if another scan is already in flight (common on WSL/SSH round trips).
-  invalidateAndRefresh(cx) {
-    if (this.root) invalidate(this.root, this.on);
+  // `graph` is only set when the event can have moved a ref: a branch switch, a
+  // finished command, a refocus, or a `.git` watch batch. A source edit keeps
+  // the graph until its own TTL expires.
+  invalidateAndRefresh(cx, { graph = false } = {}) {
+    if (this.root) invalidate(this.root, this.on, { graph });
     else invalidate();
     if (this.busy || this.loading) {
       this.pendingRefresh = true;
@@ -128,7 +135,7 @@ export class Scm {
     const isPaused = paused();
     if (this.wasPaused && !isPaused) changed = true;
     this.wasPaused = isPaused;
-    if (changed) this.invalidateAndRefresh(cx);
+    if (changed) this.invalidateAndRefresh(cx, { graph: true });
   }
 
   watch(root, cx) {
@@ -145,10 +152,13 @@ export class Scm {
           if (this.watchHandle === handle) this.watchHandle = null;
           if (this.context !== context || this.watched !== root) break;
           if (!batch?.length) { this.watched = null; break; }
+          this.watchGraph = this.watchGraph || touchesGit(batch);
           this.watchDebounce?.cancel?.();
           this.watchDebounce = cx.timer.after(WATCH_DEBOUNCE_MS, (nextCx) => {
             this.watchDebounce = null;
-            if (this.context === context) this.invalidateAndRefresh(nextCx);
+            const graph = this.watchGraph;
+            this.watchGraph = false;
+            if (this.context === context) this.invalidateAndRefresh(nextCx, { graph });
           });
         }
       } catch {
@@ -210,10 +220,13 @@ export class Scm {
         }
         if (!top) { this.root = null; this.stats = { add: 0, del: 0 }; this.error = t("notGit"); return; }
         this.watch(top, cx);
+        // Status goes first: the other reads do not need it except the stat's
+        // `hasHead`, which is handed over instead of asked for a second time.
+        const statusTask = readStatus(top, on);
         const [status, sync, stats, log] = await Promise.all([
-          readStatus(top, on),
-          aheadBehind(top, on).catch(() => ({ upstream: null, ahead: 0, behind: 0 })),
-          readDiffStat(top, on).catch(() => ({ add: 0, del: 0 })),
+          statusTask,
+          readAheadBehind(top, on).catch(() => ({ upstream: null, ahead: 0, behind: 0 })),
+          readDiffStat(top, on, statusTask).catch(() => ({ add: 0, del: 0 })),
           readGraphCached(top, on).catch(() => []),
         ]);
         if (contextKey() !== context) return;
@@ -252,7 +265,7 @@ export class Scm {
       catch (e) { if (contextKey() === context) this.note = String(e?.message ?? e); }
       finally {
         this.busy = false; this.loading = false; this.pendingRefresh = false;
-        if (this.root) invalidate(this.root, this.on);
+        if (this.root) invalidate(this.root, this.on, { graph: true });
         this.refresh(cx);
         cx.notify();
       }

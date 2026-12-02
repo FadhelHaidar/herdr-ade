@@ -12,6 +12,7 @@ import { test } from "node:test";
 const mock = "data:text/javascript," + encodeURIComponent(`
   export const exec = (...args) => globalThis.adeCacheHost.exec(...args);
   export const readTextFile = (...args) => globalThis.adeCacheHost.readTextFile(...args);
+  export const hc = (...args) => globalThis.adeCacheHost.hc(...args);
   export const agents = () => globalThis.adeCacheHost.agents();
   export const window = () => globalThis.adeCacheHost.window();
   export const spaces = () => [];
@@ -21,8 +22,8 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
-  readStatus, readDiffStat, readChangesCached, readGraphCached, statusInterval, agentWorking, paused, invalidate, poll,
-  FAST_MS, SLOW_MS,
+  readStatus, readDiffStat, readChangesCached, readGraphCached, readAheadBehind, statusInterval, agentWorking, paused, invalidate, poll,
+  FAST_MS, SLOW_MS, GRAPH_MS,
 } = await import("../mods/herdr-ade/lib/repoCache.js");
 hook.deregister();
 
@@ -234,7 +235,70 @@ test("the top bar and the Changes panel agree past 50 untracked files", posix, a
   assert.equal(stat.add, sum);
 });
 
-test("a poll tick after statusInterval() does not hit the previous tick's graph cache", posix, async (t) => {
+test("a watcher-style invalidate does not force a graph re-read", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "first");
+  const { calls } = useHost({ status: "idle" });
+  invalidate();
+
+  const first = await readGraphCached(repo.root, "ssh-box");
+  const logs = () => calls.filter(([, args]) => args.includes("log")).length;
+  assert.equal(logs(), 1);
+
+  // A working-tree edit: the watcher invalidates the checkout, but the graph
+  // has its own TTL and no commit or ref changed.
+  await writeFile(join(repo.root, "a.txt"), "one\ntwo\n");
+  invalidate(repo.root, "ssh-box");
+  const again = await readGraphCached(repo.root, "ssh-box");
+  assert.deepEqual(again, first);
+  assert.equal(logs(), 1, "one watcher debounce does not run git log again");
+
+  // A ref event asks for the graph explicitly and does re-read it.
+  invalidate(repo.root, "ssh-box", { graph: true });
+  await readGraphCached(repo.root, "ssh-box");
+  assert.equal(logs(), 2);
+});
+
+const revParseHeadCalls = (calls) => calls.filter(([, args]) => args.includes("rev-parse") && args.includes("--verify") && args.includes("HEAD")).length;
+
+test("the stat scan reuses the status it is handed", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  const { calls, host } = useHost();
+  host.fs = async (path) => readFile(path, "utf8").catch(() => null);
+  invalidate();
+
+  // The Source Control panel asks both at once; the stat must not ask Git
+  // whether HEAD exists a second time beside the status read.
+  const statusTask = readStatus(repo.root, null);
+  const [status, stat] = await Promise.all([statusTask, readDiffStat(repo.root, null, statusTask)]);
+  assert.equal(status.hasHead, false);
+  assert.deepEqual(stat, { add: 1, del: 0 });
+  assert.equal(revParseHeadCalls(calls), 1, "only the status read asks for HEAD");
+});
+
+test("ahead/behind is read once until an invalidation", posix, async (t) => {
+  const repo = await repository(t);
+  const { calls } = useHost({ status: "idle" });
+  invalidate();
+  const upstreamCalls = () => calls.filter(([, args]) => args.includes("--abbrev-ref") && args.includes("--symbolic-full-name")).length;
+
+  const [a, b] = await Promise.all([readAheadBehind(repo.root, null), readAheadBehind(repo.root, null)]);
+  assert.deepEqual(a, { upstream: null, ahead: 0, behind: 0 });
+  assert.deepEqual(b, a);
+  assert.equal(upstreamCalls(), 1, "two callers share one read");
+
+  await readAheadBehind(repo.root, null);
+  assert.equal(upstreamCalls(), 1, "a poll tick does not ask again");
+
+  invalidate(repo.root, null);
+  await readAheadBehind(repo.root, null);
+  assert.equal(upstreamCalls(), 2, "an invalidation asks again");
+});
+
+test("the graph stays cached until its own TTL, not the poll pace", posix, async (t) => {
   const repo = await repository(t);
   await writeFile(join(repo.root, "a.txt"), "one\n");
   await repo.ok("add", "-A");
@@ -263,11 +327,11 @@ test("a poll tick after statusInterval() does not hit the previous tick's graph 
   await readGraphCached(repo.root, "ssh-box");
   assert.equal(calls.filter(([, args]) => args.includes("log")).length, 1);
 
-  // A new commit lands, and the next poll tick fires SLOW_MS after the first scan started.
+  // A new commit lands, and the next read is one graph TTL after the first scan started.
   await writeFile(join(repo.root, "b.txt"), "two\n");
   await repo.ok("add", "-A");
   await repo.ok("commit", "-qm", "second");
-  now = 1_000_000 + SLOW_MS;
+  now = 1_000_000 + GRAPH_MS;
 
   const second = await readGraphCached(repo.root, "ssh-box");
   assert.equal(second.length, 2);

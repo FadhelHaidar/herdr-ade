@@ -12,9 +12,13 @@ import { READ } from "./git.js";
 import { readScmStatus } from "./scmStatus.js";
 import { readChanges, resetUntrackedLines, untrackedLineCounts } from "./changes.js";
 import { graphLog } from "./graph.js";
+import { aheadBehind } from "./scm.js";
 
 export const FAST_MS = 2500;
 export const SLOW_MS = 10_000;
+// The commit graph changes only when a commit, branch, or ref does, so it can
+// sit out several of the working tree's faster ticks.
+export const GRAPH_MS = 30_000;
 // Keep cache TTL slightly shorter than the poll interval and stamp at scan start,
 // so a poll tick never hits the cache from the previous tick due to git latency.
 const TTL_MARGIN_MS = 500;
@@ -109,9 +113,12 @@ export function readStatus(root, on = null) {
   return cached(keyOf(root, on), "status", () => readScmStatus(root, on), cacheTtl());
 }
 
-async function scanDiffStat(root, on) {
-  const cachedStatus = cache.get(keyOf(root, on))?.status?.value;
-  const hasHead = cachedStatus ? cachedStatus.hasHead : (await exec("git", [...READ, "rev-parse", "--verify", "HEAD"], { cwd: root, on })).code === 0;
+async function scanDiffStat(root, on, status = null) {
+  // The panel passes its in-flight status read, so this scan does not run a
+  // second `git rev-parse --verify HEAD` beside the one status already runs.
+  const record = cache.get(keyOf(root, on))?.status;
+  const known = status ? await status : (record && !record.stale ? record.value : null);
+  const hasHead = known ? known.hasHead : (await exec("git", [...READ, "rev-parse", "--verify", "HEAD"], { cwd: root, on })).code === 0;
   const [num, fresh] = await Promise.all([
     exec("git", [...READ, "diff", ...(hasHead ? ["HEAD"] : ["--cached"]), "--numstat"], { cwd: root, on }),
     exec("git", [...READ, "ls-files", "--others", "--exclude-standard"], { cwd: root, on }),
@@ -130,9 +137,15 @@ async function scanDiffStat(root, on) {
   return { add, del };
 }
 
-/** Added and deleted line counts for the top bar's `+n -n` chip. */
-export function readDiffStat(root, on = null) {
-  return cached(keyOf(root, on), "stat", () => scanDiffStat(root, on), cacheTtl());
+/**
+ * Added and deleted line counts for the top bar's `+n -n` chip.
+ * @param {string} root
+ * @param {string|null} [on]
+ * @param {object|Promise<object>|null} [status] a status read already under
+ *   way or finished, so its `hasHead` is reused instead of asked again.
+ */
+export function readDiffStat(root, on = null, status = null) {
+  return cached(keyOf(root, on), "stat", () => scanDiffStat(root, on, status), cacheTtl());
 }
 
 /**
@@ -144,19 +157,29 @@ export function readChangesCached(root, on = null) {
 }
 
 /**
- * The Source Control panel's graph preview: the last commits, on the same scan
- * and the same pace as the status beside them.
+ * The Source Control panel's graph preview: the last commits. It is cached for
+ * `GRAPH_MS`, independent of the working tree's adaptive pace.
  */
 export function readGraphCached(root, on = null) {
-  return cached(keyOf(root, on), "graph", () => graphLog(root, on), cacheTtl());
+  return cached(keyOf(root, on), "graph", () => graphLog(root, on), GRAPH_MS);
+}
+
+/**
+ * The branch's distance from its upstream. It has no TTL: commits, fetches,
+ * and branch switches invalidate it, while the working tree's ticks do not.
+ */
+export function readAheadBehind(root, on = null) {
+  return cached(keyOf(root, on), "aheadBehind", () => aheadBehind(root, on), Infinity);
 }
 
 /**
  * Marks one checkout's cached fields stale, or drops every checkout's cache
  * when `root` is left out. A stale field keeps its old value but is read again
- * on the next call; the other fields stay fresh.
+ * on the next call; the other fields stay fresh. The graph is TTL-driven, so a
+ * working-tree event leaves it alone unless the caller passes `{ graph: true }`
+ * (a branch switch, a commit, or a `.git` change).
  */
-export function invalidate(root, on = null) {
+export function invalidate(root, on = null, { graph = false } = {}) {
   if (root === undefined) {
     cache.clear();
     resetUntrackedLines();
@@ -165,7 +188,10 @@ export function invalidate(root, on = null) {
   resetUntrackedLines(root);
   const entry = cache.get(keyOf(root, on));
   if (!entry) return;
-  for (const field of Object.keys(entry)) markStale(entry, field);
+  for (const field of Object.keys(entry)) {
+    if (field === "graph" && !graph) continue;
+    markStale(entry, field);
+  }
 }
 
 /**
