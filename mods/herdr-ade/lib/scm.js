@@ -1,7 +1,7 @@
 // Source Control that changes things: staging one file or all of them,
-// unstaging, committing what is staged, the index and working-tree diffs, the
-// branch's distance from its upstream, fetch / pull / push, branches, and the
-// one call that hands review notes to a running agent.
+// unstaging, committing what is staged (or just the picked rows), the index and
+// working-tree diffs, the branch's distance from its upstream, fetch / pull /
+// push, branches, and the one call that hands review notes to a running agent.
 //
 // Two rules from the README live here: `commitStaged` names no pathspec, so it
 // commits the index and nothing else (a stage-all action stays explicit), and
@@ -54,6 +54,25 @@ export async function commitStaged(root, on, { summary, body = "", amend = false
   if (!text) throw new Error("a commit needs a summary");
   const more = String(body ?? "").trim();
   ok(await run(root, on, ["commit", "-m", text, ...(more ? ["-m", more] : []), ...(amend ? ["--amend"] : [])]));
+}
+
+const pathsOf = (files) => files.flatMap((f) => (f.from ? [f.from, f.path] : [f.path]));
+
+/**
+ * Commits just the picked rows of a change list, through the index: stage the
+ * picked paths, take every unticked tracked path back out of the index (one
+ * that was staged elsewhere must not ride along), then commit the index with
+ * no pathspec. Unticked untracked paths are skipped because `git restore
+ * --staged` fails on a path Git does not know.
+ * @param {{ picked: { path: string, from?: string, status?: string, fresh?: boolean }[],
+ *   unticked?: { path: string, from?: string, status?: string, fresh?: boolean }[],
+ *   hasHead?: boolean, summary: string, body?: string }} request
+ */
+export async function commitPicked(root, on, { picked, unticked = [], hasHead = true, summary, body = "" }) {
+  await stage(root, on, pathsOf(picked));
+  const tracked = unticked.filter((f) => f.status !== "?" && !f.fresh);
+  if (tracked.length) await unstage(root, on, pathsOf(tracked), hasHead);
+  await commitStaged(root, on, { summary, body });
 }
 
 /**

@@ -184,16 +184,6 @@ export function splitRows(rows) {
   return out;
 }
 
-// Commits the given files only (all of them: plain add -A + commit).
-export async function commit(root, on, paths, all, summary, body) {
-  const message = ["-m", summary, ...(body ? ["-m", body] : [])];
-  const steps = all ? [["add", "-A"], ["commit", ...message]] : [["add", "-A", "--", ...paths], ["commit", ...message, "--", ...paths]];
-  for (const args of steps) {
-    const r = await exec("git", args, { cwd: root, on });
-    if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-  }
-}
-
 // Throws away a file's changes: back to HEAD, or deleted if git never had it.
 export async function discard(root, on, file, hasHead) {
   const r = file.fresh

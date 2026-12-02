@@ -7,8 +7,8 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, 
 import { props, theme, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
 import { t } from "../lib/i18n.js";
 import { git, here } from "../lib/git.js";
-import { fileDiff, commitFileDiff, unifiedRows, splitRows, commit, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
-import { fileDiff as scmFileDiff } from "../lib/scm.js";
+import { fileDiff, commitFileDiff, unifiedRows, splitRows, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
+import { fileDiff as scmFileDiff, commitPicked } from "../lib/scm.js";
 import { openFile as openEditorFile, adoptDiffTab } from "../lib/editor.js";
 import { readChangesCached, invalidate } from "../lib/repoCache.js";
 import { isImage, imageVersions, imageSize, fit } from "../lib/images.js";
@@ -193,9 +193,9 @@ export class Diff {
   doCommit(cx) {
     const summary = this.summary.value().trim(), picked = this.files.filter((f) => !this.excluded.has(f.path));
     if (!summary || !picked.length) return;
-    const body = this.body.value().trim(), all = picked.length === this.files.length;
+    const body = this.body.value().trim(), unticked = this.files.filter((f) => this.excluded.has(f.path));
     this.act(cx, async () => {
-      await commit(this.root, this.on, picked.flatMap((f) => (f.from ? [f.from, f.path] : [f.path])), all, summary, body);
+      await commitPicked(this.root, this.on, { picked, unticked, hasHead: this.hasHead, summary, body });
       this.summary.set_value(""); this.body.set_value(""); this.excluded = new Set(); this.showFile(null);
     }, "commitFailed");
   }

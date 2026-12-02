@@ -1,6 +1,7 @@
 // Source Control's write side, exercised against real checkouts: staging,
-// unstaging, committing the index only, index vs working-tree diffs, the
-// upstream gap, fetch/pull/push over a real bare remote, and branches.
+// unstaging, committing the index only or a picked subset, index vs
+// working-tree diffs, the upstream gap, fetch/pull/push over a real bare
+// remote, and branches.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -19,7 +20,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
-  stage, stageAll, unstage, unstageAll, commitStaged, fileDiff, discardWorktree,
+  stage, stageAll, unstage, unstageAll, commitStaged, commitPicked, fileDiff, discardWorktree,
   aheadBehind, fetch, pull, push, createBranch, deleteBranch, sendToAgent,
 } = await import("../mods/herdr-ade/lib/scm.js");
 hook.deregister();
@@ -153,6 +154,87 @@ test("amend replaces the last commit instead of adding one", posix, async (t) =>
   assert.equal((await repo.ok("rev-list", "--count", "HEAD")).stdout.trim(), "1");
   assert.equal((await repo.ok("log", "-1", "--format=%s")).stdout.trim(), "first, reworded");
   assert.deepEqual(await repo.status(), []);
+});
+
+test("a picked-only commit touches only the picked paths", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n"); await repo.write("b.txt", "b1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.write("a.txt", "a2\n"); await repo.write("b.txt", "b2\n");
+  useHost();
+
+  await commitPicked(repo.root, null, {
+    picked: [{ path: "b.txt", status: "M" }],
+    unticked: [{ path: "a.txt", status: "M" }],
+    hasHead: true,
+    summary: "b only",
+  });
+  assert.deepEqual((await repo.ok("show", "--format=", "--name-only", "HEAD")).stdout.trim().split("\n"), ["b.txt"]);
+  assert.deepEqual(await repo.status(), [" M a.txt"]);
+});
+
+test("an unticked path staged elsewhere leaves the index, change kept", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n"); await repo.write("b.txt", "b1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  // a.txt is staged by someone else (the Source Control panel); b.txt is not.
+  await repo.write("a.txt", "a2\n"); await repo.ok("add", "a.txt");
+  await repo.write("b.txt", "b2\n");
+  const calls = useHost();
+
+  await commitPicked(repo.root, null, {
+    picked: [{ path: "b.txt", status: "M" }],
+    unticked: [{ path: "a.txt", status: "M" }],
+    hasHead: true,
+    summary: "b only",
+  });
+  assert.deepEqual((await repo.ok("show", "--format=", "--name-only", "HEAD")).stdout.trim().split("\n"), ["b.txt"]);
+  assert.deepEqual(await repo.status(), [" M a.txt"]);
+  assert.equal(await readFile(join(repo.root, "a.txt"), "utf8"), "a2\n");
+  assert.ok(calls.exec.some(([, args]) => args.includes("restore")), "the unticked path went back out of the index");
+});
+
+test("an unticked untracked path does not fail the commit", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.write("a.txt", "a2\n");
+  await repo.write("scratch.txt", "throwaway\n");
+  const calls = useHost();
+
+  await commitPicked(repo.root, null, {
+    picked: [{ path: "a.txt", status: "M" }],
+    unticked: [{ path: "scratch.txt", status: "?", fresh: true }],
+    hasHead: true,
+    summary: "a only",
+  });
+  assert.deepEqual(await repo.status(), ["?? scratch.txt"]);
+  assert.equal(await readFile(join(repo.root, "scratch.txt"), "utf8"), "throwaway\n");
+  assert.ok(!calls.exec.some(([, args]) => args.includes("restore") || args.includes("rm")), "an untracked path is never unstaged");
+});
+
+test("the picked commit passes no pathspec and no add to git commit", posix, async (t) => {
+  const repo = await repository(t);
+  await repo.write("a.txt", "a1\n"); await repo.write("b.txt", "b1\n");
+  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
+  await repo.write("a.txt", "a2\n"); await repo.write("b.txt", "b2\n");
+  const calls = useHost();
+
+  await commitPicked(repo.root, null, {
+    picked: [{ path: "b.txt", status: "M" }],
+    unticked: [{ path: "a.txt", status: "M" }],
+    hasHead: true,
+    summary: "b only",
+    body: "why",
+  });
+  const adds = calls.exec.filter(([, args]) => args.includes("add"));
+  assert.equal(adds.length, 1, "one explicit add");
+  assert.deepEqual(adds[0][1].slice(adds[0][1].indexOf("--") + 1), ["b.txt"], "the add names only the picked path");
+  const commit = calls.exec.find(([, args]) => args.includes("commit"));
+  assert.ok(commit, "the commit ran");
+  assert.ok(!commit[1].includes("add"), "no add inside the commit call");
+  assert.ok(!commit[1].includes("--"), `commit carries no pathspec: ${commit[1].join(" ")}`);
+  assert.deepEqual(commit[1].slice(commit[1].indexOf("commit") + 1), ["-m", "b only", "-m", "why"]);
 });
 
 test("the index diff and the working-tree diff are different pictures", posix, async (t) => {
