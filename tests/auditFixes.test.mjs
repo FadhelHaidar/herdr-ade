@@ -1,5 +1,5 @@
 // Regression tests for the layout/mod audit fixes: scroll containers, runtime crash guards,
-// host command deduplication, editor ID uniqueness, and cross-platform URI/hook helpers.
+// host command dispatch, editor ID uniqueness, and cross-platform URI/hook helpers.
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -107,25 +107,6 @@ test("Search.takeCommand does not shadow Search.prototype.command", async () => 
   assert.equal(typeof part.command, "function", "takeCommand must not overwrite Search.prototype.command");
   assert.equal(part.lastCommandNonce, "n-1");
   assert.doesNotThrow(() => part.command("search", cx));
-});
-
-test("non-Host HerdrAde parts skip TAB_COMMANDS when ade-host is mounted in layout", async () => {
-  const runs = [];
-  const sharedState = {};
-  const queue = ["search"];
-  const { default: HerdrAde } = await loadPanel("../mods/herdr-ade/main.js?dedup=1", {
-    nextCommand: () => (queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {})),
-    layout: () => ({ id: "root", children: [{ id: "ade-host" }] }),
-    run: (name, args) => { runs.push([name, args]); },
-    setShared: (k, v) => { sharedState[k] = v; },
-    shared: (k) => sharedState[k],
-    props: () => ({ part: "files" }),
-  });
-  const view = new HerdrAde();
-  view.init({ part: "files" }, context());
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(runs, [], "files copy should let ade-host handle TAB_COMMANDS");
-  assert.equal(sharedState["herdr-ade.command"], undefined);
 });
 
 test("EditorPart gives split instances distinct IDs and defers handleRequest out of render()", async () => {

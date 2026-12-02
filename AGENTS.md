@@ -46,9 +46,9 @@ this checkout.
 3. **Guard infinite `nextCommand()` loops** with `if (cx.spawn && !checking())` —
    `herdr-app check` loads a mod once and flags stranded async tasks.
 4. **A hidden part receives no `nextCommand()`.** The layout keeps the 0 px
-   `ade-host` (`part: "host"`) mounted always; panel-owned `TAB_COMMANDS` in
-   `main.js` must show `panel`, select the child in `panel-body`, then pass
-   `{ name, nonce }` via `shared("herdr-ade.command")`.
+   `ade-host` (`part: "host"`) mounted always; `Host.command` in `main.js` must
+   show `panel`, select the child in `panel-body`, then pass `{ name, nonce }`
+   via `shared("herdr-ade.command")`.
 5. **Never assume a local POSIX shell** while the UI runs on Windows: clipboard via
    `cx.write_to_clipboard`, local Windows ops via `lib/powershell.js`, remote work
    via POSIX `sh` with positional argv (`"$1"`), never interpolated.

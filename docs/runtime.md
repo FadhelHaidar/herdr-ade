@@ -30,10 +30,10 @@ A part that is not drawn never receives a request to act.
 Thus the layout keeps a 0 px `ade-host` block (`part: "host"`) mounted at all times.
 It makes the global `herdr-ade.*` commands (`newTerminal`, `focusSidebar`, `find`, `diff`, `search`) operate while the right panel is hidden.
 
-Panel-owned commands cannot use that host alone:
-`TAB_COMMANDS` in `main.js` must show the `panel` block,
-select the correct child in `panel-body`,
-*then* transfer focus.
+Panel-owned commands run through that host too: `Host.command` handles them in the same switch.
+For `search` it must show the `panel` block,
+select the `search` child in `panel-body`,
+*then* hand `{ name, nonce }` to the part on `shared("herdr-ade.command")`.
 A panel entry point that assumes it is already visible causes the fault "command does nothing on first use".
 
 ## QuickJS `buffer` and `crypto` Are Stubs

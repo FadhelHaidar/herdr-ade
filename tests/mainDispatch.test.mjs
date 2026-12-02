@@ -1,5 +1,6 @@
-// A key or palette entry for a panel that is not on screen: main.js shows that
-// panel's tab and hands the command over, because a hidden part hears nothing.
+// A key or palette entry for a panel that is not on screen: Host.command in
+// main.js shows that panel's tab and hands the command over, because a hidden
+// part hears nothing.
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,31 +8,31 @@ import { test } from "node:test";
 
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 
-const calls = [], shared = {}, commands = ["search", "save"];
-// One command per turn, then silence (a real loop parks on nextCommand).
-const nextCommand = () => (commands.length ? Promise.resolve(commands.shift()) : new Promise(() => {}));
-
-const { default: HerdrAde, PARTS, TAB_COMMANDS, nodeOf } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/main.js", {
-  nextCommand,
-  run: (name, args) => { calls.push([name, args]); return null; },
-  setShared: (key, value) => { shared[key] = value; return null; },
+const calls = [], shared = {}, dispatch = [];
+const { PARTS, nodeOf } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/main.js", {
+  run: (name, args) => { calls.push([name, args]); dispatch.push([name, args]); return null; },
+  setShared: (key, value) => { shared[key] = value; dispatch.push(["shared", key, value]); return null; },
   shared: (key) => shared[key],
-  props: () => ({ part: "files" }),
-  checking: () => false,
   readTextFile: async (path) => (path.endsWith(".svg") ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>' : "line1\nline2\nline3\n"),
 }));
 const { walk } = await import("./panelHarness.mjs");
 
-test("a panel command from another tab shows that tab and hands the command over", async () => {
-  const view = new HerdrAde();
-  view.init({ part: "files" }, { spawn: (body) => { body({ notify() {} }); }, notify() {}, timer: { after: () => ({ cancel() {} }) } });
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual(calls, [
+test("Host.command('search') shows the panel, selects the search tab, and hands over a nonce", () => {
+  assert.ok(PARTS.host.COMMANDS.includes("search"), "the host claims the search command");
+  dispatch.length = 0;
+  new PARTS.host().command("search");
+  assert.equal(dispatch.length, 3, "show, select, then the shared handoff");
+  assert.deepEqual(dispatch.slice(0, 2), [
     ["layout.show", { id: "panel" }],
     ["layout.select", { stack: "panel-body", child: "search" }],
   ]);
-  assert.equal(shared["herdr-ade.command"].name, "search");
-  assert.ok(shared["herdr-ade.command"].nonce, "the handoff carries a nonce so it runs once");
+  const [kind, key, payload] = dispatch[2];
+  assert.equal(kind, "shared");
+  assert.equal(key, "herdr-ade.command");
+  assert.deepEqual(Object.keys(payload), ["name", "nonce"]);
+  assert.equal(payload.name, "search");
+  assert.match(payload.nonce, /^\d+:\d+$/, "the handoff carries a nonce so it runs once");
+  assert.equal(shared["herdr-ade.command"], payload);
 });
 
 test("every palette entry, keybinding, and layout part resolves cleanly", async () => {
@@ -57,10 +58,6 @@ test("every palette entry, keybinding, and layout part resolves cleanly", async 
   await Promise.all(modChecks);
 
   const handled = new Set(Object.values(PARTS).flatMap((Part) => Part.COMMANDS ?? []));
-  for (const [cmd, child] of Object.entries(TAB_COMMANDS)) {
-    assert.ok(PARTS[child], `TAB_COMMANDS.${cmd} targets missing part "${child}"`);
-    assert.ok(handled.has(cmd), `TAB_COMMANDS.${cmd} has no part claiming COMMANDS`);
-  }
 
   for (const entry of mod.palette ?? []) {
     if (entry.command.startsWith("herdr-ade.")) {

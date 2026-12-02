@@ -3,12 +3,11 @@
 // Editor, Diff, Review, Finder, FileMenu, DrawerTabs, and the 0px Host) live
 // here and the layout picks a part with `props.part`.
 import { View, div } from "gpui-kit";
-import { props, nextCommand, run, setShared, checking, openOverlay, layout, window } from "herdr";
+import { props, nextCommand, run, setShared, checking, openOverlay, window } from "herdr";
 import { resolveLocale } from "./lib/i18n.js";
 import { here } from "./lib/git.js";
 import { openDiffTab, pruneEditors } from "./lib/editor.js";
 import { pruneImageCache } from "./lib/images.js";
-import { find } from "./lib/ui.js";
 import { Diff } from "./parts/diff.js";
 import { Review } from "./parts/review.js";
 import { EditorPart } from "./parts/editor.js";
@@ -75,9 +74,6 @@ export const PARTS = {
   drawerTabs: DrawerTabs,
 };
 
-// Commands a right-panel tab owns: pressing the key (or picking the palette entry)
-// from anywhere shows the right panel and selects that tab.
-export const TAB_COMMANDS = { search: "search" };
 let commandSeq = 0;
 
 class Missing {
@@ -92,21 +88,14 @@ export default class HerdrAde extends View {
     this.part = Part ? new Part() : new Missing(p.part);
     this.part.init?.(p, cx);
     // Key commands ("herdr-ade.<name>" in keys.json) reach every shown copy; a
-    // part handles the ones it knows (COMMANDS in its class). A command that
-    // belongs to a panel on another tab is never delivered with that panel hidden,
-    // so this shows the tab and hands the command over instead.
+    // part handles the ones it knows (COMMANDS in its class). The 0 px ade-host is
+    // always mounted, so Host.command is the one that receives the global commands.
     // `check` loads the mod once and throws it away; a loop awaiting the next key
     // would be a stranded task and would report as one.
     if (cx.spawn && !checking()) cx.spawn(async (cx) => {
       for (;;) {
         const name = await nextCommand();
-        if (this.part.constructor.COMMANDS?.includes(name)) {
-          this.part.command?.(name, cx);
-        } else if (TAB_COMMANDS[name] && !find(layout(), "ade-host")) {
-          run("layout.show", { id: "panel" });
-          run("layout.select", { stack: "panel-body", child: TAB_COMMANDS[name] });
-          setShared("herdr-ade.command", { name, nonce: `${Date.now()}:${++commandSeq}` });
-        }
+        if (this.part.constructor.COMMANDS?.includes(name)) this.part.command?.(name, cx);
       }
     });
   }

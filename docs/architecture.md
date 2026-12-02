@@ -99,7 +99,8 @@ export const PARTS = { host: Host, diff: Diff, review: Review, editor: EditorPar
 
 `link.js` is the terminal `Ctrl+Click` handler (`kind: "file"`, pattern `.+`, from `mod.json`).
 Commands are declared in the `mod.json` palette.
-`Host` dispatches them through `TAB_COMMANDS`.
+`Host.command` is the only dispatcher, a switch over `Host.COMMANDS`.
+For `search` it shows the `panel` block, selects the `search` child, then hands `{ name, nonce }` on `shared("herdr-ade.command")`.
 
 Libraries (`lib/`) that are not a UI:
 
