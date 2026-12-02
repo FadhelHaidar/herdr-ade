@@ -104,34 +104,24 @@ export default class Tabs extends View {
     this.clearPress();
   }
 
-  // The side panel is remembered per space: switching shows that space's choice
-  // (open on the layout default if it never had one), and opening or closing it records it.
+  // The panel's open or closed state is the user's global choice: switching
+  // spaces never changes it. Only the tab it shows is remembered per space, so
+  // one space can come back to Files while another sits on Source Control.
   syncPanel(space, panel, body, enabled, liveSpaces) {
     if (!space || !panel) return;
-    const now = panel.hidden ? null : body?.active ?? null;
+    const active = !panel.hidden && enabled.includes(body?.active) ? body.active : null;
     if (space.id !== this.space) {
-      const first = this.space === undefined;
-      this.space = space.id; this.pending = null;
-      if (!(first && !(space.id in this.panels))) {
-        const stored = space.id in this.panels ? this.panels[space.id] : (enabled.includes(body?.active) ? body.active : enabled[0] ?? null),
-          want = enabled.includes(stored) ? stored : null;
-        if (want !== now) {
-          this.pending = { want, until: Date.now() + 1000 };
-          if (want) { run("layout.select", { stack: "panel-body", child: want }); run("layout.show", { id: "panel" }); }
-          else run("layout.hide", { id: "panel" });
-          return;
-        }
+      this.space = space.id;
+      const stored = this.panels[space.id];
+      if (active && stored !== active && enabled.includes(stored)) {
+        run("layout.select", { stack: "panel-body", child: stored });
+        return; // record on the next render, once that tab is the one on screen
       }
     }
-    // Until the restore lands (or something else won), the old state isn't a choice.
-    if (this.pending) {
-      if (this.pending.want !== now && Date.now() < this.pending.until) return;
-      this.pending = null;
-    }
-    if (this.panels[space.id] === now) return;
+    if (!active || this.panels[space.id] === active) return;
     const liveIds = new Set(liveSpaces.map((s) => s.id));
     for (const id of Object.keys(this.panels)) if (!liveIds.has(id)) delete this.panels[id];
-    this.panels[space.id] = now;
+    this.panels[space.id] = active;
     localStorage.setItem("panels", JSON.stringify(this.panels));
   }
 
