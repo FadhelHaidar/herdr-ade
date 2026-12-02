@@ -4,12 +4,13 @@
 // ../NOTICE); changed to 2code's flat look and behavior, translated text.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
-import { spaces, panes, focused, exec, watchFolder, theme, settings, window, shared, openOverlay, checking } from "herdr";
+import { spaces, panes, focused, exec, watchFolder, theme, settings, window, shared, openOverlay, notify, checking } from "herdr";
 import { t } from "../lib/i18n.js";
 import { READ, place, here } from "../lib/git.js";
 import { icon } from "../lib/ui.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
+import { moveInto as movePaths } from "../lib/fileops.js";
 import { poll, readStatus, invalidate, paused } from "../lib/repoCache.js";
 
 function location() {
@@ -22,7 +23,7 @@ function location() {
 }
 const key = () => JSON.stringify(location());
 const PER_FOLDER = 500, TOTAL = 5000, MAX_SAVED_CONTEXTS = 32, WATCH_DEBOUNCE_MS = 300;
-const IGNORED_TTL_MS = 60_000, MAX_IGNORED_ROOTS = 16;
+const IGNORED_TTL_MS = 60_000, MAX_IGNORED_ROOTS = 16, DRAG_PX = 4;
 const normPath = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 
 // A cheap, order-independent fingerprint of a set or a path->mark map. Two
@@ -96,6 +97,7 @@ export class Files {
     this.entryRev = 0; this.entrySigs = new Map(); this.markSig = ""; this.dirtySig = ""; this.ignoredSig = ""; this.shown = null; this.ignoredCache = new Map();
     this.watchHandle = null; this.watchDebounce = null; this.watchPaths = new Set(); this.watched = null;
     this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingScan = null;
+    this.selected = new Set(); this.anchor = null; this.order = []; this.press = null; this.drop = null;
     this.refresh(cx);
     // The timer is the backstop: it re-reads the root and the Git marks, while
     // watchFolder reloads only the folders its changed paths reach. Without a
@@ -291,6 +293,7 @@ export class Files {
       this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set(); this.error = null;
       this.capped = new Set(); this.limited = false;
       this.entryRev = 0; this.entrySigs = new Map(); this.markSig = ""; this.dirtySig = ""; this.ignoredSig = ""; this.shown = null;
+      this.selected = new Set(); this.anchor = null; this.order = []; this.press = null; this.drop = null;
       this.loading = false;
       scope = allScope();
     } else {
@@ -356,6 +359,7 @@ export class Files {
       finally {
         if (this.context === context) {
           this.loading = false;
+          this.pruneSelection();
           const pending = this.pendingScan;
           this.pendingScan = null;
           this.notifyIfChanged(cx);
@@ -363,6 +367,101 @@ export class Files {
         }
       }
     });
+  }
+
+  // Selection is by absolute path, which is what the file operations take, and
+  // in draw order, so a shift-click is a slice of `this.order`.
+  select(abs, { toggle = false, range = false } = {}) {
+    if (range && this.anchor) {
+      const from = this.order.indexOf(this.anchor), to = this.order.indexOf(abs);
+      if (from >= 0 && to >= 0) {
+        this.selected = new Set(this.order.slice(Math.min(from, to), Math.max(from, to) + 1));
+        return;
+      }
+    }
+    if (toggle) {
+      if (this.selected.has(abs)) this.selected.delete(abs); else this.selected.add(abs);
+      this.anchor = abs;
+      return;
+    }
+    this.selected = new Set([abs]); this.anchor = abs;
+  }
+
+  // A dragged set cannot land inside itself or inside one of its own folders.
+  canDrop(folder) {
+    if (!folder) return false;
+    for (const abs of this.selected) if (abs === folder || folder.startsWith(abs + "/")) return false;
+    return true;
+  }
+
+  beginPress(entry, path, abs, event, cx) {
+    const m = event?.modifiers ?? {};
+    if (m.platform || m.control) { this.select(abs, { toggle: true }); this.press = null; cx.notify(); return; }
+    if (m.shift) { this.select(abs, { range: true }); this.press = null; cx.notify(); return; }
+    if (!this.selected.has(abs)) this.select(abs);
+    this.press = { path, abs, dir: Boolean(entry.dir), x: event?.position?.x ?? 0, y: event?.position?.y ?? 0, moved: false };
+    cx.notify();
+  }
+
+  // A move past DRAG_PX turns the press into a drag; the folder under the
+  // pointer is the drop target and gets the highlight.
+  overRow(entry, abs, event, cx) {
+    const press = this.press;
+    if (!press) return;
+    const dx = (event?.position?.x ?? 0) - press.x, dy = (event?.position?.y ?? 0) - press.y;
+    if (!press.moved) {
+      if (dx * dx + dy * dy < DRAG_PX * DRAG_PX) return;
+      press.moved = true;
+    }
+    const drop = entry.dir && this.canDrop(abs) ? abs : null;
+    if (drop !== this.drop) { this.drop = drop; cx.notify(); }
+  }
+
+  endPress(entry, path, abs, cx) {
+    const press = this.press, drop = this.drop;
+    this.press = null; this.drop = null;
+    if (!press) return;
+    if (press.moved) {
+      if (drop && drop !== press.abs) this.moveSelection(drop, cx);
+      else cx.notify();
+      return;
+    }
+    if (entry.dir) this.toggle(path, cx);
+    else cx.spawn(async (cx) => { await openFile(cx, { path: abs, on: this.on, root: this.root }); });
+  }
+
+  // A release outside any row, or on empty space, drops the drag.
+  cancelPress(cx) {
+    if (!this.press && !this.drop) return;
+    this.press = null; this.drop = null;
+    cx.notify();
+  }
+
+  moveSelection(folder, cx) {
+    const paths = [...this.selected].filter((abs) => abs !== folder);
+    if (!paths.length) return;
+    cx.spawn(async (cx) => {
+      try {
+        const { done, skipped } = await movePaths(paths, folder, this.on);
+        this.selected = new Set();
+        this.invalidateAndRefresh(cx);
+        notify({ title: t("movedMany", { done, skipped }), timeout: 3000 });
+      } catch (e) { notify({ title: String(e?.message ?? e), level: "error" }); }
+    });
+  }
+
+  // A changed folder can remove rows: a selected path that no longer sits in a
+  // loaded folder leaves the selection.
+  pruneSelection() {
+    if (!this.selected.size || !this.entries.get("")) return;
+    const base = `${this.root}/`;
+    for (const abs of [...this.selected]) {
+      if (!abs.startsWith(base)) { this.selected.delete(abs); continue; }
+      const rel = abs.slice(base.length), slash = rel.lastIndexOf("/");
+      const folder = slash < 0 ? "" : rel.slice(0, slash), name = slash < 0 ? rel : rel.slice(slash + 1);
+      if (!(this.entries.get(folder) ?? []).some((e) => e.name === name)) this.selected.delete(abs);
+    }
+    if (this.anchor && !this.selected.has(this.anchor)) this.anchor = null;
   }
 
   toggle(path, cx) {
@@ -403,7 +502,7 @@ export class Files {
 
   menu(entry, path) {
     const space = spaces().find((s) => s.active)?.id;
-    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: entry.dir ? 300 : 330, props: { part: "fileMenu", path: `${this.root}/${path}`, dir: entry.dir, root: this.root, on: this.on, space } });
+    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: entry.dir ? 300 : 330, props: { part: "fileMenu", path: `${this.root}/${path}`, dir: entry.dir, root: this.root, on: this.on, space, selected: [...this.selected] } });
   }
 
   rows(prefix, depth, out, th) {
@@ -414,11 +513,16 @@ export class Files {
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
       const abs = `${this.root}/${path}`, norm = `${this.normRoot}/${path}`;
       const mark = this.marks[norm], changed = entry.dir && this.dirty.has(norm), ignored = this.isIgnored(norm);
+      this.order.push(abs);
       out.push(h_flex().id(`file-${path}`).h(24).flex_none().mx(4).pl(4 + depth * 12).pr(6).gap(5).items_center().rounded(4).cursor_pointer()
         .when(ignored, (el) => el.opacity(0.5))
-        .text_color(mark ? markColor(mark, th) : th.muted).hover((s) => s.bg(th.hover).text_color(mark ? markColor(mark, th) : th.foreground))
-        .on_click((_e, cx) => (entry.dir ? this.toggle(path, cx) : cx.spawn(async (cx) => { await openFile(cx, { path: abs, on: this.on, root: this.root }); })))
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(entry, path); })
+        .when(this.selected.has(abs), (el) => el.bg(th.selected))
+        .when(this.drop === abs, (el) => el.bg(th.accent))
+        .text_color(mark ? markColor(mark, th) : th.muted).hover((s) => s.bg(this.selected.has(abs) ? th.selected : th.hover).text_color(mark ? markColor(mark, th) : th.foreground))
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.beginPress(entry, path, abs, e, cx); })
+        .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); this.endPress(entry, path, abs, cx); })
+        .on_mouse_move((e, cx) => this.overRow(entry, abs, e, cx))
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (!this.selected.has(abs)) this.select(abs); this.menu(entry, path); })
         .child(entry.dir ? icon(open ? "chevron-down" : "chevron-right", 12).text_color(th.dim) : div().w(12).flex_none())
         .child(image(fileIcon(path, entry.dir, open, dark)).size(15).flex_none())
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
@@ -437,9 +541,12 @@ export class Files {
     if (asked && asked !== this.asked) { this.asked = asked; this.invalidateAndRefresh(cx); }
     const th = theme();
     shared("herdr-ade.locale");
+    this.order = [];
     return v_flex().id("files").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(4).children(this.rows("", 0, [], th))
+          .on_mouse_down("left", (_e, cx) => { this.selected = new Set(); this.anchor = null; cx.notify(); })
+          .on_mouse_up("left", (_e, cx) => this.cancelPress(cx))
           .when(Boolean(this.error) || !this.entries.get("")?.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(this.error || (this.loading ? t("filesLoading") : this.root ? t("filesEmpty") : t("noFolder")))))
           .when(this.limited, (el) => el.child(div().p(10).text_size(11).text_color(th.dim).child(t("filesLimited")))))
         .child(Scrollbar.vertical("files-tree").absolute().inset_0()));

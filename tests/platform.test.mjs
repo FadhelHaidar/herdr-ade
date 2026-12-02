@@ -14,7 +14,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const writeTextFile = async () => null;
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
-const { createFile, createFolder, rename } = await import("../mods/herdr-ade/lib/fileops.js");
+const { createFile, createFolder, rename, copyInto, moveInto, removeManyPermanently } = await import("../mods/herdr-ade/lib/fileops.js");
 const { imageVersions, imageSize } = await import("../mods/herdr-ade/lib/images.js");
 hook.deregister();
 
@@ -102,4 +102,34 @@ test("Windows image history passes verified Git object IDs to a byte stream", as
   assert.ok(args.at(-1).includes(`'${hash}'`));
   assert.ok(!args.at(-1).includes(path));
   assert.equal(opts.cwd, "D:/repo");
+});
+
+test("a batch copy or move is one call and never overwrites", posix, async (t) => {
+  const root = await fixture(t), calls = [];
+  useHost("linux", root, (...args) => { calls.push(args); return run(...args); });
+  const from = join(root, "from"), to = join(root, "to");
+  await mkdir(from, { recursive: true }); await mkdir(to, { recursive: true });
+  await writeFile(join(from, "one.txt"), "1"); await writeFile(join(from, "two.txt"), "2");
+  await writeFile(join(from, "three.txt"), "3"); await writeFile(join(to, "two.txt"), "keep");
+
+  const copied = await copyInto([join(from, "one.txt"), join(from, "two.txt")], to);
+  assert.deepEqual(copied, { done: 1, skipped: 1 });
+  assert.equal(await readFile(join(to, "one.txt"), "utf8"), "1");
+  assert.equal(await readFile(join(to, "two.txt"), "utf8"), "keep", "the existing name is kept");
+  assert.equal(calls.filter(([cmd]) => cmd === "sh").length, 1, "one shell call for the batch");
+
+  const moved = await moveInto([join(from, "three.txt")], to);
+  assert.deepEqual(moved, { done: 1, skipped: 0 });
+  assert.equal(await readFile(join(to, "three.txt"), "utf8"), "3");
+  await assert.rejects(readFile(join(from, "three.txt"), "utf8"));
+});
+
+test("deleting several paths for good removes all of them in one call", posix, async (t) => {
+  const root = await fixture(t), calls = [];
+  useHost("linux", root, (...args) => { calls.push(args); return run(...args); });
+  const paths = [join(root, "a"), join(root, "b")];
+  await mkdir(paths[0], { recursive: true }); await mkdir(paths[1], { recursive: true });
+  assert.equal(await removeManyPermanently(paths), 2);
+  await assert.rejects(readFile(join(paths[0], "x"), "utf8"));
+  assert.equal(calls.filter(([cmd]) => cmd === "sh").length, 1);
 });

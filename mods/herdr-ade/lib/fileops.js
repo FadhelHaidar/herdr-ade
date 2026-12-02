@@ -58,6 +58,91 @@ export async function rename(from, to, on) {
   ok(await sh('[ ! -e "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2"', [from, to], on));
 }
 
+// Moves or copies a batch into one folder in a single call: the folder is "$1"
+// and every path follows as a positional argument, so no name is shell text.
+// A name already sitting in the folder is skipped, never overwritten.
+const COPY_MANY = `d=$1; shift
+code=0
+for p in "$@"; do
+  name=\${p##*/}
+  if [ -e "$d/$name" ]; then printf 'skip %s\\n' "$name"; code=2; continue; fi
+  if cp -R -- "$p" "$d/"; then printf 'done %s\\n' "$name"; else code=1; fi
+done
+exit $code`;
+const MOVE_MANY = `d=$1; shift
+code=0
+for p in "$@"; do
+  name=\${p##*/}
+  if [ -e "$d/$name" ]; then printf 'skip %s\\n' "$name"; code=2; continue; fi
+  if mv -- "$p" "$d/"; then printf 'done %s\\n' "$name"; else code=1; fi
+done
+exit $code`;
+const TRASH_MANY = `code=0
+for p in "$@"; do
+  if [ -x /usr/bin/trash ]; then /usr/bin/trash -- "$p" || code=1
+  elif command -v gio >/dev/null 2>&1; then gio trash -- "$p" || code=1
+  else echo "Trash is unavailable" >&2; exit 1
+  fi
+done
+exit $code`;
+const RM_MANY = `code=0
+for p in "$@"; do rm -rf -- "$p" || code=1; done
+exit $code`;
+
+const count = (stdout) => {
+  const lines = String(stdout ?? "").split("\n").filter(Boolean);
+  const skipped = lines.filter((l) => l.startsWith("skip ")).length;
+  return { done: lines.filter((l) => l.startsWith("done ")).length, skipped };
+};
+
+async function batchInto(verb, paths, dest, on) {
+  const list = (paths ?? []).filter(Boolean);
+  if (!list.length || !dest) return { done: 0, skipped: 0 };
+  if (localWindows(on)) {
+    const out = await powershell(verb === "copy" ? `param($d, [string[]]$paths)
+      foreach ($p in $paths) {
+        $name = [IO.Path]::GetFileName($p)
+        if (Test-Path -LiteralPath (Join-Path $d $name)) { Write-Output "skip $name"; continue }
+        Copy-Item -LiteralPath $p -Destination $d -Recurse
+        Write-Output "done $name"
+      }` : `param($d, [string[]]$paths)
+      foreach ($p in $paths) {
+        $name = [IO.Path]::GetFileName($p); $to = Join-Path $d $name
+        if (Test-Path -LiteralPath $to) { Write-Output "skip $name"; continue }
+        if ([IO.Directory]::Exists($p)) { [IO.Directory]::Move($p, $to) } else { [IO.File]::Move($p, $to) }
+        Write-Output "done $name"
+      }`, [dest, ...list]);
+    return count(out);
+  }
+  const r = await exec("sh", ["-c", verb === "copy" ? COPY_MANY : MOVE_MANY, "herdr-ade", dest, ...list], { on });
+  if (r.code !== 0 && r.code !== 2) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
+  return count(r.stdout);
+}
+
+/** Copies every path into `dest`, skipping names that are already there. */
+export const copyInto = (paths, dest, on = null) => batchInto("copy", paths, dest, on);
+
+/** Moves every path into `dest`, skipping names that are already there. */
+export const moveInto = (paths, dest, on = null) => batchInto("move", paths, dest, on);
+
+/** Sends every path to the trash; one call on a POSIX machine, one per item on Windows. */
+export async function removeMany(paths, on = null) {
+  const list = (paths ?? []).filter(Boolean);
+  if (!list.length) return 0;
+  if (localWindows(on)) { for (const path of list) await remove(path, on); return list.length; }
+  ok(await exec("sh", ["-c", TRASH_MANY, "herdr-ade", ...list], { on }));
+  return list.length;
+}
+
+/** Deletes every path for good, the fallback after the trash refused. */
+export async function removeManyPermanently(paths, on = null) {
+  const list = (paths ?? []).filter(Boolean);
+  if (!list.length) return 0;
+  if (localWindows(on)) { for (const path of list) await removePermanently(path, on); return list.length; }
+  ok(await exec("sh", ["-c", RM_MANY, "herdr-ade", ...list], { on }));
+  return list.length;
+}
+
 export async function remove(path, on) {
   if (localWindows(on)) return powershell(`param($p)
     Add-Type -AssemblyName Microsoft.VisualBasic

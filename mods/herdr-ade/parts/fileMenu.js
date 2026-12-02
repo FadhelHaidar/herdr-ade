@@ -2,11 +2,11 @@
 // new file / folder, rename and delete.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, theme, setShared, closeOverlay, openOverlay, window, notify } from "herdr";
+import { props, theme, setShared, closeOverlay, openOverlay, window, notify, pickFolder } from "herdr";
 import { t } from "../lib/i18n.js";
 import { reveal } from "../lib/os.js";
 import { openFile, requestEditor, baseName } from "../lib/editor.js";
-import { createFile, createFolder, rename, remove, removePermanently, openDefault, parentOf } from "../lib/fileops.js";
+import { createFile, createFolder, rename, removeMany, removeManyPermanently, copyInto, moveInto, openDefault, parentOf } from "../lib/fileops.js";
 import { icon, button } from "../lib/ui.js";
 
 const refresh = () => setShared("herdr-ade.filesRefresh", Date.now());
@@ -17,7 +17,8 @@ export class FileMenu {
   }
 
   items() {
-    const { path, dir, root, on, space } = this.p;
+    const { path, dir, root, on, space, selected = [] } = this.p;
+    if (selected.length > 1) return this.bulkItems();
     const platform = window()?.platform ?? "linux";
     const canOpenLocal = !on || platform === "windows";
     const revealLabel = platform === "windows"
@@ -39,6 +40,26 @@ export class FileMenu {
       ["copy", t("copyAbsolutePath"), (cx) => cx.write_to_clipboard(path)],
       ["undo", t("refresh"), () => refresh()],
       ["x", t("delete"), dialog("fileDelete", { path, dir })],
+    ];
+  }
+
+  // Two or more rows: the menu acts on the whole selection, not on one row.
+  bulkItems() {
+    const { root, on, selected } = this.p;
+    const dialog = (extra) => () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 220, props: { part: "fileDelete", root, on, ...extra } });
+    const into = (fn, key) => () => this.pick(async () => {
+      const folder = await pickFolder({ prompt: t("chooseFolder") });
+      if (!folder) return;
+      const { done, skipped } = await fn(selected, folder, on);
+      refresh();
+      notify({ title: t(key, { done, skipped }), timeout: 3000 });
+    });
+    return [
+      ["x", t("deleteItems", { count: selected.length }), dialog({ paths: selected })],
+      ["file", t("moveTo"), into(moveInto, "movedMany")],
+      ["copy", t("copyTo"), into(copyInto, "copiedMany")],
+      ["copy", t("copyAbsolutePath"), (cx) => cx.write_to_clipboard(selected.join("\n"))],
+      ["undo", t("refresh"), () => refresh()],
     ];
   }
 
@@ -122,13 +143,18 @@ export class FileDelete {
   }
 
   // Trash first; when the trash refuses (some mounts have none), say so and
-  // let the person choose to delete for good.
+  // let the person choose to delete for good. One dialog serves a row or a
+  // whole selection.
+  paths() {
+    return this.p.paths ?? [this.p.path];
+  }
+
   go(cx, permanently = false) {
     if (this.busy) return;
     this.busy = true; this.error = null; cx.notify();
     cx.spawn(async (cx) => {
       try {
-        await (permanently ? removePermanently : remove)(this.p.path, this.p.on);
+        await (permanently ? removeManyPermanently : removeMany)(this.paths(), this.p.on);
         refresh(); closeOverlay(props().overlay);
       } catch (e) { this.error = String(e?.message ?? e); this.trashFailed = !permanently; }
       finally { this.busy = false; cx.notify(); }
@@ -136,10 +162,10 @@ export class FileDelete {
   }
 
   render() {
-    const th = theme(), name = this.p.path.split("/").pop();
+    const th = theme(), paths = this.paths(), name = paths[0].split("/").pop();
     return v_flex().size_full().p(18).gap(10).bg(th.popover).text_color(th.foreground).text_size(13)
-      .child(div().text_size(15).font_semibold().child(t("deleteFileTitle", { name })))
-      .child(div().text_color(th.muted).child(t(this.p.dir ? "deleteFolderBody" : "deleteFileBody")))
+      .child(div().text_size(15).font_semibold().child(paths.length > 1 ? t("deleteItemsTitle", { count: paths.length }) : t("deleteFileTitle", { name })))
+      .child(div().text_color(th.muted).child(paths.length > 1 ? t("deleteItemsBody") : t(this.p.dir ? "deleteFolderBody" : "deleteFileBody")))
       .when(Boolean(this.error), (el) => el.child(div().text_size(12).text_color(th.ansi1).child(this.error)))
       .child(div().flex_1())
       .child(h_flex().gap(8).justify_end()
