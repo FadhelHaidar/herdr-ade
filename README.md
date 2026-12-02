@@ -124,6 +124,7 @@ Each section shows Material file icons and `+add -del` stats.
   Worktree rows give stage and discard (press a second time to arm it).
   Conflict rows give neither.
   `Stage all` / `Unstage all` are in the group headers.
+  Squeeze the panel under 300 px and those row buttons wait for the pointer, so the name keeps the width.
 - The commit box commits **only staged files**.
   No summary means no commit.
   An empty index causes an error, not a commit of all files.

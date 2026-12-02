@@ -10,8 +10,11 @@ const hostState = {
   exec: async () => ({ code: 0, stdout: "", stderr: "" }),
   watchFolder: async () => [],
 };
+// The right panel's width, as the layout block reports it: the rows read it.
+let layoutTree = {};
 const { Scm, nodeOf } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/parts/scm.js", {
   spaces: () => [activeSpace],
+  layout: () => layoutTree,
   panes: () => hostState.panes,
   window: () => hostState.window,
   exec: (...args) => hostState.exec(...args),
@@ -109,6 +112,35 @@ test("clicking a row opens the diff in the main panel and header shows +/- line 
   assert.equal(sharedMap["herdr-ade.diffTarget"].file, "src/a.ts");
   assert.equal(sharedMap["herdr-ade.diffTarget"].staged, true);
   activeSpace.tabs = [];
+});
+
+test("a squeezed panel gives the file name the width and the row actions wait for the pointer", () => {
+  const ID_ACTIONS = /^scm-(open|diff|stage|unstage|discard)-/;
+  const { part, cx } = panel();
+  part.root = "/repo";
+  part.on = null;
+  part.hasHead = true;
+  part.unstaged = [{ path: "mods/herdr-ade/parts/scm.js", status: "M" }];
+  const path = "mods/herdr-ade/parts/scm.js";
+  const ids = (px, hover) => {
+    layoutTree = { id: "root", children: [{ id: "panel", size: { px } }] };
+    part.hoverRow = hover ? `worktree:${path}` : null;
+    return walk(nodeOf, part.render(cx)).map((entry) => entry.node.id).filter(Boolean);
+  };
+
+  const wide = ids(368, false);
+  assert.ok(wide.includes(`scm-stage-worktree:${path}`), "actions always visible at the default width");
+  assert.ok(wide.includes(`scm-open-worktree:${path}`));
+
+  const squeezed = ids(220, false);
+  assert.ok(!squeezed.some((id) => ID_ACTIONS.test(id) && id.endsWith(path)),
+    "no action glyphs eat the name at 220");
+  assert.ok(squeezed.includes(`scm-row-worktree:${path}`), "the row is still clickable");
+
+  const hovered = ids(220, true);
+  assert.ok(hovered.includes(`scm-stage-worktree:${path}`), "hover brings the actions back");
+  assert.ok(hovered.includes(`scm-discard-worktree:${path}`));
+  layoutTree = {};
 });
 
 // The shape `assignLanes` hands the panel: a branch that is merged at its second commit.

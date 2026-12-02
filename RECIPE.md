@@ -19,7 +19,7 @@ column root (titlebar: none, background: canvas)
 │     │  ├─ block actions (108 px) — run button and its menu
 │     │  └─ block panel-toggle (36 px) — shows or hides the right panel
 │     └─ row work-body (divider 1 px, hover: accent)
-│        ├─ column main-frame (padding 8) → block main
+│        ├─ column main-frame → block main
 │        └─ column panel (368 px, drags down to 220)
 │           ├─ block drawer-header (42 px) → stack panel-body
 │           │  └─ blocks files | scm | search
@@ -31,16 +31,16 @@ column root (titlebar: none, background: canvas)
 ```
 
 - Sidebar rows are 12 px with 11 px captions and 13 px folder names, popups 12.8 px, the status bar 11.8 px; the editor and terminal use the person's terminal font.
-- The five pane frame around the center: radius 10, 1 px `border`, and a 1 px `accent` ring on focus. Inner gap 8.
+- The center pane is flush: no padding, no radius, no border; a 1 px `border`-coloured ring on focus matches every other outline, so focus never tints the editor. Inner gap 8.
 - Sidebar and tab row sit on `chrome` (`#0a0a0a`); the panel and editor on `background`; overlays on `popover` (`#262626`).
-- The panel is flush to the window edge; only the center pane is framed.
+- The panel is flush to the window edge; the 1 px `work-body` divider is the only line between the editor and the panel.
 
 ## How it behaves
 
 - **Agents**, inline under their space and in the sidebar footer: `working` is a spinner turning once per 900 ms in `working` (`#34d399`); `blocked` is a filled `!` chip on `blocked` (`#facc15`) with a "Needs you" line in the footer; `done` is a solid dot in `done` (`#22c55e`); idle is a hollow ring in `dim` (`#a1a1a1`). Sub-agents are indented under their parent, and each row ends in its elapsed time.
 - **Sidebar clicks:** a space selects it; a worktree row expands; an agent row focuses its pane; a branch-line plug opens that space's ports; hovering a space for 450 ms opens a card with its note and live ports; right-clicking a space opens `my-menu` (rename, note, project settings, worktree, remove). Drag a space to reorder it inside its machine.
 - **Tabs:** click selects, the dot on a name means unsaved, `×` closes (an unsaved editor asks first), `+` opens `my-new-menu` (terminal, agent, worktree, VS Code). Dragging a tab moves it in the bar.
-- **Right panel:** the mode bar switches Files / Source Control / Search; squeezed under 250 px it keeps the three icons and drops the labels. A changed file opens the full Diff tab in the *center*, never inline in the 368 px panel. The commit box commits the index only; an empty index is an error. Stage-all is its own button.
+- **Right panel:** the mode bar switches Files / Source Control / Search; squeezed under 250 px it keeps the three icons and drops the labels. A row's action glyphs (open, diff, stage, discard) do the same below 300 px: the file name and its folder path keep the width, and the actions show on the row under the pointer. A changed file opens the full Diff tab in the *center*, never inline in the 368 px panel. The commit box commits the index only; an empty index is an error. Stage-all is its own button.
 - **Center:** a terminal, an editor tab, or a Diff tab (Unified / Split, History, and a review box that sends notes to an agent with `hc send`). The editor saves over the same writer on every machine, so a stale file is a reported conflict, not data loss.
 - **Keys** (macOS uses Cmd for Ctrl): `Ctrl+S` save, `Ctrl+F` find in file, `Ctrl+G` go to `line[:column]` — but in a terminal `Ctrl+G` opens the diff dialog, `Ctrl+Shift+D` always does. `Ctrl+Shift+K` file finder, `Ctrl+Shift+F` project search, `Ctrl+Shift+G` / `Ctrl+Shift+B` toggle the right panel, `Ctrl+Shift+O` open the file beside its terminal, `Ctrl+Shift+T` new terminal, `Ctrl+Shift+L` layout switcher.
 - **Terminal `Ctrl+Click`** on a `path:line` opens it in the editor; a URL opens in the browser.

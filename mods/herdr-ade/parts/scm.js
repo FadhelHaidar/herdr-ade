@@ -6,7 +6,7 @@
 // stage, unstage, and discard working-tree changes after a second click.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar } from "gpui-base";
-import { theme, settings, shared, openOverlay, panes, watchFolder, checking } from "herdr";
+import { theme, settings, shared, layout, openOverlay, panes, watchFolder, checking } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { readStatus, readDiffStat, readGraphCached, readAheadBehind, invalidate, paused, poll } from "../lib/repoCache.js";
@@ -14,7 +14,7 @@ import { assignLanes } from "../lib/graph.js";
 import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, fetch, pull, push } from "../lib/scm.js";
 import { here, repoOf } from "../lib/git.js";
 import { openFile, openDiffTab } from "../lib/editor.js";
-import { icon, badge } from "../lib/ui.js";
+import { icon, badge, find } from "../lib/ui.js";
 
 // The folder on its machine, like the top bar's key: a space object's own
 // timestamps change constantly, so JSON.stringify(here()) never settles.
@@ -26,6 +26,10 @@ const pathsOf = (entry) => (entry.from ? [entry.from, entry.path] : [entry.path]
 
 // The graph rows: one 22 px line each, lanes drawn 10 px apart at the left.
 const LANE_W = 10, GRAPH_ROW = 22, GRAPH_MIN = 90, PAGE_MIN = 260, WATCH_DEBOUNCE_MS = 300;
+// Below this panel width a row's two-to-four action glyphs (20 px each, plus
+// gaps) and the dim folder path crowd out the file name, so the name keeps the
+// width and the actions wait for the row under the pointer.
+const NARROW_ROW_PX = 300;
 const laneColors = (th) => [th.ansi5, th.ansi4, th.ansi6, th.ansi2, th.ansi3, th.ansi1];
 // A watcher batch under `.git` may have moved a ref or the index; a source
 // edit cannot change the commit graph.
@@ -375,6 +379,13 @@ export class Scm {
     });
   }
 
+  // The panel drags down to 220 px; the layout's own size is the only width a
+  // part can see, and it changes on every divider drag, so this is read fresh.
+  narrow() {
+    const px = find(layout(), "panel")?.size?.px;
+    return Number.isFinite(px) && px < NARROW_ROW_PX;
+  }
+
   groupHeader(group, th) {
     const staged = group.section === "staged";
     return h_flex().h(26).flex_none().px(10).gap(6).items_center()
@@ -388,6 +399,7 @@ export class Scm {
   entryRow(entry, section, th) {
     const parts = entry.path.split("/"), name = parts.pop() || entry.path, dir = parts.join("/");
     const rowKey = `${section}:${entry.path}`, arming = this.confirm === rowKey, hovered = this.hoverRow === rowKey;
+    const narrow = this.narrow(), actions = !narrow || hovered || arming;
     const status = section === "conflict" ? "!" : section === "worktree" && entry.status === "?" ? "U" : entry.status;
     const discard = h_flex().id(`scm-discard-${rowKey}`).h(20).px(arming ? 5 : 0).flex_none().items_center().justify_center().rounded(4)
       .when(hovered || arming, (el) => el.cursor_pointer().text_color(arming ? th.ansi1 : th.dim)
@@ -406,13 +418,17 @@ export class Scm {
         if (this.hoverRow !== prevHover || this.confirm !== prevConfirm) cx.notify();
       })
       .child(image(fileIcon(entry.path, false, false, Boolean(settings().dark))).size(14).flex_none())
-      .child(div().flex_none().max_w(150).truncate().text_color(th.foreground).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(entry.from ? `← ${entry.from}` : dir));
-    row.child(glyph(`scm-open-${rowKey}`, th, "file", t("open"), (_e, cx) => this.openPath(entry, cx)));
-    row.child(glyph(`scm-diff-${rowKey}`, th, "maximize", t("viewDiffRow"), () => this.openDiff(entry)));
-    if (section === "staged") row.child(glyph(`scm-unstage-${rowKey}`, th, "undo", t("unstageFile"), (_e, cx) => this.unstageEntry(entry, cx)));
-    else if (section !== "conflict") {
-      row.child(glyph(`scm-stage-${rowKey}`, th, "plus", t("stageFile"), (_e, cx) => this.stageEntry(entry, cx))).child(discard);
+      .child(narrow
+        ? div().flex_1().min_w(0).truncate().text_color(th.foreground).child(name)
+        : div().flex_none().max_w(150).truncate().text_color(th.foreground).child(name))
+      .when(!narrow, (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(entry.from ? `← ${entry.from}` : dir)));
+    if (actions) {
+      row.child(glyph(`scm-open-${rowKey}`, th, "file", t("open"), (_e, cx) => this.openPath(entry, cx)));
+      row.child(glyph(`scm-diff-${rowKey}`, th, "maximize", t("viewDiffRow"), () => this.openDiff(entry)));
+      if (section === "staged") row.child(glyph(`scm-unstage-${rowKey}`, th, "undo", t("unstageFile"), (_e, cx) => this.unstageEntry(entry, cx)));
+      else if (section !== "conflict") {
+        row.child(glyph(`scm-stage-${rowKey}`, th, "plus", t("stageFile"), (_e, cx) => this.stageEntry(entry, cx))).child(discard);
+      }
     }
     return row.child(badge(status, th));
   }
