@@ -25,6 +25,21 @@ let lastWorking = false;
 
 const keyOf = (root, on = null) => `${on ?? ""}\u0000${root}`;
 
+// Each root holds one record per field, so invalidating a checkout can mark a
+// field stale without throwing away the other fields' work.
+function entryOf(key) {
+  let entry = cache.get(key);
+  if (!entry) {
+    entry = {};
+    cache.set(key, entry);
+    if (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+    return entry;
+  }
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry;
+}
+
 /** True while the window is hidden or minimized, when scanning would be wasted work. */
 export function paused() {
   const w = window();
@@ -50,33 +65,39 @@ export function statusInterval() {
 const cacheTtl = () => Math.max(500, statusInterval() - TTL_MARGIN_MS);
 
 // Fresh for `ttl`, and one scan at a time per field: panels that ask together share one.
+// A record replaced while its scan runs (an invalidate, a full clear) keeps that
+// scan's answer from being stored: the record identity is the generation.
 function cached(key, field, scan, ttl) {
-  let entry = cache.get(key);
-  if (!entry) {
-    entry = {};
-    cache.set(key, entry);
-    if (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
-  } else {
-    cache.delete(key);
-    cache.set(key, entry);
+  const entry = entryOf(key);
+  let record = entry[field];
+  if (!record) {
+    record = { value: undefined, at: 0, stale: true, task: null };
+    entry[field] = record;
   }
-  const hit = entry[field];
-  if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.value);
-  const running = entry[`${field}Task`];
-  if (running) return running;
+  if (!record.stale && Date.now() - record.at < ttl) return Promise.resolve(record.value);
+  if (record.task) return record.task;
   const startedAt = Date.now();
   const task = (async () => {
     try {
       const value = await scan();
-      // A clear() during the scan (an agent finished) means this answer is stale on arrival.
-      if (cache.get(key) === entry) entry[field] = { value, at: startedAt };
+      if (entry[field] === record) {
+        record.value = value;
+        record.at = startedAt;
+        record.stale = false;
+      }
       return value;
     } finally {
-      if (cache.get(key) === entry) delete entry[`${field}Task`];
+      if (entry[field] === record) record.task = null;
     }
   })();
-  entry[`${field}Task`] = task;
+  record.task = task;
   return task;
+}
+
+function markStale(entry, field) {
+  const record = entry[field];
+  if (!record) return;
+  entry[field] = { value: record.value, at: record.at, stale: true, task: null };
 }
 
 /**
@@ -136,10 +157,19 @@ export function readGraphCached(root, on = null) {
   return cached(keyOf(root, on), "graph", () => graphLog(root, on), cacheTtl());
 }
 
-/** Drops one checkout's cache, or every checkout's when `root` is left out. */
+/**
+ * Marks one checkout's cached fields stale, or drops every checkout's cache
+ * when `root` is left out. A stale field keeps its old value but is read again
+ * on the next call; the other fields stay fresh.
+ */
 export function invalidate(root, on = null) {
-  if (root === undefined) cache.clear();
-  else cache.delete(keyOf(root, on));
+  if (root === undefined) {
+    cache.clear();
+    return;
+  }
+  const entry = cache.get(keyOf(root, on));
+  if (!entry) return;
+  for (const field of Object.keys(entry)) markStale(entry, field);
 }
 
 /**
