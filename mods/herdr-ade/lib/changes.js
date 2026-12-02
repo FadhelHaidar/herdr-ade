@@ -10,6 +10,71 @@ export function countLines(text) {
   for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) lines++;
   return text.endsWith("\n") ? lines - 1 : lines;
 }
+
+// Untracked files have no diff, so their added lines are their text. Both the
+// top bar's stat scan and the Changes/diff rows read them through this one
+// memo, so the two agree and a file is read at most once per invalidation.
+export const UNTRACKED_LINE_LIMIT = 200;
+const untrackedLines = new Map(); // absolute path -> line count
+const untrackedTasks = new Map(); // absolute path -> in-flight read
+let untrackedGeneration = 0;
+
+const withoutTrailingSlash = (root) => String(root).replace(/[\\/]+$/, "");
+
+/** Forgets the untracked line counts under a checkout, or all of them when `root` is left out. */
+export function resetUntrackedLines(root) {
+  untrackedGeneration++;
+  if (root === undefined) {
+    untrackedLines.clear();
+    untrackedTasks.clear();
+    return;
+  }
+  const prefix = `${withoutTrailingSlash(root)}/`;
+  for (const path of untrackedLines.keys()) if (path.startsWith(prefix)) untrackedLines.delete(path);
+  for (const path of untrackedTasks.keys()) if (path.startsWith(prefix)) untrackedTasks.delete(path);
+}
+
+function lineCountOf(path, on) {
+  if (untrackedLines.has(path)) return Promise.resolve(untrackedLines.get(path));
+  const running = untrackedTasks.get(path);
+  if (running) return running;
+  const generation = untrackedGeneration;
+  const task = readTextFile(path, { on })
+    .then((text) => {
+      if (text === null || text === undefined) return null;
+      const lines = text.includes("\0") ? 0 : countLines(text);
+      if (generation === untrackedGeneration) untrackedLines.set(path, lines);
+      return lines;
+    })
+    .catch(() => null)
+    .finally(() => { if (untrackedTasks.get(path) === task) untrackedTasks.delete(path); });
+  untrackedTasks.set(path, task);
+  return task;
+}
+
+/**
+ * Added line counts for the first `UNTRACKED_LINE_LIMIT` untracked paths,
+ * keyed by the paths as Git reported them. Successful reads are memoized by
+ * absolute path until `resetUntrackedLines` is called for that checkout.
+ * @returns {Promise<Map<string, number>>}
+ */
+export async function untrackedLineCounts(root, on, paths) {
+  const base = withoutTrailingSlash(root), wanted = [], seen = new Set();
+  for (const path of Array.isArray(paths) ? paths : []) {
+    if (wanted.length >= UNTRACKED_LINE_LIMIT) break;
+    if (typeof path !== "string" || !path || seen.has(path)) continue;
+    seen.add(path);
+    wanted.push(path);
+  }
+  const counts = new Map();
+  for (let i = 0; i < wanted.length; i += 8) {
+    const batch = wanted.slice(i, i + 8);
+    const lines = await Promise.all(batch.map((path) => lineCountOf(`${base}/${path}`, on)));
+    for (let j = 0; j < batch.length; j++) if (lines[j] !== null) counts.set(batch[j], lines[j]);
+  }
+  return counts;
+}
+
 // Text draws a tab as nothing: pad each to the next 4-column stop.
 const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
 
@@ -49,14 +114,13 @@ export async function readChanges(root, on, limit = 1000) {
     const s = conflict ? "U" : renamed ? "R" : xy.includes("D") ? "D" : fresh || xy.includes("A") ? "A" : "M";
     const stat = stats[path] ?? { add: 0, del: 0 };
     const item = { path, ...(from ? { from } : {}), status: s, fresh, ...stat };
-    if (fresh && !stat.add && files.length < 200) needLines.push(item);
+    if (fresh && !stat.add) needLines.push(item);
     files.push(item);
   }
-  for (let i = 0; i < needLines.length; i += 8) {
-    await Promise.all(needLines.slice(i, i + 8).map(async (item) => {
-      const text = await readTextFile(`${root}/${item.path}`, { on }).catch(() => "");
-      if (text && !text.includes("\0")) item.add = countLines(text);
-    }));
+  const counts = await untrackedLineCounts(root, on, needLines.map((item) => item.path));
+  for (const item of needLines) {
+    const lines = counts.get(item.path);
+    if (lines !== undefined) item.add = lines;
   }
   return { files, hasHead: head.code === 0, limited: entries.filter(Boolean).length > limit };
 }

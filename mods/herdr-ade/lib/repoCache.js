@@ -7,10 +7,10 @@
 // is, and no scanning at all while the window is inactive. A scan is also
 // thrown away the moment the last working agent stops, because that is when its
 // edits are done and the panels should show them.
-import { agents, exec, readTextFile, window, checking } from "herdr";
+import { agents, exec, window, checking } from "herdr";
 import { READ } from "./git.js";
 import { readScmStatus } from "./scmStatus.js";
-import { readChanges, countLines } from "./changes.js";
+import { readChanges, resetUntrackedLines, untrackedLineCounts } from "./changes.js";
 import { graphLog } from "./graph.js";
 
 export const FAST_MS = 2500;
@@ -122,16 +122,10 @@ async function scanDiffStat(root, on) {
     const [a, d] = line.split("\t");
     add += Number(a) || 0; del += Number(d) || 0;
   }
-  // Untracked files are not in any diff; count their lines, cheaply bounded in parallel batches.
+  // Untracked files are not in any diff; one shared counter reads each once.
   if (fresh.code === 0) {
-    const paths = fresh.stdout.split("\n").filter(Boolean).slice(0, 50);
-    for (let i = 0; i < paths.length; i += 8) {
-      const counts = await Promise.all(paths.slice(i, i + 8).map(async (path) => {
-        const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
-        return text && !text.includes("\0") ? countLines(text) : 0;
-      }));
-      for (const n of counts) add += n;
-    }
+    const counts = await untrackedLineCounts(root, on, fresh.stdout.split("\n").filter(Boolean));
+    for (const n of counts.values()) add += n;
   }
   return { add, del };
 }
@@ -165,8 +159,10 @@ export function readGraphCached(root, on = null) {
 export function invalidate(root, on = null) {
   if (root === undefined) {
     cache.clear();
+    resetUntrackedLines();
     return;
   }
+  resetUntrackedLines(root);
   const entry = cache.get(keyOf(root, on));
   if (!entry) return;
   for (const field of Object.keys(entry)) markStale(entry, field);

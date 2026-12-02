@@ -3,7 +3,7 @@
 // look the moment the last agent stops.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -189,6 +189,49 @@ test("a mutation drops the scan instead of waiting out the pace", posix, async (
   const after = await readStatus(repo.root, null);
   assert.equal(scans(), 2);
   assert.deepEqual(after.untracked.map((f) => f.path).sort(), ["a.txt", "b.txt"]);
+});
+
+test("two scans of one checkout read an untracked file once", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\ntwo\n");
+  await writeFile(join(repo.root, "b.txt"), "three\n");
+  const reads = new Map();
+  const { host } = useHost();
+  host.fs = async (path) => {
+    reads.set(path, (reads.get(path) ?? 0) + 1);
+    return readFile(path, "utf8");
+  };
+  invalidate();
+
+  // The top bar scans first, then the Changes panel asks for the same paths.
+  const stat = await readDiffStat(repo.root, null);
+  const changes = await readChangesCached(repo.root, null);
+  const fresh = changes.files.filter((file) => file.fresh);
+  assert.equal(fresh.length, 2);
+  assert.equal(stat.add, fresh.reduce((n, file) => n + file.add, 0));
+  assert.equal(stat.add, 3);
+  for (const [path, count] of reads) assert.equal(count, 1, `${path} is read once`);
+  assert.equal(reads.size, 2);
+});
+
+test("the top bar and the Changes panel agree past 50 untracked files", posix, async (t) => {
+  const repo = await repository(t);
+  let expected = 0;
+  for (let i = 0; i < 60; i++) {
+    const lines = i + 1;
+    expected += lines;
+    await writeFile(join(repo.root, `u${i}.txt`), "line\n".repeat(lines));
+  }
+  const { host } = useHost();
+  host.fs = async (path) => readFile(path, "utf8").catch(() => null);
+  invalidate();
+
+  const stat = await readDiffStat(repo.root, null);
+  const changes = await readChangesCached(repo.root, null);
+  const sum = changes.files.filter((file) => file.fresh).reduce((n, file) => n + file.add, 0);
+  assert.equal(changes.files.length, 60);
+  assert.equal(sum, expected);
+  assert.equal(stat.add, sum);
 });
 
 test("a poll tick after statusInterval() does not hit the previous tick's graph cache", posix, async (t) => {
