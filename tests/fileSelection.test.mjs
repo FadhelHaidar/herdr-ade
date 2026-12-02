@@ -144,3 +144,49 @@ test("only the collapsed untracked folders come out of the untracked listing", a
     ["ls-files", "--others", "--exclude-standard", "--directory", "-z"], (path) => path.endsWith("/"));
   assert.deepEqual([...entry.set], ["/r/src/new"]);
 });
+
+test("a dropped file is copied into the folder of the row it landed on", async () => {
+  const calls = [];
+  globalThis.__adePanelHost = {
+    exec: async (...args) => { calls.push(args); return { code: 0, stdout: "done notes.md\n" }; },
+    notify: () => null,
+  };
+  const files = part();
+  files.invalidateAndRefresh = () => {};
+  files.dropInto("/r/sub", { paths: ["C:\\Users\\me\\notes.md"] }, context());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(calls.length, 1, "one batch call, and no wslpath for a local space");
+  assert.equal(calls[0][1][3], "/r/sub", "the row's folder is the destination");
+  assert.deepEqual(calls[0][1].slice(4), ["C:\\Users\\me\\notes.md"]);
+});
+
+test("a Windows path heading into a remote space is translated first", async () => {
+  const calls = [];
+  globalThis.__adePanelHost = {
+    exec: async (...args) => { calls.push(args); return { code: 0, stdout: "/mnt/c/Users/me/notes.md\n" }; },
+  };
+  const files = part();
+  files.on = "wsl";
+  const paths = await files.dropPaths(["C:\\Users\\me\\notes.md", "/tmp/local.md"]);
+  assert.deepEqual(paths, ["/mnt/c/Users/me/notes.md", "/tmp/local.md"]);
+  assert.deepEqual(calls[0], ["wslpath", ["-u", "C:\\Users\\me\\notes.md"], { on: "wsl" }]);
+});
+
+test("rows take external drops and can be dragged out", async () => {
+  const { nodeOf } = await loadPanel("../mods/herdr-ade/parts/files.js");
+  const files = part();
+  files.__kit = { nodeOf };
+  files.entries = new Map([["", [{ name: "a.txt" }, { name: "sub", dir: true }]]]);
+  files.marks = {}; files.dirty = new Set();
+  files.refresh = () => {}; files.detectExternalChanges = () => {};
+  const root = nodeOf(files.render(context()));
+  const seek = (node) => {
+    if (!node) return null;
+    if (node.id === "file-sub") return node;
+    for (const child of node.children ?? []) { const found = seek(nodeOf(child)); if (found) return found; }
+    return null;
+  };
+  const row = seek(root), names = row.calls.map(([name]) => name);
+  assert.ok(names.includes("on_drop"), "a folder row accepts dropped files");
+  assert.ok(names.includes("drag_paths"), "a row can be dragged into a terminal");
+});

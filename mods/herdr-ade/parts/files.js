@@ -10,7 +10,7 @@ import { READ, place, here } from "../lib/git.js";
 import { icon } from "../lib/ui.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
-import { moveInto as movePaths } from "../lib/fileops.js";
+import { copyInto, moveInto as movePaths } from "../lib/fileops.js";
 import { poll, readStatus, invalidate, paused } from "../lib/repoCache.js";
 
 function location() {
@@ -375,6 +375,40 @@ export class Files {
     });
   }
 
+  // Paths dropped from outside the app are absolute on the machine that owns
+  // Explorer, so a Windows path heading into a WSL or SSH space is translated
+  // first; one that cannot be is left out.
+  async dropPaths(paths) {
+    if (!this.on) return paths;
+    const out = [];
+    for (const path of paths) {
+      if (!/^[A-Za-z]:[\\/]/.test(path) && !path.startsWith("\\\\")) { out.push(path); continue; }
+      const r = await exec("wslpath", ["-u", path], { on: this.on }).catch(() => null);
+      if (r?.code === 0 && r.stdout.trim()) out.push(r.stdout.trim());
+    }
+    return out;
+  }
+
+  // A drop copies into a folder: the row's own folder, a file row's parent, or
+  // the space root for the empty part of the tree. Names already there are
+  // skipped by the same batch copy the menu uses.
+  dropInto(folder, event, cx) {
+    const paths = Array.isArray(event?.paths) ? event.paths.filter(Boolean) : [];
+    if (!paths.length || !folder) return;
+    cx.spawn(async (cx) => {
+      try {
+        const local = await this.dropPaths(paths);
+        if (!local.length) {
+          notify({ title: t("copiedMany", { done: 0, skipped: paths.length }), level: "error" });
+          return;
+        }
+        const { done, skipped } = await copyInto(local, folder, this.on);
+        this.invalidateAndRefresh(cx);
+        notify({ title: t("copiedMany", { done, skipped: skipped + paths.length - local.length }), timeout: 3000 });
+      } catch (e) { notify({ title: String(e?.message ?? e), level: "error" }); }
+    });
+  }
+
   // Selection is by absolute path, which is what the file operations take, and
   // in draw order, so a shift-click is a slice of `this.order`.
   select(abs, { toggle = false, range = false } = {}) {
@@ -531,6 +565,8 @@ export class Files {
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.beginPress(entry, path, abs, e, cx); })
         .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); this.endPress(entry, path, abs, cx); })
         .on_mouse_move((e, cx) => this.overRow(entry, abs, e, cx))
+        .on_drop((e, cx) => { cx.stop_propagation(); this.dropInto(entry.dir ? abs : abs.replace(/[\\/][^\\/]*$/, ""), e, cx); })
+        .drag_paths([abs], { on: this.on })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (!this.selected.has(abs)) this.select(abs); this.menu(entry, path); })
         .child(entry.dir ? icon(open ? "chevron-down" : "chevron-right", 12).text_color(th.dim) : div().w(12).flex_none())
         .child(image(fileIcon(path, entry.dir, open, dark)).size(15).flex_none())
@@ -556,6 +592,7 @@ export class Files {
         .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(4).children(this.rows("", 0, [], th))
           .on_mouse_down("left", (_e, cx) => { this.selected = new Set(); this.anchor = null; cx.notify(); })
           .on_mouse_up("left", (_e, cx) => this.cancelPress(cx))
+          .on_drop((e, cx) => this.dropInto(this.root, e, cx))
           .when(Boolean(this.error) || !this.entries.get("")?.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(this.error || (this.loading ? t("filesLoading") : this.root ? t("filesEmpty") : t("noFolder")))))
           .when(this.limited, (el) => el.child(div().p(10).text_size(11).text_color(th.dim).child(t("filesLimited")))))
         .child(Scrollbar.vertical("files-tree").absolute().inset_0()));
