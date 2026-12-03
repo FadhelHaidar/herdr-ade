@@ -69,6 +69,11 @@ convert shot.png -resize 1600x -strip -colors 192 -depth 8 \
   -define png:compression-level=9 docs/images/source-control.png
 ```
 
+Overwriting the file is not enough on GitHub: its image proxy caches each URL, so the
+rendered README can show the old shot for hours after the push.
+Bump `?v=` on the image links in `README.md` and `RECIPE.md` with the retake date
+(the file keeps its name, which the layout `preview` needs).
+
 ## When a Mod Fails to Load
 
 ```powershell

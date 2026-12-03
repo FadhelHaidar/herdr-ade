@@ -7,7 +7,7 @@ It adds main-panel Git diff and agent review.
 It adds terminal `Ctrl+Click` file links.
 It adds an editor that saves files on any machine.
 
-![The Herdr ADE window](preview.png)
+![The Herdr ADE window](preview.png?v=2026-12-03)
 
 The IDE parts come from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9).
 See [`NOTICE`](NOTICE) and [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE).
@@ -83,7 +83,7 @@ The Source Control drawer shows merge conflicts, staged files and changed files.
 It shows `+add -del` stats, the staged-only commit box and branch sync.
 The full window is the image at the top of this page.
 
-![Source Control panel](docs/images/source-control.png)
+![Source Control panel](docs/images/source-control.png?v=2026-12-03)
 
 ## Editor
 

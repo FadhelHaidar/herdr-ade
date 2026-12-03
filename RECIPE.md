@@ -2,7 +2,7 @@
 
 An Agent Development Environment for Herdr: the spaces sidebar and pill tab bar of the Orca shell around a real IDE. The right panel holds a file tree, a Source Control drawer with a commit graph and a staged-only commit box, and project search; the center pane opens files, Markdown previews, images and a full-width Git diff; the bottom bar carries the branch, the command-palette hint, a live-ports button and the machine.
 
-![Herdr ADE](preview.png)
+![Herdr ADE](preview.png?v=2026-12-03)
 
 ## What you see
 
