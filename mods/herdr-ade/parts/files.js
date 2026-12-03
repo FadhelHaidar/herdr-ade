@@ -113,6 +113,16 @@ async function directory(path, on) {
 const markColor = (mark, th) => (mark === "U" || mark === "A" ? th.ansi2 : mark === "D" || mark === "C" ? th.ansi1 : th.ansi4);
 
 export class Files {
+  // Key commands ("herdr-ade.<name>" in keys.json) reach every shown copy; this
+  // part takes the host's "focus" (pane.go, and after a popup closes) and the
+  // delete binding, because a click alone gives a layout block no keyboard.
+  static COMMANDS = ["focus", "deleteSelected"];
+
+  command(name) {
+    if (name === "focus") { if (this.isVisible()) this.h?.focus(); return; }
+    if (name === "deleteSelected" && this.isVisible() && !this.loading && this.root) this.openDeleteDialog();
+  }
+
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.capped = new Set(); this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set();
@@ -642,9 +652,15 @@ export class Files {
   // keyboard) deletes the selection instead of reaching the terminal.
   key(e, cx) {
     if (e.key !== "delete" && e.key !== "backspace") return;
+    if (!this.selected.size) return;
+    cx.stop_propagation();
+    this.openDeleteDialog();
+  }
+
+  // The confirm dialog for the selection: Delete, shift-delete and the row menu.
+  openDeleteDialog() {
     const paths = [...this.selected];
     if (!paths.length) return;
-    cx.stop_propagation();
     const only = paths.length === 1 ? this.entryFor(paths[0]) : null;
     openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 220, props: { part: "fileDelete", root: this.root, on: this.on, paths, dir: Boolean(only?.dir) } });
   }

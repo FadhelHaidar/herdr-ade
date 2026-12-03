@@ -491,13 +491,16 @@ async function localPanel(root = "/repo") {
     },
   };
   const cx = context();
+  let focused = 0;
+  const handle = cx.focus_handle();
+  cx.focus_handle = () => ({ ...handle, focus: () => { focused++; } });
   const part = new Files();
   part.init({}, cx);
   await flush();
   const tree = walk(nodeOf, part.render(cx)).find(({ node }) => node.id === "files-tree").node;
   const onKeyDown = tree.calls.find(([prop]) => prop === "on_key_down")?.[1]?.[0];
   const onMouseDown = (button) => tree.calls.find(([prop, args]) => prop === "on_mouse_down" && args[0] === button)?.[1]?.[1];
-  return { part, cx, overlays, tree, onKeyDown, onMouseDown };
+  return { part, cx, overlays, tree, onKeyDown, onMouseDown, focused: () => focused };
 }
 
 test("right-click on the empty space below the tree creates in the root", async () => {
@@ -538,5 +541,30 @@ test("Delete on the tree that holds the keyboard deletes the selection", async (
   part.select("/repo/src");
   onKeyDown({ key: "backspace" }, cx);
   assert.equal(overlays.at(-1).props.dir, true, "a folder keeps the folder wording");
+  part.close();
+});
+
+test("shift-delete routes the same dialog, and only for a visible panel", async () => {
+  const { part, overlays, focused } = await localPanel();
+  assert.deepEqual(Files.COMMANDS, ["focus", "deleteSelected"], "the host dispatches only these");
+
+  part.command("focus");
+  assert.equal(focused(), 1, "the host's focus command puts the keyboard on the tree");
+
+  part.command("deleteSelected");
+  assert.deepEqual(overlays, [], "an empty selection deletes nothing");
+
+  part.select("/repo/a.txt");
+  part.command("deleteSelected");
+  assert.equal(overlays.at(-1).props.part, "fileDelete");
+  assert.deepEqual(overlays.at(-1).props.paths, ["/repo/a.txt"]);
+
+  // The panel hidden behind Source Control/Search: no dialog, whatever is selected.
+  globalThis.__adePanelHost.layout = () => ({ id: "root", children: [
+    { id: "panel", children: [{ id: "panel-body", active: "scm", children: [{ id: "files" }, { id: "scm" }] }] },
+  ] });
+  const before = overlays.length;
+  part.command("deleteSelected");
+  assert.equal(overlays.length, before, "a hidden Files panel ignores the command");
   part.close();
 });

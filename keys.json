@@ -2,6 +2,7 @@
   "layout:herdr-ade": {
     "cmd-t": "herdr-ade.newTerminal",
     "ctrl-shift-t": "herdr-ade.newTerminal",
+    "shift-delete": "herdr-ade.deleteSelected",
     "cmd-b": {
       "command": "layout.toggle",
       "args": {
