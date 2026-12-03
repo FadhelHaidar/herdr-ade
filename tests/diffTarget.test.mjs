@@ -41,3 +41,29 @@ test("a new diff target is taken after the render phase, not during it", () => {
   assert.equal(timers.length, 1, "the reload waits for the render phase to end");
   part.close();
 });
+
+test("opening a changed file in a Diff tab reads the diff only, no status scan", async () => {
+  const git = [];
+  globalThis.__adePanelHost = {
+    shared: () => null,
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: "/repo", tabs: [{ id: "t1" }] }],
+    here: () => ({ space: { id: "s1" }, cwd: "/repo", on: null, branch: "main" }),
+    exec: async (cmd, args) => {
+      git.push(args.join(" "));
+      if (args.includes("status")) return { code: 0, stdout: " M a.txt\0", stderr: "" };
+      if (args.includes("--numstat")) return { code: 0, stdout: "1\t1\ta.txt\0", stderr: "" };
+      if (args.includes("rev-parse")) return { code: 0, stdout: "abc\n", stderr: "" };
+      return { code: 0, stdout: "@@ -1,2 +1,2 @@\n one\n-two\n+two changed\n", stderr: "" };
+    },
+  };
+  const part = new Diff();
+  part.init({ part: "diff", mode: "tab", space: "s1", root: "/repo", file: "a.txt", staged: false, status: "M" }, context());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(part.file?.path, "a.txt");
+  assert.equal(part.rows.length, 4);
+  assert.equal(part.file.add, 1, "the header counts the diff it shows");
+  assert.equal(part.file.del, 1);
+  assert.deepEqual(git.filter((c) => c.includes("status") || c.includes("numstat")), [], "no list scan for a hidden list");
+  part.close();
+});

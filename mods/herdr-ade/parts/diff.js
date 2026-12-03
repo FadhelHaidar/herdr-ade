@@ -120,6 +120,9 @@ export class Diff {
     try {
       const inTab = this.mode === "tab";
       const asked = this.askedFile ?? props().file ?? null;
+      // A tab hides the file list, and a Source Control row already carried its
+      // status, so its scan is skipped: the diff itself is the only round trip.
+      const lone = inTab && this.tab === "changes" && Boolean(asked) && typeof this.staged === "boolean";
       const speculativelyOpen = this.tab === "changes" && !this.file && !this.commit && Boolean(asked);
       const placeholder = speculativelyOpen
         ? {
@@ -137,14 +140,14 @@ export class Diff {
       const needAhead = !(inTab && this.tab === "changes");
       const needHistory = this.tab === "history" && (this.pendingCommit || !this.commits.length);
       const [{ files, hasHead }, aheadRes, historyRes] = await Promise.all([
-        readChangesCached(this.root, this.on),
+        lone ? null : readChangesCached(this.root, this.on),
         needAhead ? ahead(this.root, this.on) : null,
         needHistory ? history(this.root, this.on) : null,
       ]);
       if (this.reloadGen !== rGen) return;
 
-      this.files = files; this.hasHead = hasHead;
-      for (const path of [...this.excluded]) if (!files.some((f) => f.path === path)) this.excluded.delete(path);
+      this.files = files ?? []; this.hasHead = hasHead ?? this.hasHead;
+      for (const path of [...this.excluded]) if (!this.files.some((f) => f.path === path)) this.excluded.delete(path);
       if (aheadRes) this.ahead = aheadRes;
       if (historyRes) this.commits = historyRes;
 
@@ -155,11 +158,11 @@ export class Diff {
         const found = this.commits.find((c) => c.hash === wanted || c.hash.startsWith(wanted));
         if (found) this.pickCommit(found, cx);
       }
-      if (this.tab === "changes" && this.file && !this.commit && !files.some((f) => f.path === this.file.path)) this.showFile(null);
+      if (this.tab === "changes" && this.file && !this.commit && files && !files.some((f) => f.path === this.file.path)) this.showFile(null);
 
       // A Source Control row opens this view at its own file; if that file is
       // gone, show nothing rather than a different file's diff.
-      const wanted = asked ? files.find((f) => f.path === asked) : null;
+      const wanted = asked && files ? files.find((f) => f.path === asked) : null;
       if (specTask) {
         if (wanted && this.file === placeholder) {
           const statusMismatch =
@@ -170,13 +173,13 @@ export class Diff {
           const needsReload = statusMismatch || (this.staged === null && hadHead !== hasHead);
           if (needsReload) await this.openFile(wanted, cx);
           else await specTask;
-        } else if (!wanted && this.file === placeholder) {
+        } else if (files && !wanted && this.file === placeholder) {
           this.showFile(null);
         } else {
           await specTask;
         }
         if (this.reloadGen !== rGen) return;
-      } else if (this.tab === "changes" && !this.file && !asked && files.length) {
+      } else if (this.tab === "changes" && !this.file && !asked && files?.length) {
         await this.openFile(files[0], cx);
       } else if (this.tab === "changes" && !this.file && wanted) {
         await this.openFile(wanted, cx);
@@ -213,6 +216,11 @@ export class Diff {
       if (d.lines) {
         this.rows = unifiedRows(d.lines).map((r, idx) => ({ ...r, idx }));
         this.split = splitRows(this.rows);
+        // A tab reads no numstat (its list is hidden): count what the diff shows.
+        if (!commit && this.mode === "tab") {
+          f.add = this.rows.filter((r) => r.kind === "+").length;
+          f.del = this.rows.filter((r) => r.kind === "-").length;
+        }
         let maxW = 400;
         for (const r of this.rows) {
           const w = r.text.length * 7.3 + 120;
