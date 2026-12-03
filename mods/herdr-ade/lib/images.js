@@ -238,17 +238,32 @@ export async function imageSize(rel) {
   return parseImageSize(b, ext);
 }
 
-export async function pruneImageCache(maxFiles = 40) {
-  for (const sub of ["view", "diff"]) {
-    const dir = `${normalizedAppHome()}/${IMAGE_CACHE}/${sub}`;
-    try {
-      const names = await fs.readdir(dir);
-      if (names.length <= maxFiles) continue;
-      // Remove oldest entries (sorted lexicographically; view uses id-gen and diff uses base36 timestamp).
-      const drop = [...names].sort().slice(0, names.length - maxFiles);
-      await Promise.all(drop.map((name) => fs.unlink(`${dir}/${name}`).catch(() => {})));
-    } catch {}
-  }
+let pruneTask = null;
+
+export async function pruneImageCache(maxFiles = 40, { keep = null } = {}) {
+  const run = async () => {
+    const pruned = [];
+    for (const sub of ["view", "diff", "mermaid"]) {
+      const dir = `${normalizedAppHome()}/${IMAGE_CACHE}/${sub}`;
+      try {
+        const names = await fs.readdir(dir);
+        if (names.length <= maxFiles) continue;
+        // Evaluate `keep` AFTER readdir so files written while readdir was in flight are never pruned.
+        const protectedSet = typeof keep === "function" ? keep() : keep;
+        const candidates = [...names].sort().filter((name) => !protectedSet?.has(`${IMAGE_CACHE}/${sub}/${name}`));
+        const excess = names.length - maxFiles;
+        const drop = candidates.slice(0, Math.min(excess, candidates.length));
+        await Promise.all(drop.map(async (name) => {
+          await fs.unlink(`${dir}/${name}`).catch(() => {});
+          pruned.push(`${IMAGE_CACHE}/${sub}/${name}`);
+        }));
+      } catch {}
+    }
+    return pruned;
+  };
+  const next = pruneTask ? pruneTask.then(run, run) : run();
+  pruneTask = next.finally(() => { if (pruneTask === next) pruneTask = null; });
+  return next;
 }
 
 export function fit(size, maxW, maxH) {

@@ -7,18 +7,21 @@
 // edit / split / preview, and images.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView, Scrollbar } from "gpui-base";
-import { theme, settings, shared, setShared, focused, panes, run, checking } from "herdr";
+import { theme, settings, shared, setShared, focused, spaces, panes, run, checking } from "herdr";
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit, editorTabs } from "../lib/editor.js";
 import { IMAGE_CACHE, normalizedAppHome, cacheImage, ensureDrawable, pruneImageCache, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
+import { splitMarkdownMermaid, detectDiagramType, renderMermaidSvg, renderWithMmdc } from "../lib/mermaid.js";
 import { readText, saveText } from "../lib/remoteFs.js";
-import { paused } from "../lib/repoCache.js";
+import { paused, poll } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
 
-const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", htm: "html", svg: "html", xml: "html", zsh: "bash", sh: "bash", yml: "yaml", py: "python", rb: "ruby", rs: "rust", md: "markdown", mdx: "markdown" };
+const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", htm: "html", svg: "html", xml: "html", zsh: "bash", sh: "bash", yml: "yaml", py: "python", rb: "ruby", rs: "rust", md: "markdown", mdx: "markdown", mmd: "markdown", mermaid: "markdown" };
 const MARKDOWN = /\.(md|mdx|markdown)$/i;
+const MERMAID_FILE = /\.(mmd|mermaid)$/i;
+const isMermaidFile = (path) => MERMAID_FILE.test(path);
 const AUTOSAVE_KEY = "herdr-ade.autoSave";
 const WRAP_KEY = "herdr-ade.softWrap";
 const IMG_BG_KEY = "herdr-ade.imgBg";
@@ -27,7 +30,50 @@ const AUTOSAVE_MS = 800;
 const RECOVERY_MS = 1500;
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+const mermaidThemeSig = (th) => [th.background, th.raised, th.border, th.foreground, th.muted, th.dim, th.accent, th.ansi1, th.ansi2, th.ansi3, th.ansi4, th.ansi5, th.ansi6].join(",");
+const mermaidCacheHash = (source, th) => `${hash(source)}-${hash(mermaidThemeSig(th))}`;
+const MERMAID_LRU_MAX = 40;
+const MERMAID_TAB_MAX = 64;
+const mermaidWritten = new Map(); // `${home}\0${key}` -> { rel, width, height, type }
+const activeEditors = new Set();
+let mermaidFileSeq = 0;
 let editorSeq = 0;
+
+function fenceMarkdown(source, lang = "mermaid") {
+  const s = String(source ?? "");
+  let maxTicks = 2;
+  for (const m of s.matchAll(/`+/g)) maxTicks = Math.max(maxTicks, m[0].length);
+  const fence = "`".repeat(maxTicks + 1);
+  return `${fence}${lang}\n${s}\n${fence}`;
+}
+
+const fileExistsOnDisk = (abs) =>
+  typeof fs.exists === "function"
+    ? fs.exists(abs).catch(() => false)
+    : fs.readFile(abs, "utf8").then(() => true, () => false);
+
+function activeMermaidRels() {
+  const keep = new Set();
+  for (const ed of activeEditors) {
+    for (const entry of ed.mermaidEntries?.values?.() ?? []) {
+      if (entry?.rel) keep.add(entry.rel);
+    }
+  }
+  return keep;
+}
+
+function evictPrunedMermaid(pruned) {
+  if (!pruned?.length) return;
+  const dropped = new Set(pruned);
+  for (const [diskKey, meta] of mermaidWritten) {
+    if (dropped.has(meta.rel)) mermaidWritten.delete(diskKey);
+  }
+  for (const ed of activeEditors) {
+    for (const [k, entry] of ed.mermaidEntries ?? []) {
+      if (entry?.rel && dropped.has(entry.rel)) ed.mermaidEntries.delete(k);
+    }
+  }
+}
 
 // A small icon toggle for the editor's own toolbar.
 function toggleButton(id, th, name, on, onClick, label) {
@@ -72,16 +118,24 @@ export class EditorPart {
 
   init(p, cx) {
     this.path = p.path; this.on = p.on ?? null; this.root = p.root ?? null; this.space = p.space ?? null;
+    this.isSplit = p.split === true;
+    this.closed = false;
     this.key = fileKey(this.path, this.on);
     this.recoveryKey = hash(this.key);
     this.id = `${this.recoveryKey}-${++editorSeq}`;
-    this.kind = "loading"; // text | markdown | svg | image | binary | missing | error
+    this.kind = "loading"; // text | markdown | mermaid | svg | image | binary | missing | error
     this.mode = isSvg(this.path) ? (localStorage.getItem(SVG_MODE_KEY) ?? "preview") : (localStorage.getItem("mdMode") ?? "split");
     this.imgBg = localStorage.getItem(IMG_BG_KEY) ?? "canvas"; // canvas | dark | light
     this.zoom = null; // null = Fit, else multiplier
     this.viewSize = null;
+    this.mdViewWidth = null;
     this.imgGen = 0;
     this.svgPreviewTask = null;
+    this.mermaidPreviewTask = null;
+    this.mermaidEntries = new Map();
+    this.mermaidShowCode = new Set();
+    this.lastSplitText = null;
+    this.lastSplitSegments = null;
     this.recoveryTask = null;
     this.readonly = p.readonly === true;
     this.autoSave = localStorage.getItem(AUTOSAVE_KEY) === "on";
@@ -89,9 +143,12 @@ export class EditorPart {
     this.state = null; this.saved = null; this.dirty = false; this.banner = null; this.request = null;
     this.find = null; this.inputs = {}; this.autoSaveTask = null;
     this.pendingJump = jumpPosition(p.line, p.column); this.jumpNonce = null; this.jumpScheduled = false;
+    this.lastPolledAt = Date.now();
+    this.wasShown = this.isShown();
     this.recovery = `${normalizedAppHome()}/${IMAGE_CACHE}/recovery/${this.recoveryKey}.txt`; this.recovered = null;
+    activeEditors.add(this);
     cx.spawn(async (cx) => { await this.load(cx); });
-    if (!checking()) cx.timer.every(3000, (cx) => this.poll(cx));
+    this.pollTask = poll(cx, (cx) => this.poll(cx));
     if (this.space) adoptEditorTab(cx, { space: this.space, path: this.path, on: this.on });
   }
 
@@ -146,7 +203,10 @@ export class EditorPart {
       // A tab closed while unsaved leaves its flag behind; a fresh load is clean.
       setDirty(this.path, this.on, false);
       this.makeState(text);
-      this.kind = MARKDOWN.test(this.path) ? "markdown" : "text";
+      this.kind = isMermaidFile(this.path) ? "mermaid" : MARKDOWN.test(this.path) ? "markdown" : "text";
+      if (this.kind === "mermaid" || this.kind === "markdown") {
+        await this.syncMermaid(text, theme(), cx);
+      }
       if (!this.readonly) {
         const rec = await fs.readFile(this.recovery, "utf8").catch(() => null);
         if (rec !== null && rec !== text) this.banner = { kind: "recover", text: rec };
@@ -154,6 +214,116 @@ export class EditorPart {
     } catch (e) {
       this.kind = "error"; this.error = String(e?.message ?? e);
     } finally { cx.notify(); }
+  }
+
+  markdownSegments(text) {
+    if (this.lastSplitText === text && this.lastSplitSegments) return this.lastSplitSegments;
+    const segs = splitMarkdownMermaid(text);
+    this.lastSplitText = text;
+    this.lastSplitSegments = segs;
+    return segs;
+  }
+
+  rememberMermaidEntry(key, entry) {
+    this.mermaidEntries.delete(key);
+    this.mermaidEntries.set(key, entry);
+    while (this.mermaidEntries.size > MERMAID_TAB_MAX) {
+      const oldest = this.mermaidEntries.keys().next().value;
+      if (oldest === undefined) break;
+      this.mermaidEntries.delete(oldest);
+    }
+  }
+
+  async renderOneMermaid(source, th, precomputed = null) {
+    const key = mermaidCacheHash(source, th);
+    const home = normalizedAppHome();
+    const diskKey = `${home}\0${key}`;
+    const existing = this.mermaidEntries.get(key);
+    if (existing?.status === "unsupported") return existing;
+    if (existing?.status === "ready") {
+      if (await fileExistsOnDisk(`${home}/${existing.rel}`)) return existing;
+      this.mermaidEntries.delete(key);
+      mermaidWritten.delete(diskKey);
+    }
+    const cached = mermaidWritten.get(diskKey);
+    if (cached && (await fileExistsOnDisk(`${home}/${cached.rel}`))) {
+      mermaidWritten.delete(diskKey);
+      mermaidWritten.set(diskKey, cached);
+      const entry = { status: "ready", ...cached };
+      this.rememberMermaidEntry(key, entry);
+      return entry;
+    }
+    if (cached) mermaidWritten.delete(diskKey);
+
+    const native = precomputed ?? renderMermaidSvg(source, th);
+    let svgText = null, width = 640, height = 360, type = native.type ?? detectDiagramType(source);
+    if (!native.unsupported) {
+      svgText = native.svg; width = native.width; height = native.height;
+    } else {
+      const mmdc = await renderWithMmdc(source, Boolean(settings().dark)).catch(() => null);
+      if (mmdc) {
+        svgText = mmdc.svg; width = mmdc.width; height = mmdc.height;
+      } else {
+        const entry = { status: "unsupported", type };
+        this.rememberMermaidEntry(key, entry);
+        return entry;
+      }
+    }
+    const stamp = `${Date.now().toString(36).padStart(9, "0")}-${(++mermaidFileSeq).toString(36).padStart(4, "0")}`;
+    const rel = `${IMAGE_CACHE}/mermaid/${stamp}-${key}.svg`;
+    const abs = `${home}/${rel}`;
+    await fs.mkdir(abs.slice(0, abs.lastIndexOf("/")), { recursive: true });
+    await fs.writeFile(abs, svgText);
+    const meta = { rel, width, height, type };
+    mermaidWritten.delete(diskKey);
+    mermaidWritten.set(diskKey, meta);
+    while (mermaidWritten.size > MERMAID_LRU_MAX) {
+      const oldest = mermaidWritten.keys().next().value;
+      if (oldest === undefined) break;
+      mermaidWritten.delete(oldest);
+    }
+    const entry = { status: "ready", ...meta };
+    this.rememberMermaidEntry(key, entry);
+    pruneImageCache(MERMAID_LRU_MAX, { keep: activeMermaidRels }).then(evictPrunedMermaid).catch(() => {});
+    return entry;
+  }
+
+  async syncMermaid(text, th, _cx) {
+    const sources = this.kind === "mermaid"
+      ? [text]
+      : this.markdownSegments(text).filter((s) => s.kind === "mermaid").map((s) => s.source);
+    if (!sources.length) return;
+    await Promise.all(sources.map((src) => this.renderOneMermaid(src, th).catch(() => {})));
+  }
+
+  mermaidEntry(source, th, cx) {
+    const key = mermaidCacheHash(source, th);
+    const hit = this.mermaidEntries.get(key);
+    if (hit) return hit;
+    const diskKey = `${normalizedAppHome()}\0${key}`;
+    const cached = mermaidWritten.get(diskKey);
+    if (cached) {
+      mermaidWritten.delete(diskKey);
+      mermaidWritten.set(diskKey, cached);
+      const entry = { status: "ready", ...cached };
+      this.rememberMermaidEntry(key, entry);
+      return entry;
+    }
+    // While the 250ms edit debounce is pending, don't parse or spawn mmdc on half-typed text.
+    if (this.mermaidPreviewTask) return { status: "pending", type: detectDiagramType(source) };
+    const native = renderMermaidSvg(source, th);
+    const pending = { status: "pending", type: native.type ?? detectDiagramType(source) };
+    this.rememberMermaidEntry(key, pending);
+    cx.spawn(async (cx) => {
+      try {
+        await this.renderOneMermaid(source, th, native);
+      } catch {
+        if (this.mermaidEntries.get(key) === pending) this.mermaidEntries.delete(key);
+      } finally {
+        if (!this.closed) cx.notify();
+      }
+    });
+    return pending;
   }
 
   makeState(text) {
@@ -167,15 +337,31 @@ export class EditorPart {
   }
 
   changed(cx) {
-    const dirty = this.state.value() !== this.saved;
+    const text = this.state.value();
+    const dirty = text !== this.saved;
+    const hasMermaid = this.kind === "mermaid" || (this.kind === "markdown" && (this.markdownSegments(text).some((s) => s.kind === "mermaid") || this.lastSplitSegments?.some((s) => s.kind === "mermaid")));
+    if (hasMermaid && this.mode !== "edit") {
+      this.mermaidPreviewTask?.cancel();
+      this.mermaidPreviewTask = cx.timer.after(250, (cx) => {
+        this.mermaidPreviewTask = null;
+        if (this.closed || !this.state) return;
+        cx.spawn(async (cx) => {
+          if (this.closed || !this.state) return;
+          await this.syncMermaid(this.state.value(), theme(), cx);
+          if (!this.closed) cx.notify();
+        });
+      });
+    }
     if (dirty !== this.dirty) { this.dirty = dirty; setDirty(this.path, this.on, dirty); cx.notify(); }
-    else if (this.kind === "markdown" && this.mode !== "edit") cx.notify();
+    else if (this.kind === "markdown" && !hasMermaid && this.mode !== "edit") cx.notify();
     if (this.kind === "svg" && this.mode !== "edit") {
       this.svgPreviewTask?.cancel();
       this.svgPreviewTask = cx.timer.after(250, (cx) => {
         this.svgPreviewTask = null;
+        if (this.closed || !this.state) return;
         cx.spawn(async (cx) => {
-          try { await this.writeSvgCache(this.state.value()); cx.notify(); } catch {}
+          if (this.closed || !this.state) return;
+          try { await this.writeSvgCache(this.state.value()); if (!this.closed) cx.notify(); } catch {}
         });
       });
     }
@@ -235,18 +421,45 @@ export class EditorPart {
     return { kind: "save", text: String(e?.message ?? e) };
   }
 
+  isShown() {
+    const allSpaces = spaces();
+    if (!allSpaces.length) return true;
+    const sp = this.space != null ? allSpaces.find((s) => s.id === this.space) : allSpaces.find((s) => s.active);
+    if (sp && !sp.active) return false;
+    if (this.isSplit) {
+      const activeTab = (sp?.tabs ?? []).find((t) => t.active);
+      const allPanes = panes();
+      if (activeTab && allPanes.length) {
+        return allPanes.some((p) => p.tab === activeTab.id && p.mod === "herdr-ade");
+      }
+      return true;
+    }
+    const mine = this.ownTab();
+    if (!mine) return true;
+    const tab = (sp?.tabs ?? []).find((t) => t.id === mine) ?? allSpaces.flatMap((s) => s.tabs ?? []).find((t) => t.id === mine);
+    return tab ? Boolean(tab.active) : true;
+  }
+
   // Changed on disk: take it when nothing's unsaved, else ask. Nothing to check
-  // while the window is away, and on another machine each check is a round trip.
+  // while the window is away or the tab is in the background.
   poll(cx) {
-    if (!this.state || this.polling || this.saving || paused()) return;
+    if (this.closed || !this.state || this.polling || this.saving || paused()) return;
+    const shown = this.isShown();
+    this.wasShown = shown;
+    if (!shown) return;
     this.polling = true;
+    this.lastPolledAt = Date.now();
     cx.spawn(async (cx) => {
       try {
         const disk = await readText(this.path, this.on).catch(() => undefined);
+        if (this.closed || !this.state) return;
         if (disk === undefined || disk === null || disk === this.saved || this.banner?.kind === "changed") return;
-        if (!this.dirty) { this.saved = disk; this.state.set_value(disk); }
-        else this.banner = { kind: "changed", disk };
-        cx.notify();
+        if (!this.dirty) {
+          this.saved = disk;
+          this.state.set_value(disk);
+          if (this.kind === "mermaid" || this.kind === "markdown") await this.syncMermaid(disk, theme(), cx);
+        } else this.banner = { kind: "changed", disk };
+        if (!this.closed) cx.notify();
       } finally { this.polling = false; }
     });
   }
@@ -256,6 +469,7 @@ export class EditorPart {
       const disk = await readText(this.path, this.on).catch(() => null);
       if (disk === null) return;
       this.state.set_value(disk); this.markSaved(disk);
+      if (this.kind === "mermaid" || this.kind === "markdown") await this.syncMermaid(disk, theme(), cx);
       cx.notify();
     });
   }
@@ -365,7 +579,7 @@ export class EditorPart {
       const target = this.pendingJump;
       if (!target || !this.state) return; // the load's notify renders again
       this.pendingJump = null;
-      if (this.kind === "text" || this.kind === "markdown" || this.kind === "svg") {
+      if (this.kind === "text" || this.kind === "markdown" || this.kind === "svg" || this.kind === "mermaid") {
         const offset = lineColumnOffset(this.state.value(), target.line, target.column);
         if (offset !== null) {
           this.state.set_selected_range({ start: offset, end: offset });
@@ -400,8 +614,12 @@ export class EditorPart {
   }
 
   async close() {
+    this.closed = true;
+    activeEditors.delete(this);
+    this.pollTask?.cancel();
     this.autoSaveTask?.cancel();
     this.svgPreviewTask?.cancel();
+    this.mermaidPreviewTask?.cancel();
     this.recoveryTask?.cancel();
     if (this.dirty && this.state && !this.readonly) {
       await fs.mkdir(`${normalizedAppHome()}/${IMAGE_CACHE}/recovery`, { recursive: true }).catch(() => {});
@@ -409,6 +627,7 @@ export class EditorPart {
     }
     if (this.image?.rel) await fs.unlink(`${normalizedAppHome()}/${this.image.rel}`).catch(() => {});
     this.state?.release?.();
+    this.state = null;
     for (const input of Object.values(this.inputs ?? {})) input?.release?.();
     this.inputs = {};
   }
@@ -510,15 +729,86 @@ export class EditorPart {
         .child(div().text_size(11).text_color(th.dim).child(meta))));
   }
 
-  body(th) {
+  mermaidDiagramSize(entry) {
+    const availW = Math.max(240, Math.floor((this.mdViewWidth ?? 680) - 64));
+    if (!entry?.width || !entry?.height) return { w: 480, h: 320 };
+    if (entry.width <= availW) return { w: entry.width, h: entry.height };
+    const scale = Math.max(0.72, Math.min(1, availW / entry.width));
+    return { w: Math.max(1, Math.round(entry.width * scale)), h: Math.max(1, Math.round(entry.height * scale)) };
+  }
+
+  mermaidCard(seg, index, toggleKey, th, cx) {
+    const entry = this.mermaidEntry(seg.source, th, cx);
+    const canDraw = entry.status === "ready";
+    const showCode = this.mermaidShowCode.has(toggleKey) || !canDraw;
+    const dims = canDraw ? this.mermaidDiagramSize(entry) : null;
+    const typeLabel = entry.type && entry.type !== "unknown" ? `Mermaid · ${entry.type}` : "Mermaid";
+    return v_flex().id(`mmd-card-${this.id}-${index}`).w_full().min_w(0).rounded(6).border_1().border_color(th.border).bg(th.background)
+      .child(h_flex().h(28).px(10).gap(8).items_center().bg(th.raised).border_b(1).border_color(th.border)
+        .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(th.muted).child(typeLabel))
+        .when(entry.status === "unsupported", (el) => el.child(div().text_size(11).text_color(th.dim).child(t("mermaidUnsupported"))))
+        .when(canDraw, (el) => el.child(div().id(`mmd-toggle-${this.id}-${index}`).h(20).px(8).flex().items_center().rounded(4).cursor_pointer()
+          .text_size(11).bg(th.background).border_1().border_color(th.border).text_color(th.foreground).hover((s) => s.bg(th.hover))
+          .on_click((_e, cx) => {
+            if (this.mermaidShowCode.has(toggleKey)) this.mermaidShowCode.delete(toggleKey);
+            else this.mermaidShowCode.add(toggleKey);
+            cx.notify();
+          })
+          .child(showCode ? t("mermaidDiagram") : t("mermaidSource")))))
+      .when(!showCode && Boolean(dims), (el) => el.child(div().w_full().min_w(0).overflow_x_scroll().p(12).flex().justify_center()
+        .child(image(entry.rel).w(dims.w).h(dims.h).flex_none())))
+      .when(showCode, (el) => el.child(div().w_full().min_w(0).p(12)
+        .child(TextView.markdown(`mmd-src-${this.id}-${index}`, fenceMarkdown(seg.source)).w_full().selectable())));
+  }
+
+  mermaidCanvas(th, cx) {
+    const source = this.state?.value() ?? "";
+    const entry = this.mermaidEntry(source, th, cx);
+    const dims = entry.status === "ready" ? this.mermaidDiagramSize(entry) : null;
+    return div().flex_1().min_w(0).min_h(0).relative().bg(th.background)
+      .on_size_change((size, cx) => {
+        const w = Math.round(size.width);
+        if (w > 0 && Math.abs((this.mdViewWidth ?? 0) - w) > 8) { this.mdViewWidth = w; cx.notify(); }
+      })
+      .child(v_flex().id(`mmd-${this.id}`).absolute().inset_0().overflow_scroll().p(20)
+        .when(entry.status === "ready" && Boolean(dims), (el) => el.child(div().flex().justify_center()
+          .child(image(entry.rel).w(dims.w).h(dims.h).flex_none())))
+        .when(entry.status !== "ready", (el) => el.child(v_flex().gap(10)
+          .when(entry.status === "unsupported", (x) => x.child(div().text_size(12).text_color(th.dim).child(t("mermaidUnsupported"))))
+          .child(TextView.markdown(`mmd-raw-${this.id}`, fenceMarkdown(source)).w_full().selectable()))))
+      .child(Scrollbar.new(`mmd-${this.id}`).absolute().inset_0());
+  }
+
+  body(th, cx) {
     const code = () => Editor.new(this.state).id(`ed-${this.id}`).absolute().inset_0();
     // overflow_y_scrollbar() wraps its child in a Scrollable container, which breaks
     // absolute().inset_0() sizing inside a flex_1().min_h(0).relative() box.
-    const preview = () => div().flex_1().min_w(0).min_h(0).relative()
-      .child(v_flex().id(`md-${this.id}`).absolute().inset_0().overflow_y_scroll()
-        .child(div().w_full().min_w(0).overflow_x_hidden().flex_none().p(20)
-          .child(TextView.markdown(`mdv-${this.id}`, this.state.value()).w_full().selectable().on_link_click((url, cx) => cx.open_url(url)))))
-      .child(Scrollbar.vertical(`md-${this.id}`).absolute().inset_0());
+    const preview = () => {
+      const value = this.state.value();
+      const segs = this.markdownSegments(value);
+      const hasMermaid = segs.some((s) => s.kind === "mermaid");
+      const seenHashes = new Map();
+      return div().flex_1().min_w(0).min_h(0).relative()
+        .on_size_change((size, cx) => {
+          const w = Math.round(size.width);
+          if (w > 0 && Math.abs((this.mdViewWidth ?? 0) - w) > 8) { this.mdViewWidth = w; cx.notify(); }
+        })
+        .child(v_flex().id(`md-${this.id}`).absolute().inset_0().overflow_y_scroll()
+          .child(!hasMermaid
+            ? div().w_full().min_w(0).overflow_x_hidden().flex_none().p(20)
+              .child(TextView.markdown(`mdv-${this.id}`, value).w_full().selectable().on_link_click((url, cx) => cx.open_url(url)))
+            : v_flex().w_full().min_w(0).overflow_x_hidden().flex_none().p(20).gap(12)
+              .children(segs.map((seg, i) => {
+                if (seg.kind !== "mermaid") {
+                  return TextView.markdown(`mdv-${this.id}-${i}`, seg.text).w_full().selectable().on_link_click((url, cx) => cx.open_url(url));
+                }
+                const h = hash(seg.source);
+                const occ = seenHashes.get(h) ?? 0;
+                seenHashes.set(h, occ + 1);
+                return this.mermaidCard(seg, i, `${occ}:${h}`, th, cx);
+              }))))
+        .child(Scrollbar.vertical(`md-${this.id}`).absolute().inset_0());
+    };
     const box = (child) => div().flex_1().min_w(0).min_h(0).relative().child(child);
     if (this.kind === "text") return box(code());
     if (this.kind === "markdown") {
@@ -526,6 +816,11 @@ export class EditorPart {
       if (this.mode === "preview") return preview();
       // h_flex centers its children; the halves hold only absolute children, so give them the height.
       return h_flex().flex_1().min_w(0).min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(preview().h_full());
+    }
+    if (this.kind === "mermaid") {
+      if (this.mode === "edit") return box(code());
+      if (this.mode === "preview") return this.mermaidCanvas(th, cx);
+      return h_flex().flex_1().min_w(0).min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(this.mermaidCanvas(th, cx).h_full());
     }
     if (this.kind === "svg") {
       if (this.mode === "edit") return box(code());
@@ -542,8 +837,13 @@ export class EditorPart {
     shared("herdr-ade.locale");
     this.handleRequest(cx);
     this.takeJump(cx);
+    const shown = this.isShown();
+    if (shown && !this.wasShown && this.state && !this.polling && !this.closed && !paused() && Date.now() - this.lastPolledAt >= 2000) {
+      this.poll(cx);
+    }
+    this.wasShown = shown;
     const rel = this.root && this.path.startsWith(this.root + "/") ? this.path.slice(this.root.length + 1) : this.path;
-    const isRich = this.kind === "markdown" || this.kind === "svg";
+    const isRich = this.kind === "markdown" || this.kind === "svg" || this.kind === "mermaid";
     const showVisualControls = this.kind === "image" || (this.kind === "svg" && this.mode !== "edit");
     const seg = (mode, label) => div().id(`m-${mode}`).h(24).px(9).flex().items_center().rounded(5).cursor_pointer().text_size(12)
       .bg(this.mode === mode ? th.background : th.raised).text_color(this.mode === mode ? th.foreground : th.dim)
@@ -552,6 +852,8 @@ export class EditorPart {
         localStorage.setItem(this.kind === "svg" ? SVG_MODE_KEY : "mdMode", mode);
         if (this.kind === "svg" && mode !== "edit" && this.state) {
           cx.spawn(async (cx) => { try { await this.writeSvgCache(this.state.value()); cx.notify(); } catch {} });
+        } else if ((this.kind === "mermaid" || this.kind === "markdown") && mode !== "edit" && this.state) {
+          cx.spawn(async (cx) => { await this.syncMermaid(this.state.value(), th, cx); cx.notify(); });
         }
         cx.notify();
       }).child(label);
@@ -587,6 +889,6 @@ export class EditorPart {
           .child(button("save", th, this.saving ? t("saving") : t("save"), (_e, cx) => this.save(cx), { disabled: !this.dirty || this.saving }))))
       .when(Boolean(this.find), (el) => el.child(this.findRow(th)))
       .when(Boolean(this.banner), (el) => el.child(this.bannerRow(th)))
-      .child(this.body(th));
+      .child(this.body(th, cx));
   }
 }

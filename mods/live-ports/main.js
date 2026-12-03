@@ -2,10 +2,11 @@
 // and, with props.view "popup", the list it opens.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar } from "gpui-base";
-import { spaces, panes, machines, theme, run, props, exec, shared, setShared, settings, window, openOverlay, closeOverlay, nextCommand, checking } from "herdr";
+import { spaces, panes, machines, agents, theme, run, props, exec, shared, setShared, settings, window, openOverlay, closeOverlay, nextCommand, checking } from "herdr";
 import { scanPorts, portUrl, SHARED_KEY } from "./scan.js";
 
-const SCAN_MS = 4000;
+const SCAN_FAST_MS = 4000;
+const SCAN_IDLE_MS = 12000;
 // The open popup's overlay id, so the button closes it instead of opening a second copy.
 const OPEN_KEY = "live-ports.popup";
 // Fixed row heights let the bar place the popup exactly above its button.
@@ -34,12 +35,23 @@ export default class LivePorts extends View {
     // Forget a popup the last session left in shared state: its id may name another overlay by now.
     setShared(OPEN_KEY, null);
     this.scan(cx);
-    cx.timer.every(SCAN_MS, (cx) => {
+    const step = (cx) => cx.timer.after(this.scanInterval(), (next) => {
       const w = window();
-      if (w?.active && w?.visible !== false) this.scan(cx);
+      if (w?.active && w?.visible !== false) this.scan(next);
+      step(next);
     });
+    step(cx);
     // "live-ports.open" in keys.json toggles the popup over the button.
-    if (cx.spawn) cx.spawn(async () => { for (;;) if ((await nextCommand()) === "open") this.toggle(); });
+    if (cx.spawn) cx.spawn(async (cx) => { for (;;) if ((await nextCommand()) === "open") this.toggle(cx); });
+  }
+
+  scanInterval() {
+    if (shared(OPEN_KEY)?.id) return SCAN_FAST_MS;
+    if (agents().some((a) => a.status === "working")) return SCAN_FAST_MS;
+    if (panes().some((p) => p.terminal && (p.status === "working" || (p.program && !(p.program.shell || p.program.agent))))) {
+      return SCAN_FAST_MS;
+    }
+    return SCAN_IDLE_MS;
   }
 
   scan(cx) {
@@ -78,13 +90,13 @@ export default class LivePorts extends View {
         .tooltip(`${count} workspace · ${d.external.length} external ports`)
         .on_mouse_move((e) => { this.anchor = e.bounds; })
         .on_mouse_down("left", (e) => { this.anchor = e.bounds ?? this.anchor; this.pressedAt = Date.now(); })
-        .on_click(() => this.toggle())
+        .on_click((_e, cx) => this.toggle(cx))
         .child(icon("plug"))
         .child(String(count)));
   }
 
   // A popup stays until something closes it, so the button both opens and closes it.
-  toggle() {
+  toggle(cx) {
     // The press of this same click, when the button got one: compared to the dismissal below,
     // so a click held past any fixed window still counts. A key command has none.
     const pressedAt = this.pressedAt ?? 0;
@@ -94,12 +106,12 @@ export default class LivePorts extends View {
     // The host dismissed the popup during this very press, and its release lands here too:
     // don't put it back.
     if (pressedAt && open?.closedAt >= pressedAt) return;
-    if (!open?.id) return this.open();
+    if (!open?.id) return this.open(cx);
     closeOverlay(open.id);
   }
 
   // Bottom edge 6px above the button, right edges aligned.
-  open() {
+  open(cx) {
     const height = popupHeight(data());
     const zoom = settings().zoom ?? 1;
     const v = this.viewport;
@@ -107,6 +119,7 @@ export default class LivePorts extends View {
     const at = b ? { x: Math.max(8, b.x + b.width - SIZE.width * zoom), y: Math.max(8, b.y - height * zoom - 6) } : "pointer";
     const id = openOverlay({ mod: "live-ports", kind: "popup", at, props: { view: "popup", height }, width: SIZE.width, height });
     setShared(OPEN_KEY, { id });
+    if (cx) this.scan(cx);
   }
 
   // The host closed the popup (Esc, a press beside it, a picked space): the button forgets it.

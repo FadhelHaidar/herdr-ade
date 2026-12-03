@@ -97,7 +97,7 @@ test("EditorPart splitRight opens a split pane at the current caret line and col
     {
       direction: "right",
       mod: "herdr-ade",
-      props: { part: "editor", path: "/repo/app.js", on: null, root: "/repo", space: "s1", line: 2, column: 4 },
+      props: { part: "editor", path: "/repo/app.js", on: null, root: "/repo", split: true, space: "s1", line: 2, column: 4 },
     },
   ]]);
 

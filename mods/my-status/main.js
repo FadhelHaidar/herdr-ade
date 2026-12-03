@@ -7,13 +7,24 @@ export default class WorkspaceStatus extends View {
 
   // The palette key as actually bound, not a hardcoded one; without a
   // binding the hint stays useful ("commands") instead of lying.
-  hint(t) {
+  hint() {
     const mac = window()?.platform === "macos";
+    const all = keys();
+    if (all === this.hintKeysRef && mac === this.hintMac && this.cachedHint !== undefined) return this.cachedHint;
+    const b = Array.isArray(all) ? all.find((k) => k.section === "global" && k.action === "app.palette") : null;
+    const raw = b?.keys ?? "";
+    if (raw === this.hintRaw && mac === this.hintMac && this.cachedHint !== undefined) {
+      this.hintKeysRef = all;
+      return this.cachedHint;
+    }
     const mod = { cmd: mac ? "⌘" : "Ctrl+", secondary: mac ? "⌘" : "Ctrl+", super: mac ? "⌘" : "Win+", win: "Win+", ctrl: mac ? "⌃" : "Ctrl+", shift: mac ? "⇧" : "Shift+", alt: mac ? "⌥" : "Alt+", option: mac ? "⌥" : "Alt+" };
-    const b = keys().find((k) => k.section === "global" && k.action === "app.palette");
-    const parts = b && b.keys.endsWith("--") ? [...b.keys.slice(0, -2).split("-"), "-"] : b?.keys.split("-");
+    const parts = b && raw.endsWith("--") ? [...raw.slice(0, -2).split("-"), "-"] : (b ? raw.split("-") : null);
     const key = parts && parts.map((p) => mod[p.toLowerCase()] ?? p.toUpperCase()).join("");
-    return key ? `${key}  commands` : "commands";
+    this.hintKeysRef = all;
+    this.hintMac = mac;
+    this.hintRaw = raw;
+    this.cachedHint = key ? `${key}  commands` : "commands";
+    return this.cachedHint;
   }
 
   render() {
@@ -29,6 +40,6 @@ export default class WorkspaceStatus extends View {
       .when(part !== "machine", el => el
         .child(div().flex_1())
         .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
-        .child(div().id("palette").flex_none().cursor_pointer().text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t))));
+        .child(div().id("palette").flex_none().cursor_pointer().text_color(t.dim).on_click(() => run("app.palette")).child(this.hint())));
   }
 }

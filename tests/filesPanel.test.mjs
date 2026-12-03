@@ -377,3 +377,96 @@ test("a Windows watch path reaches expanded folders regardless of drive-letter c
   assert.equal(part.affected(["C:/Work/Repo"]), null);
   assert.equal(part.affected(["D:/Other/a.txt"]), null);
 });
+
+test("hidden Files tab skips poll() until shown and backs off rejected watchFolder", async () => {
+  const root = "/hidden-files-repo";
+  let listCalls = 0, watchCalls = 0;
+  const timers = [];
+  let layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }] };
+  globalThis.__adePanelHost = {
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: root, branch: "main", tabs: [{ id: "t1" }] }],
+    panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: root, branch: "main", status: "idle", program: { shell: true } }],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: root }),
+    window: () => ({ platform: "linux", active: true }),
+    layout: () => layoutTree,
+    watchFolder: async () => { watchCalls++; throw new Error("inotify watch limit"); },
+    exec: async (cmd, args) => {
+      if (cmd === "sh") { listCalls++; return { code: 0, stdout: "f\0a.txt\0", stderr: "" }; }
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: `${root}\n`, stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  const cx = context();
+  cx.timer = {
+    after: (ms, fn) => { const h = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(h); return h; },
+    every: () => ({ cancel() {} }),
+  };
+
+  const part = new Files();
+  part.init({}, cx);
+  await flush();
+  assert.equal(listCalls, 0, "hidden files tab skips initial scan");
+
+  const pollTimer = timers.find((e) => e.ms === 10_000);
+  pollTimer.fn(cx);
+  await flush();
+  assert.equal(listCalls, 0, "hidden files tab skips poll()");
+  assert.equal(part.needsRefreshOnShow, true);
+
+  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "files" }] }] };
+  part.render(cx);
+  await flush();
+  assert.equal(listCalls, 1, "showing files tab refreshes immediately");
+  assert.equal(watchCalls, 1, "watchFolder tried once");
+
+  part.refresh(cx);
+  await flush();
+  assert.equal(watchCalls, 1, "rejected watchFolder backs off instead of retrying every poll");
+  part.close();
+});
+
+test("Windows batched listing prunes a deleted expanded subfolder without failing root and chunkArgs respects command budget", async () => {
+  const { chunkArgs } = await loadPanel("../mods/herdr-ade/lib/powershell.js?chunk=1", {
+    window: () => ({ platform: "windows", active: true }),
+  });
+  const longPaths = Array.from({ length: 40 }, (_, i) => `C:\\monorepo\\${"segment\\".repeat(80)}file-${i}.txt`);
+  const chunks = chunkArgs(longPaths, 50, 20_000);
+  assert.ok(chunks.length >= 2, "chunks split by command-line length budget before reaching 50 items");
+  assert.equal(chunks.flat().length, 40);
+
+  let psCalls = 0;
+  const root = "C:/Work/Repo";
+  globalThis.__adePanelHost = {
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: root, branch: "main", tabs: [{ id: "t1" }] }],
+    panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: root, branch: "main", status: "idle", program: { shell: true } }],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: root }),
+    window: () => ({ platform: "windows", active: true }),
+    watchFolder: async () => new Promise(() => {}),
+    exec: async (cmd) => {
+      if (cmd === "powershell.exe") {
+        psCalls++;
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            [root]: { ok: true, items: [{ name: "src", dir: true }] },
+            [`${root}/gone`]: { ok: false, err: "Cannot find path" },
+          }),
+          stderr: "",
+        };
+      }
+      return { code: 1, stdout: "", stderr: "" };
+    },
+  };
+  const cx = context();
+  const part = new Files();
+  part.init({}, cx);
+  await flush();
+  part.folders.add("gone");
+  part.refresh(cx);
+  await flush();
+  assert.ok(psCalls >= 1);
+  assert.equal(part.error, null, "deleted expanded subfolder does not fail root listing");
+  assert.deepEqual(part.entries.get("").map((e) => e.name), ["src"]);
+  assert.equal(part.folders.has("gone"), false, "deleted expanded subfolder is pruned");
+  part.close();
+});

@@ -342,3 +342,104 @@ test("the graph stays cached until its own TTL, not the poll pace", posix, async
   assert.equal(second[0].subject, "second");
   assert.equal(calls.filter(([, args]) => args.includes("log")).length, 2);
 });
+
+test("clean checkout readDiffStat short-circuits with 0 numstat/ls-files calls and reuses status.untracked", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "first");
+  const { calls, host } = useHost();
+  host.fs = async (path) => readFile(path, "utf8").catch(() => null);
+  invalidate();
+
+  const statusTask = readStatus(repo.root, null);
+  const stat = await readDiffStat(repo.root, null, statusTask);
+  assert.deepEqual(stat, { add: 0, del: 0 });
+  assert.equal(calls.filter(([, args]) => args.includes("--numstat")).length, 0);
+  assert.equal(calls.filter(([, args]) => args.includes("ls-files")).length, 0);
+
+  // Add an untracked file and re-scan with statusTask: reuses status.untracked without ls-files.
+  await writeFile(join(repo.root, "fresh.txt"), "hello\nworld\n");
+  invalidate(repo.root, null);
+  calls.length = 0;
+  const st2 = readStatus(repo.root, null);
+  const stat2 = await readDiffStat(repo.root, null, st2);
+  assert.deepEqual(stat2, { add: 2, del: 0 });
+  assert.equal(calls.filter(([, args]) => args.includes("--numstat")).length, 0);
+  assert.equal(calls.filter(([, args]) => args.includes("ls-files")).length, 0);
+});
+
+test("scoped invalidate keeps stat, graph, aheadBehind, and untrackedLines cached while refreshing status", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "tracked.txt"), "one\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "first");
+  await writeFile(join(repo.root, "untracked.txt"), "u1\nu2\n");
+  let reads = 0;
+  const { calls, host } = useHost({ status: "idle" });
+  host.fs = async (path) => { reads++; return readFile(path, "utf8").catch(() => null); };
+  invalidate();
+
+  const st = await readStatus(repo.root, null);
+  await Promise.all([
+    readDiffStat(repo.root, null, st),
+    readGraphCached(repo.root, null),
+    readAheadBehind(repo.root, null),
+  ]);
+  assert.equal(reads, 1);
+  calls.length = 0;
+
+  // Stage-only invalidation: keep stat, graph, aheadBehind, and untracked line memo.
+  invalidate(repo.root, null, { refs: false, stat: false, untracked: false });
+  const st2 = await readStatus(repo.root, null);
+  await Promise.all([
+    readDiffStat(repo.root, null, st2),
+    readGraphCached(repo.root, null),
+    readAheadBehind(repo.root, null),
+  ]);
+  assert.equal(calls.filter(([, args]) => args.includes("status")).length, 1, "status refreshed");
+  assert.equal(calls.filter(([, args]) => args.includes("--numstat")).length, 0, "stat kept cached");
+  assert.equal(calls.filter(([, args]) => args.includes("log")).length, 0, "graph kept cached");
+  assert.equal(calls.filter(([, args]) => args.includes("rev-list")).length, 0, "aheadBehind kept cached");
+  assert.equal(reads, 1, "untrackedLines memo preserved");
+});
+
+test("readChangesCached reuses fresh readStatus without running a second git status", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "first");
+  await writeFile(join(repo.root, "a.txt"), "one\ntwo\n");
+  const { calls } = useHost();
+  invalidate();
+
+  await readStatus(repo.root, null);
+  assert.equal(calls.filter(([, args]) => args.includes("status")).length, 1);
+  const changes = await readChangesCached(repo.root, null);
+  assert.deepEqual(changes.files.map((f) => [f.path, f.add]), [["a.txt", 1]]);
+  assert.equal(calls.filter(([, args]) => args.includes("status")).length, 1, "reuses cached readStatus");
+});
+
+test("readDiffStat ignores expired status cache when called without a fresh status task", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "first");
+  useHost({ status: "idle" });
+  invalidate();
+
+  const realNow = Date.now;
+  let now = 2_000_000;
+  Date.now = () => now;
+  t.after(() => { Date.now = realNow; });
+
+  // Populate clean status cache, then let TTL expire naturally without calling invalidate().
+  await readStatus(repo.root, null);
+  const cleanStat = await readDiffStat(repo.root, null);
+  assert.deepEqual(cleanStat, { add: 0, del: 0 });
+
+  await writeFile(join(repo.root, "a.txt"), "one\ntwo\nthree\n");
+  now += SLOW_MS + 1000;
+  const freshStat = await readDiffStat(repo.root, null);
+  assert.deepEqual(freshStat, { add: 2, del: 0 }, "expired clean status is not reused after TTL");
+});

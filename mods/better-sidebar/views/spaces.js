@@ -49,11 +49,20 @@ const rowHeight = ({ tree }) => (tree ? 28 : 30);
 // Watches and terminal events handle most changes. Poll visible repositories
 // occasionally to catch edits and commits made outside Herdr.
 const GIT_FALLBACK_MS = 15000;
+const WATCH_BACKOFF_MS = 5 * 60 * 1000;
+const GIT_WATCH_REL_NOISE = /^\/(?:index(?:\.lock)?|objects(?:\/.*)?|COMMIT_EDITMSG|MERGE_MSG|SQUASH_MSG|FETCH_HEAD\.lock|worktrees\/[^/]+\/(?:index(?:\.lock)?|COMMIT_EDITMSG|MERGE_MSG|SQUASH_MSG))$/;
+const normWatchPath = (p) => String(p).replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_, d) => `${d.toLowerCase()}:`);
+export function isGitDirWatchNoise(repo, raw) {
+  const normRepo = normWatchPath(repo).replace(/\/+$/, "");
+  const p = normWatchPath(raw);
+  if (!p.startsWith(`${normRepo}/`)) return false;
+  return GIT_WATCH_REL_NOISE.test(p.slice(normRepo.length));
+}
 // Preferences a person may change in the installed mod.json under `settings`.
 const DEFAULT_SETTINGS = { git: { retry_after: "15s" } };
 // Bumped when the rule for choosing a repo icon changes, so a cache filled by the old
 // rule is dropped once instead of drawing its picks until they age out.
-const ICON_RULE = "3";
+const ICON_RULE = "4";
 // Where the live-ports mod remembers its open popup's overlay id, so a menu opened on top
 // of it can close it (the host only dismisses a popup on a press beside it).
 const PORTS_KEY = "live-ports.popup";
@@ -87,9 +96,13 @@ export class Spaces {
     // Repository caches are keyed by [machine, folder], so equal paths on
     // different machines cannot share Git state. null means not a repo.
     this.git = Object.create(null);
+    this.gitGen = 0;
     this.checked = {}; // Checkout key -> last Git read time.
     this.unsure = new Set(); // Transient failures, eligible for retry.
-    this.pending = new Set(); // Deduplicated queue for the single Git reader.
+    this.pending = new Set(); // Deduplicated queue for Git reads.
+    this.inFlightBranch = new Map(); // Checkout key -> live branch currently being checked
+    this.seenLiveBranch = {}; // Checkout key -> last live branch already read
+    this.parsedKeys = new Map(); // Checkout key -> [machine, folder]
 
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
@@ -97,6 +110,7 @@ export class Spaces {
     this.watching = new Set(); // local repos' git folders
     this.watches = new Map(); // repo -> active FolderWatch handle
     this.watchDebounce = new Map(); // repo -> pending debounce timer
+    this.watchFailed = new Map(); // repo -> failure timestamp (backoff)
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
@@ -161,11 +175,12 @@ export class Spaces {
     if (!checking()) {
       this.refreshMachines(cx);
       cx.timer.every(15000, (cx) => {
-        if (window()?.visible !== false) this.refreshMachines(cx);
+        const w = window();
+        if (w?.active !== false && w?.visible !== false) this.refreshMachines(cx);
       });
-      // `git status` walks the whole tree, on another machine a process there:
+      // `git rev-parse` reads refs only, on another machine a process there:
       // only when its answer could have changed (see `due`).
-      cx.timer.every(250, (cx) => {
+      cx.timer.every(500, (cx) => {
         if (window()?.visible !== false) this.checkNew(cx);
       });
     }
@@ -192,10 +207,21 @@ export class Spaces {
     });
   }
 
+  parseKey(key) {
+    let tuple = this.parsedKeys.get(key);
+    if (!tuple) {
+      try { tuple = JSON.parse(key); } catch { tuple = [null, null]; }
+      if (this.parsedKeys.size > 256) this.parsedKeys.clear();
+      this.parsedKeys.set(key, tuple);
+    }
+    return tuple;
+  }
+
   checkNew(cx) {
     const now = Date.now();
     const sp = spaces();
     const ps = panes();
+    const machineList = machines();
     const active = sp.find((w) => w.active)?.id ?? null;
     if (active !== this.revealed) {
       this.revealed = active;
@@ -206,25 +232,26 @@ export class Spaces {
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     for (const id of [...this.shown]) if (!liveIds.has(id)) { this.shown.delete(id); delete this.born[id]; delete this.rowBounds[id]; }
     this.publishParents(sp, ps);
-    this.publishOrder();
-    const due = this.due(now, sp, ps);
-    this.pruneCheckoutCaches(sp, ps);
+    this.publishOrder(sp);
+    const due = this.due(now, sp, ps, machineList);
+    this.pruneCheckoutCaches(sp, ps, machineList);
     if (due.size) this.refreshGit(due, cx);
     this.askIcons(now, cx);
     if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
   }
 
-  pruneCheckoutCaches(spaceList, paneList) {
+  pruneCheckoutCaches(spaceList, paneList, machineList = machines()) {
     const activeKeys = new Set(spaceList.map((s) => checkoutKey(s, paneList)));
-    const readyMachines = new Set(machines().filter((m) => m.layout === "ready").map((m) => m.name ?? null));
+    const readyMachines = new Set(machineList.filter((m) => m.layout === "ready").map((m) => m.name ?? null));
     const activeRepos = new Set();
     for (const key of Object.keys(this.git)) {
-      let machine = null;
-      try { machine = JSON.parse(key)[0] ?? null; } catch {}
+      const [machine = null] = this.parseKey(key);
       if (!activeKeys.has(key) && readyMachines.has(machine)) {
         delete this.git[key];
         delete this.checked[key];
+        delete this.seenLiveBranch[key];
         this.unsure.delete(key);
+        this.parsedKeys.delete(key);
       } else if (this.git[key]?.repo) {
         activeRepos.add(this.git[key].repo);
       }
@@ -237,30 +264,44 @@ export class Spaces {
   // Places whose git could have changed: new ones (a new space, a cd), where a
   // command or an agent's turn just ended (a checkout, a commit, edits), those on
   // a machine that is back, and repos in view whose fallback is due.
-  due(now, spaceList, paneList) {
+  due(now, spaceList, paneList, machineList = machines()) {
     const places = Object.create(null);
     for (const space of spaceList) places[space.id] = checkoutKey(space, paneList);
-    const used = new Set(Object.values(places).filter((key) => JSON.parse(key)[1]));
+    const used = new Set(Object.values(places).filter((key) => this.parseKey(key)[1]));
     const due = new Set([...used].filter((key) => !(key in this.git)));
 
-    this.addChangedBranches(due, now, spaceList, paneList, places);
+    for (const space of spaceList) {
+      if (!space.active) continue;
+      const key = places[space.id];
+      const info = this.git[key];
+      if (info && info.hasAheadBehind === false && !this.unsure.has(key)) due.add(key);
+    }
+    this.addChangedBranches(due, spaceList, paneList, places);
     this.addRevisited(due, places, used);
     this.addFinishedWork(due, spaceList, paneList, places, used);
-    this.addReconnected(due, used);
+    this.addReconnected(due, used, machineList);
     this.addFallbacks(due, now, used);
     return due;
   }
 
-  // Branch names arrive live from Herdr. Refresh richer Git metadata promptly
-  // after a checkout, without waiting for the slower fallback poll.
-  addChangedBranches(due, now, spaceList, paneList, places) {
+  // Branch names arrive live from Herdr. Refresh Git metadata immediately on
+  // branch switches without an artificial cooldown (skipping only if that exact
+  // `(key, branch)` is already in flight or was just checked).
+  addChangedBranches(due, spaceList, paneList, places) {
     for (const space of spaceList) {
       const key = places[space.id];
       const folder = spaceFolder(space, paneList);
+      if (!folder) continue;
       const tabIDs = new Set((space.tabs ?? []).map((tab) => tab.id));
       const branch = paneList.find((pane) => tabIDs.has(pane.tab) && pane.cwd === folder)?.branch;
-      const stale = branch && !this.unsure.has(key) && this.git[key]?.branch !== branch;
-      if (stale && now - (this.checked[key] ?? 0) > 1000) due.add(key);
+      if (!branch || this.unsure.has(key)) continue;
+      if (this.git[key]?.branch === branch) {
+        delete this.seenLiveBranch[key];
+        continue;
+      }
+      if (this.inFlightBranch.get(key) === branch || this.seenLiveBranch[key] === branch) continue;
+      this.inFlightBranch.set(key, branch);
+      due.add(key);
     }
   }
 
@@ -284,17 +325,17 @@ export class Spaces {
       busy[pane.pane] = pane.status === "working" || !(pane.program?.shell || pane.program?.agent);
       if (this.busy[pane.pane] && !busy[pane.pane]) {
         const key = places[spaceByTab[pane.tab].id];
-        this.sameRepo(key, used).forEach((k) => due.add(k));
+        this.sameRepo(key, used).forEach((k) => { delete this.seenLiveBranch[k]; due.add(k); });
       }
     }
     this.busy = busy;
   }
 
-  addReconnected(due, used) {
-    for (const machine of machines()) {
+  addReconnected(due, used, machineList = machines()) {
+    for (const machine of machineList) {
       const ready = machine.layout === "ready";
       if (ready && this.ready[machine.name] === false) {
-        for (const key of used) if (JSON.parse(key)[0] === machine.name) due.add(key);
+        for (const key of used) if (this.parseKey(key)[0] === machine.name) due.add(key);
       }
       this.ready[machine.name] = ready;
     }
@@ -305,7 +346,7 @@ export class Spaces {
     const every = duration(this.settings.git.retry_after, GIT_FALLBACK_MS);
     for (const key of used) {
       const watched = this.git[key] || this.unsure.has(key);
-      const shown = !this.folded.has(JSON.parse(key)[0]);
+      const shown = !this.folded.has(this.parseKey(key)[0]);
       if (watched && shown && now - (this.checked[key] ?? 0) > every) due.add(key);
     }
   }
@@ -345,22 +386,31 @@ export class Spaces {
     });
   }
 
-  // One look at a time, each place once however often it was asked for meanwhile.
+  // Active space first, up to 4 concurrent Git reads, and notify only when visible checkout state changed.
   refreshGit(keys, cx) {
     for (const k of keys) this.pending.add(k);
     if (this.refreshing) return;
     this.refreshing = true;
     cx.spawn(async (cx) => {
+      let changed = false;
       try {
         while (this.pending.size) {
-          const batch = [...this.pending];
+          const ps = panes();
+          const activeKeys = new Set(spaces().filter((s) => s.active).map((s) => checkoutKey(s, ps)));
+          const batch = [...this.pending].sort((a, b) => Number(activeKeys.has(b)) - Number(activeKeys.has(a)));
           this.pending.clear();
-          for (const key of batch) await this.check(key, cx);
+          const workers = Array.from({ length: Math.min(4, batch.length) }, async () => {
+            while (batch.length) {
+              const key = batch.shift();
+              if (await this.check(key, cx, activeKeys.has(key))) changed = true;
+            }
+          });
+          await Promise.all(workers);
         }
         const used = new Set(
           Object.values(this.git)
             .filter(Boolean)
-            .map((g) => JSON.parse(g.repo))
+            .map((g) => this.parseKey(g.repo))
             .filter(([on]) => !on)
             .map(([, repo]) => repo),
         );
@@ -371,11 +421,15 @@ export class Spaces {
             this.watchDebounce.delete(repo);
             this.watches.get(repo)?.cancel?.();
             this.watches.delete(repo);
+            this.watchFailed.delete(repo);
           }
         }
       } finally {
         this.refreshing = false;
-        cx.notify();
+        if (changed) {
+          this.gitGen++;
+          cx.notify();
+        }
       }
     });
   }
@@ -383,23 +437,51 @@ export class Spaces {
   // ── Read-only Git metadata and local watches ──────────────────────────────
 
   // One place's git. A failure to ask (the machine is away) keeps what it showed.
-  async check(key, cx) {
-    const [on, cwd] = JSON.parse(key);
+  async check(key, cx, includeAheadBehind = true) {
+    const [on, cwd] = this.parseKey(key);
+    const liveBranch = this.inFlightBranch.get(key);
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
-      const info = await readCheckout(cwd, on);
+      const hadKey = key in this.git;
+      const prev = this.git[key];
+      const info = await readCheckout(cwd, on, { includeAheadBehind });
+      if (!includeAheadBehind && prev && info && prev.repo === info.repo && prev.branch === info.branch) {
+        info.ahead = prev.ahead;
+        info.behind = prev.behind;
+      }
       this.git[key] = info;
-      if (info && !on) this.watch(JSON.parse(info.repo)[1], cx);
+      if (liveBranch) {
+        if (info?.branch === liveBranch) delete this.seenLiveBranch[key];
+        else this.seenLiveBranch[key] = liveBranch;
+      }
+      if (info && !on) this.watch(this.parseKey(info.repo)[1], cx);
+      if (!hadKey) return true;
+      if (!prev && !info) return false;
+      if (!prev || !info) return true;
+      return (
+        prev.branch !== info.branch ||
+        (includeAheadBehind && (prev.ahead !== info.ahead || prev.behind !== info.behind)) ||
+        prev.repo !== info.repo ||
+        prev.linked !== info.linked ||
+        prev.name !== info.name
+      );
     } catch {
+      const hadKey = key in this.git;
       this.git[key] ??= null;
       this.unsure.add(key);
+      return !hadKey;
+    } finally {
+      if (this.inFlightBranch.get(key) === liveBranch) this.inFlightBranch.delete(key);
     }
   }
 
   watch(repo, cx) {
     if (this.watching.has(repo)) return;
+    const failedAt = this.watchFailed.get(repo);
+    if (failedAt && Date.now() - failedAt < WATCH_BACKOFF_MS) return;
     this.watching.add(repo);
+    const isNoise = (raw) => isGitDirWatchNoise(repo, raw);
     cx.spawn(async (cx) => {
       try {
         while (this.watching.has(repo)) {
@@ -408,46 +490,67 @@ export class Spaces {
           const batch = await handle;
           if (this.watches.get(repo) === handle) this.watches.delete(repo);
           if (!this.watching.has(repo) || !batch?.length) continue;
+          this.watchFailed.delete(repo);
+          if (batch.every(isNoise)) continue;
           const mine = JSON.stringify([null, repo]);
           this.watchDebounce.get(repo)?.cancel?.();
           this.watchDebounce.set(repo, cx.timer.after(300, (nextCx) => {
             this.watchDebounce.delete(repo);
             if (this.watching.has(repo)) {
-              this.refreshGit(
-                Object.keys(this.git).filter((k) => this.git[k]?.repo === mine),
-                nextCx,
-              );
+              const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);
+              for (const k of keys) delete this.seenLiveBranch[k];
+              this.refreshGit(keys, nextCx);
             }
           }));
         }
       } catch {
         this.watching.delete(repo);
         this.watches.delete(repo);
+        this.watchFailed.set(repo, Date.now());
       }
     });
   }
 
-  // Each repo's icon: looked up once, again every 10 min, or a minute after a failure.
+  // Each repo's icon: looked up once (bounded to 2 concurrent lookups), again
+  // every 10 min on a clean miss, or 60s after a transient failure.
   askIcons(now, cx) {
+    if (!window()?.active) return;
+    let inFlight = 0;
+    for (const at of Object.values(this.iconAt)) if (at?.busy) inFlight++;
     for (const g of Object.values(this.git)) {
+      if (inFlight >= 2) break;
       if (!g?.repo) continue;
       const at = this.iconAt[g.repo];
       if (at?.busy || now - (at?.t ?? 0) < (at?.failed ? 60000 : 600000)) continue;
       this.iconAt[g.repo] = { busy: true };
-      const [on] = JSON.parse(g.repo);
+      inFlight++;
+      const [on] = this.parseKey(g.repo);
       cx.spawn(async (cx) => {
-        const found = await findRepoIcon(repoRoot(g), on).then((v) => ({ v }), () => null);
-        // Only an icon that is still on disk is published: `image()` draws nothing for a
-        // path it can't load, which leaves a blank tile where a letter belongs.
-        const icon = found?.v && (await iconOnDisk(found.v).catch(() => false)) ? found.v : null;
-        // A resolved `{ v: null }` and a rejection are both a miss: either way the retry
-        // delay must read the value, not the wrapper, so a miss retries in a minute.
-        this.iconAt[g.repo] = { t: Date.now(), failed: !icon };
-        if ((this.repoIcons[g.repo] ?? null) === icon) return;
-        if (icon) this.repoIcons[g.repo] = icon;
-        else delete this.repoIcons[g.repo];
-        localStorage.setItem("repo.icons", JSON.stringify(this.repoIcons));
-        cx.notify();
+        let icon = null, failed = false;
+        try {
+          const found = await findRepoIcon(repoRoot(g), on);
+          if (found) {
+            const ok = await iconOnDisk(found).catch(() => false);
+            if (ok) icon = found;
+            else failed = true;
+          }
+        } catch {
+          failed = true;
+        }
+        this.iconAt[g.repo] = { t: Date.now(), failed };
+        const prev = this.repoIcons[g.repo] ?? null;
+        // On a transient error (e.g. offline/SSH hiccup), keep a previously cached icon if
+        // its verified raster is still intact on disk; only clear on clean miss or missing file.
+        if (failed && !icon && prev) {
+          if (await iconOnDisk(prev).catch(() => false)) icon = prev;
+        }
+        if (prev !== icon) {
+          if (icon) this.repoIcons[g.repo] = icon;
+          else delete this.repoIcons[g.repo];
+          localStorage.setItem("repo.icons", JSON.stringify(this.repoIcons));
+          cx.notify();
+        }
+        this.askIcons(Date.now(), cx);
       });
     }
   }
@@ -457,6 +560,11 @@ export class Spaces {
   // Tells the agents block, a separate copy, which main space each space belongs
   // to: the repository's open main checkout, else the repository's folder name.
   publishParents(sp, ps) {
+    const projSettings = shared("projects.settings");
+    const sig = `${this.gitGen}|${sp.map((w) => `${w.id}:${w.name}:${w.named ? 1 : 0}:${checkoutKey(w, ps)}`).join(",")}`;
+    if (sig === this.parentsInputSig && projSettings === this.parentsProjSettings) return;
+    this.parentsInputSig = sig;
+    this.parentsProjSettings = projSettings;
     const known = sp.map((w) => ({ w, g: this.git[checkoutKey(w, ps)] })).filter((r) => r.g);
     const mainByRepo = new Map();
     for (const r of known) if (!r.g.linked && !mainByRepo.has(r.g.repo)) mainByRepo.set(r.g.repo, r);
@@ -501,7 +609,13 @@ export class Spaces {
   }
 
   // Shares navOrder for better-sidebar.next-space / prev-space (views/space-nav.js).
-  publishOrder() {
+  publishOrder(sp = spaces()) {
+    const groupsRef = shared("better-sidebar.groups");
+    const drawnSig = (this.drawn ?? []).map((r) => `${r.w.id}:${r.tree ? 1 : 0}`).join(",");
+    const sig = `${this.gitGen}|${drawnSig}|${sp.map((s) => `${s.id}:${s.machine ?? ""}`).join(",")}|${[...this.reposFolded].join(",")}`;
+    if (sig === this.orderInputSig && groupsRef === this.orderGroupsRef && this.orderText) return;
+    this.orderInputSig = sig;
+    this.orderGroupsRef = groupsRef;
     const order = this.navOrder();
     const text = JSON.stringify(order);
     if (!order.length || text === this.orderText) return;
@@ -767,7 +881,7 @@ export class Spaces {
       .when(Boolean(summary), (el) => el.child(summary))
       .child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(String(ids.length)))
       .child(IconButton({ id: `group-menu-${tag}`, icon: "ellipsis", label: "Folder options", iconSize: 13, muted: true,
-        onClick: () => this.groupMenu(group, m, shown) }));
+        onClick: () => this.groupMenu(group, m, shown) }).size(22));
   }
 
   groupMenu(group, m, shown) {
@@ -988,7 +1102,7 @@ export class Spaces {
       .h(30)
       .flex_none()
       .pl(6)
-      .pr(2)
+      .pr(4)
       .gap(7)
       .items_center()
       .rounded(7)
@@ -1008,10 +1122,34 @@ export class Spaces {
         el.child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child((machine?.state ?? "asleep").replace(/_/g, " "))),
       )
       .when(folded, (el) => el.child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(String(ids.length))))
-      .child(div().size(6).mx(2).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim)
-        .tooltip(connected ? "Connected" : (machine?.state ?? "asleep").replace(/_/g, " ")))
-      .when(connected, (el) => el.child(IconButton({ id: `machine-add-${m ?? "local"}`, icon: "plus", label: `New space on ${m ?? "this computer"}`,
-        iconSize: 13, muted: true, onClick: () => this.newSpace(m) }).size(22)));
+      .child(
+        h_flex()
+          .flex_none()
+          .gap(4)
+          .items_center()
+          .child(
+            div()
+              .size(22)
+              .flex_none()
+              .flex()
+              .items_center()
+              .justify_center()
+              .tooltip(connected ? "Connected" : (machine?.state ?? "asleep").replace(/_/g, " "))
+              .child(div().size(6).rounded(3).bg(connected ? t.ansi2 : t.dim)),
+          )
+          .when(connected, (el) =>
+            el.child(
+              IconButton({
+                id: `machine-add-${m ?? "local"}`,
+                icon: "plus",
+                label: `New space on ${m ?? "this computer"}`,
+                iconSize: 13,
+                muted: true,
+                onClick: () => this.newSpace(m),
+              }).size(22),
+            ),
+          ),
+      );
     // One rule between machines; none above the first.
     return v_flex()
       .id(`machine-section-${m ?? "local"}`)
@@ -1067,45 +1205,63 @@ export class Spaces {
       .child(div().flex_1())
       .when(w.active && g?.ahead > 0, (el) => el.child(Badge(`\u2191${g.ahead}`)))
       .when(w.active && g?.behind > 0, (el) => el.child(Badge(`\u2193${g.behind}`)))
-      // Its note (views/notes.js): the text on hover, a click edits it.
-      .when(Boolean(note), (el) =>
-        el.child(
-          div()
-            .id(`space-note-${w.id}`)
-            .flex_none()
-            .text_color(t.muted)
-            .cursor_pointer()
-            .hover((s) => s.text_color(t.foreground))
-            .tooltip(note)
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
-            .on_click((_e, cx) => { cx.stop_propagation(); openNote(w); })
-            .child(Icon("note", 13)),
-        ),
-      )
-      .when(ports.length > 0, (el) =>
-        el.child(
-          div()
-            .id(`space-ports-${w.id}`)
-            .flex_none()
-            .text_color(t.muted)
-            .tooltip(`${ports.length} live port${ports.length === 1 ? "" : "s"}: ${ports.map((p) => p.port).join(", ")}`)
-            .child(Icon("plug", 13)),
-        ),
-      )
-      .when(Boolean(summary), (el) => el.child(summary))
-      .when(Boolean(sleep), (el) =>
+      .when(Boolean(note || ports.length > 0 || summary || sleep), (el) =>
         el.child(
           h_flex()
-            .id(`space-asleep-${w.id}`)
             .flex_none()
-            .gap(3)
+            .gap(4)
             .items_center()
-            .text_size(TEXT.caption)
-            .text_color(t.muted)
-            .tooltip(`Asleep · ${sleep.count} terminal${sleep.count === 1 ? "" : "s"} stopped · Wake from the space menu`)
-            .child(Icon("moon", 12))
-            .child("Asleep"),
+            // Its note (views/notes.js): the text on hover, a click edits it.
+            .when(Boolean(note), (row) =>
+              row.child(
+                div()
+                  .id(`space-note-${w.id}`)
+                  .w(22)
+                  .h(20)
+                  .flex_none()
+                  .flex()
+                  .items_center()
+                  .justify_center()
+                  .text_color(t.muted)
+                  .cursor_pointer()
+                  .hover((s) => s.text_color(t.foreground))
+                  .tooltip(note)
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+                  .on_click((_e, cx) => { cx.stop_propagation(); openNote(w); })
+                  .child(Icon("note", 13)),
+              ),
+            )
+            .when(ports.length > 0, (row) =>
+              row.child(
+                div()
+                  .id(`space-ports-${w.id}`)
+                  .w(22)
+                  .h(20)
+                  .flex_none()
+                  .flex()
+                  .items_center()
+                  .justify_center()
+                  .text_color(t.muted)
+                  .tooltip(`${ports.length} live port${ports.length === 1 ? "" : "s"}: ${ports.map((p) => p.port).join(", ")}`)
+                  .child(Icon("plug", 13)),
+              ),
+            )
+            .when(Boolean(summary), (row) => row.child(summary))
+            .when(Boolean(sleep), (row) =>
+              row.child(
+                h_flex()
+                  .id(`space-asleep-${w.id}`)
+                  .flex_none()
+                  .gap(3)
+                  .items_center()
+                  .text_size(TEXT.caption)
+                  .text_color(t.muted)
+                  .tooltip(`Asleep · ${sleep.count} terminal${sleep.count === 1 ? "" : "s"} stopped · Wake from the space menu`)
+                  .child(Icon("moon", 12))
+                  .child("Asleep"),
+              ),
+            ),
         ),
       );
   }
@@ -1176,7 +1332,8 @@ export class Spaces {
     const row = v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .px(8)
+      .pl(8)
+      .pr(3)
       .h(rowHeight({ tree }) + (detail ? 20 : 0))
       .flex_none()
       .justify_center()
@@ -1383,7 +1540,7 @@ export class Spaces {
         .child(IconButton({ id: `${id}-${w.id}`, icon, label, iconSize: 13, muted: true, onClick }).size(22));
     return h_flex()
       .flex_none()
-      .gap(1)
+      .gap(4)
       .items_center()
       .when((kids > 0 || agents) && (hovered || folded), (el) =>
         el.child(
@@ -1502,7 +1659,7 @@ export class Spaces {
           .h(31)
           .flex_none()
           .pl(16)
-          .pr(10)
+          .pr(12)
           .items_center()
           .justify_between()
           .text_size(TEXT.label)
@@ -1510,7 +1667,7 @@ export class Spaces {
           .when(!collapsed, (el) => el.child("Spaces"))
           .child(
             h_flex()
-              .gap(2)
+              .gap(4)
               .items_center()
               // The agent count and the toggle for agents in spaces live in the footer.
               .when(!collapsed, (el) => el.child(this.agentsSwitch(t)))
@@ -1523,7 +1680,7 @@ export class Spaces {
                     iconSize: 14,
                     muted: true,
                     onClick: () => openNameDialog(null, this.focusedMachine()),
-                  }),
+                  }).size(22),
                 ),
               )
               .child(
@@ -1534,7 +1691,7 @@ export class Spaces {
                   iconSize: 14,
                   muted: true,
                   onClick: () => this.newSpace(this.focusedMachine()),
-                }),
+                }).size(22),
               ),
           ),
       )

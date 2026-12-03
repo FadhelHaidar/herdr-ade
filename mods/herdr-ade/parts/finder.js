@@ -5,13 +5,22 @@ import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { props, theme, settings, exec, closeOverlay } from "herdr";
 import { t } from "../lib/i18n.js";
-import { git, READ } from "../lib/git.js";
+import { READ, repoOf } from "../lib/git.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
 import { localWindows, powershell } from "../lib/powershell.js";
 import { icon } from "../lib/ui.js";
 
 const LIMIT = 200;
+const FILE_CACHE_MAX = 8;
+const FILE_CACHE_TTL_MS = 30_000;
+const fileCache = new Map();
+
+export function clearFinderCache() {
+  fileCache.clear();
+}
+
+const listsEqual = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 
 async function nonRepoFiles(root, on) {
   if (localWindows(on)) return powershell(String.raw`param($root)
@@ -55,7 +64,16 @@ export function score(query, path) {
 export class Finder {
   init(p, cx) {
     this.p = p;
-    this.files = null; this.at = 0;
+    this.files = null; this.at = 0; this.closed = false;
+    this.cachedFiles = null; this.cachedQuery = null; this.cachedShown = [];
+    const cacheKey = `${p.on ?? ""}\u0000${p.cwd ?? ""}`;
+    const hit = p.cwd ? fileCache.get(cacheKey) : null;
+    if (hit && Date.now() - hit.at < FILE_CACHE_TTL_MS) {
+      fileCache.delete(cacheKey);
+      fileCache.set(cacheKey, hit);
+      this.root = hit.root;
+      this.files = hit.files;
+    }
     this.scroll = ScrollHandle.new();
     this.input = InputState.new({ placeholder: t("findPlaceholder") });
     this.input.on("change", (_e, cx) => { this.at = 0; cx.notify(); });
@@ -64,21 +82,38 @@ export class Finder {
     this.focusTask = cx.timer.after(200, () => { this.focusTask = null; this.input?.focus(); });
     cx.spawn(async (cx) => {
       try {
-        const top = await git(p.cwd, ["rev-parse", "--show-toplevel"], p.on).catch(() => null);
-        this.root = top?.ok ? top.out : p.cwd;
+        const repo = await repoOf(p.cwd, p.on).catch(() => null);
+        this.root = repo?.top ?? p.cwd;
         let names;
-        if (top?.ok) {
+        if (repo?.top) {
           const r = await exec("git", [...READ, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: this.root, on: p.on });
           if (r.code !== 0) throw new Error(r.stderr || "Cannot list this repo");
           names = r.stdout;
         } else names = await nonRepoFiles(this.root, p.on);
-        this.files = [...new Set(names.split("\0").filter(Boolean))];
-      } catch (e) { this.files = []; this.error = String(e?.message ?? e); }
-      finally { cx.notify(); }
+        const nextFiles = [...new Set(names.split("\0").filter(Boolean))];
+        if (p.cwd) {
+          fileCache.delete(cacheKey);
+          fileCache.set(cacheKey, { files: nextFiles, root: this.root, at: Date.now() });
+          if (fileCache.size > FILE_CACHE_MAX) fileCache.delete(fileCache.keys().next().value);
+        }
+        if (this.closed) return;
+        if (!listsEqual(this.files, nextFiles)) {
+          this.files = nextFiles;
+          this.at = Math.min(this.at, Math.max(0, this.shown().length - 1));
+          cx.notify();
+        }
+      } catch (e) {
+        if (!this.closed && !this.files) {
+          this.files = [];
+          this.error = String(e?.message ?? e);
+          cx.notify();
+        }
+      }
     });
   }
 
   close() {
+    this.closed = true;
     this.focusTask?.cancel();
     this.input?.release?.();
     this.scroll?.release?.();
@@ -87,10 +122,19 @@ export class Finder {
   shown() {
     const q = this.input.value().trim().replace(/\s+/g, "");
     if (!this.files) return [];
-    if (!q) return this.files.slice(0, LIMIT);
-    const out = [];
-    for (const f of this.files) { const s = score(q, f); if (s !== null) out.push([s, f]); }
-    return out.sort((a, b) => b[0] - a[0]).slice(0, LIMIT).map(([, f]) => f);
+    if (this.cachedFiles === this.files && this.cachedQuery === q) return this.cachedShown;
+    let result;
+    if (!q) {
+      result = this.files.slice(0, LIMIT);
+    } else {
+      const out = [];
+      for (const f of this.files) { const s = score(q, f); if (s !== null) out.push([s, f]); }
+      result = out.sort((a, b) => b[0] - a[0]).slice(0, LIMIT).map(([, f]) => f);
+    }
+    this.cachedFiles = this.files;
+    this.cachedQuery = q;
+    this.cachedShown = result;
+    return result;
   }
 
   pick(file, cx) {

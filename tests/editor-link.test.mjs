@@ -371,7 +371,7 @@ test("a split asks Herdr for a mod pane beside the focused one", () => {
   assert.deepEqual(split.args, {
     direction: "right",
     mod: "herdr-ade",
-    props: { part: "editor", path: "/repo/a.ts", on: "wsl", root: "/repo", space: "s1", line: 7, column: 3 },
+    props: { part: "editor", path: "/repo/a.ts", on: "wsl", root: "/repo", split: true, space: "s1", line: 7, column: 3 },
   });
   assert.equal(openInSplit({ path: "" }), null);
 });

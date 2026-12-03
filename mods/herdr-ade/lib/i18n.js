@@ -230,6 +230,9 @@ export const MESSAGES = {
     unsavedBody: "Your changes will be lost if you don't save them.",
     dontSave: "Don't Save",
     deletePermanently: "Delete Permanently",
+    mermaidDiagram: "Diagram",
+    mermaidSource: "Code",
+    mermaidUnsupported: "Diagram type not supported in preview",
   },
   zh: {
     projects: "项目",
@@ -455,6 +458,9 @@ export const MESSAGES = {
     unsavedBody: "不保存的话，你的更改会丢失。",
     dontSave: "不保存",
     deletePermanently: "永久删除",
+    mermaidDiagram: "图表",
+    mermaidSource: "代码",
+    mermaidUnsupported: "暂不支持预览此图表类型",
   },
 };
 

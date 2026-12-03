@@ -78,16 +78,9 @@ export async function untrackedLineCounts(root, on, paths) {
 // Text draws a tab as nothing: pad each to the next 4-column stop.
 const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
 
-// The working tree's changes: [{ path, from?, status: A|M|D|R|U, fresh, add, del, binary }].
-export async function readChanges(root, on, limit = 1000) {
-  const run = (args) => exec("git", [...READ, ...args], { cwd: root, on });
-  const status = await run(["status", "--porcelain=v1", "-z", "--find-renames", "--untracked-files=all"]);
-  if (status.code !== 0) throw new Error(status.stderr);
-  const head = await run(["rev-parse", "--verify", "HEAD"]);
+// Parse `--numstat -z` output into a path -> { add, del, binary } map.
+function parseNumstat(results) {
   const stats = {};
-  const results = head.code === 0
-    ? [await run(["diff", "HEAD", "--numstat", "-z", "--find-renames"])]
-    : [await run(["diff", "--cached", "--numstat", "-z"]), await run(["diff", "--numstat", "-z"])];
   for (const result of results) {
     if (result.code !== 0) throw new Error(result.stderr);
     // -z numstat: "a\td\tpath\0", or "a\td\t\0old\0new\0" for a rename.
@@ -101,28 +94,82 @@ export async function readChanges(root, on, limit = 1000) {
       stats[name] = { add: old.add + (Number(a) || 0), del: old.del + (Number(d) || 0), binary: a === "-" };
     }
   }
-  const entries = status.stdout.split("\0");
+  return stats;
+}
+
+function itemsFromKnownStatus(knownStatus) {
+  const byPath = new Map();
+  for (const f of knownStatus.staged) byPath.set(f.path, { x: f.status, y: " ", from: f.from });
+  for (const f of knownStatus.unstaged) {
+    const prev = byPath.get(f.path);
+    byPath.set(f.path, { x: prev?.x ?? " ", y: f.status, from: prev?.from ?? f.from });
+  }
+  const items = [];
+  for (const f of knownStatus.conflicts) items.push({ path: f.path, status: "U", fresh: false });
+  for (const [path, info] of byPath) {
+    const renamed = info.x === "R" || info.y === "R";
+    const s = renamed ? "R" : (info.x === "D" || info.y === "D") ? "D" : (info.x === "A" || info.y === "A") ? "A" : "M";
+    items.push({ path, ...(renamed && info.from ? { from: info.from } : {}), status: s, fresh: false });
+  }
+  for (const f of knownStatus.untracked) items.push({ path: f.path, status: "A", fresh: true });
+  items.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { rawItems: items, hasTracked: byPath.size > 0 || knownStatus.conflicts.length > 0 };
+}
+
+// The working tree's changes: [{ path, from?, status: A|M|D|R|U, fresh, add, del, binary }].
+export async function readChanges(root, on, limit = 1000, knownStatus = null) {
+  const run = (args) => exec("git", [...READ, ...args], { cwd: root, on });
+  let hasHead, limited = false, rawItems = [], hasTracked = false;
+  if (knownStatus && !knownStatus.limited && limit >= 1000) {
+    hasHead = Boolean(knownStatus.hasHead);
+    ({ rawItems, hasTracked } = itemsFromKnownStatus(knownStatus));
+    if (!rawItems.length) return { files: [], hasHead, limited: false };
+  } else {
+    const [status, head] = await Promise.all([
+      run(["status", "--porcelain=v1", "-z", "--find-renames", "--untracked-files=all"]),
+      run(["rev-parse", "--verify", "HEAD"]),
+    ]);
+    if (status.code !== 0) throw new Error(status.stderr);
+    hasHead = head.code === 0;
+    const entries = status.stdout.split("\0");
+    let nonEmpty = 0;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (!entry) continue;
+      nonEmpty++;
+      const xy = entry.slice(0, 2), path = entry.slice(3), fresh = xy === "??";
+      const renamed = xy[0] === "R" || xy[1] === "R";
+      const from = renamed ? entries[++i] : undefined;
+      if (rawItems.length >= limit) continue;
+      if (!fresh) hasTracked = true;
+      const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
+      const s = conflict ? "U" : renamed ? "R" : xy.includes("D") ? "D" : fresh || xy.includes("A") ? "A" : "M";
+      rawItems.push({ path, ...(from ? { from } : {}), status: s, fresh });
+    }
+    limited = nonEmpty > limit;
+  }
+  const results = hasTracked
+    ? (hasHead
+      ? [await run(["diff", "HEAD", "--numstat", "-z", "--find-renames"])]
+      : await Promise.all([run(["diff", "--cached", "--numstat", "-z"]), run(["diff", "--numstat", "-z"])]))
+    : [];
+  const stats = parseNumstat(results);
   const files = [];
   const needLines = [];
-  for (let i = 0; i < entries.length && files.length < limit; i++) {
-    const entry = entries[i];
-    if (!entry) continue;
-    const xy = entry.slice(0, 2), path = entry.slice(3), fresh = xy === "??";
-    const renamed = xy[0] === "R" || xy[1] === "R";
-    const from = renamed ? entries[++i] : undefined;
-    const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
-    const s = conflict ? "U" : renamed ? "R" : xy.includes("D") ? "D" : fresh || xy.includes("A") ? "A" : "M";
-    const stat = stats[path] ?? { add: 0, del: 0 };
-    const item = { path, ...(from ? { from } : {}), status: s, fresh, ...stat };
-    if (fresh && !stat.add) needLines.push(item);
+  for (const raw of rawItems) {
+    const stat = stats[raw.path] ?? { add: 0, del: 0 };
+    const item = { ...raw, ...stat };
+    if (raw.fresh && !stat.add) needLines.push(item);
     files.push(item);
   }
-  const counts = await untrackedLineCounts(root, on, needLines.map((item) => item.path));
-  for (const item of needLines) {
-    const lines = counts.get(item.path);
-    if (lines !== undefined) item.add = lines;
+  if (needLines.length) {
+    const counts = await untrackedLineCounts(root, on, needLines.map((item) => item.path));
+    for (const item of needLines) {
+      const lines = counts.get(item.path);
+      if (lines !== undefined) item.add = lines;
+    }
   }
-  return { files, hasHead: head.code === 0, limited: entries.filter(Boolean).length > limit };
+  return { files, hasHead, limited };
 }
 
 // A changed file's unified diff lines (from the first hunk), or a note.
@@ -196,9 +243,13 @@ export async function discard(root, on, file, hasHead) {
 
 // How far the branch is ahead of its upstream (or of every remote when it has none).
 export async function ahead(root, on) {
-  const up = await git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], on);
-  const r = await git(root, ["rev-list", "--count", ...(up.ok ? ["@{u}..HEAD"] : ["HEAD", "--not", "--remotes"])], on);
-  return { count: r.ok ? Number(r.out) || 0 : 0, upstream: up.ok ? up.out : null };
+  const [up, r] = await Promise.all([
+    git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], on),
+    git(root, ["rev-list", "--count", "@{u}..HEAD"], on),
+  ]);
+  if (up.ok) return { count: r.ok ? Number(r.out) || 0 : 0, upstream: up.out };
+  const fallback = await git(root, ["rev-list", "--count", "HEAD", "--not", "--remotes"], on);
+  return { count: fallback.ok ? Number(fallback.out) || 0 : 0, upstream: null };
 }
 
 export async function push(root, on, upstream) {
@@ -215,8 +266,10 @@ export async function history(root, on, count = 200) {
 
 // A commit's files: [{ path, from?, status, add, del, binary }].
 export async function commitFiles(root, on, hash) {
-  const names = await git(root, ["show", hash, "--format=", "--name-status", "--find-renames", "-z"], on);
-  const nums = await git(root, ["show", hash, "--format=", "--numstat", "--find-renames", "-z"], on);
+  const [names, nums] = await Promise.all([
+    git(root, ["show", hash, "--format=", "--name-status", "--find-renames", "-z"], on),
+    git(root, ["show", hash, "--format=", "--numstat", "--find-renames", "-z"], on),
+  ]);
   const stats = {};
   const np = nums.out.split("\0");
   for (let i = 0; i < np.length; i++) {

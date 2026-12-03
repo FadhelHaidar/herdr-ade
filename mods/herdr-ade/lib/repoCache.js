@@ -8,7 +8,7 @@
 // thrown away the moment the last working agent stops, because that is when its
 // edits are done and the panels should show them.
 import { agents, exec, window, checking } from "herdr";
-import { READ } from "./git.js";
+import { READ, clearRepoCache } from "./git.js";
 import { readScmStatus } from "./scmStatus.js";
 import { readChanges, resetUntrackedLines, untrackedLineCounts } from "./changes.js";
 import { graphLog } from "./graph.js";
@@ -117,21 +117,42 @@ async function scanDiffStat(root, on, status = null) {
   // The panel passes its in-flight status read, so this scan does not run a
   // second `git rev-parse --verify HEAD` beside the one status already runs.
   const record = cache.get(keyOf(root, on))?.status;
-  const known = status ? await status : (record && !record.stale ? record.value : null);
-  const hasHead = known ? known.hasHead : (await exec("git", [...READ, "rev-parse", "--verify", "HEAD"], { cwd: root, on })).code === 0;
-  const [num, fresh] = await Promise.all([
-    exec("git", [...READ, "diff", ...(hasHead ? ["HEAD"] : ["--cached"]), "--numstat"], { cwd: root, on }),
-    exec("git", [...READ, "ls-files", "--others", "--exclude-standard"], { cwd: root, on }),
-  ]);
-  if (num.code !== 0) throw new Error((num.stderr || num.stdout).trim());
-  let add = 0, del = 0;
-  for (const line of num.stdout.split("\n")) {
-    const [a, d] = line.split("\t");
-    add += Number(a) || 0; del += Number(d) || 0;
+  const ttl = cacheTtl();
+  let known = null;
+  if (status) {
+    known = await status;
+  } else if (record) {
+    if (!record.stale && Date.now() - record.at < ttl) known = record.value;
+    else if (record.task) known = await record.task.catch(() => null);
   }
+  if (known && !known.staged.length && !known.unstaged.length && !known.untracked.length && !known.conflicts.length && !known.limited) {
+    return { add: 0, del: 0 };
+  }
+  const hasHead = known ? known.hasHead : (await exec("git", [...READ, "rev-parse", "--verify", "HEAD"], { cwd: root, on })).code === 0;
+  const needTracked = known ? (known.staged.length > 0 || known.unstaged.length > 0 || known.conflicts.length > 0 || known.limited) : true;
+  const needFreshList = !known || known.limited;
+  const [num, fresh] = await Promise.all([
+    needTracked
+      ? exec("git", [...READ, "diff", ...(hasHead ? ["HEAD"] : ["--cached"]), "--numstat"], { cwd: root, on })
+      : null,
+    needFreshList
+      ? exec("git", [...READ, "ls-files", "--others", "--exclude-standard"], { cwd: root, on })
+      : null,
+  ]);
+  let add = 0, del = 0;
+  if (num) {
+    if (num.code !== 0) throw new Error((num.stderr || num.stdout).trim());
+    for (const line of num.stdout.split("\n")) {
+      const [a, d] = line.split("\t");
+      add += Number(a) || 0; del += Number(d) || 0;
+    }
+  }
+  const freshPaths = needFreshList
+    ? (fresh?.code === 0 ? fresh.stdout.split("\n").filter(Boolean) : [])
+    : known.untracked.map((f) => f.path);
   // Untracked files are not in any diff; one shared counter reads each once.
-  if (fresh.code === 0) {
-    const counts = await untrackedLineCounts(root, on, fresh.stdout.split("\n").filter(Boolean));
+  if (freshPaths.length) {
+    const counts = await untrackedLineCounts(root, on, freshPaths);
     for (const n of counts.values()) add += n;
   }
   return { add, del };
@@ -153,7 +174,17 @@ export function readDiffStat(root, on = null, status = null) {
  * added and deleted line counts, on the same scan and the same pace.
  */
 export function readChangesCached(root, on = null) {
-  return cached(keyOf(root, on), "changes", () => readChanges(root, on), cacheTtl());
+  const key = keyOf(root, on);
+  const ttl = cacheTtl();
+  return cached(key, "changes", async () => {
+    const record = cache.get(key)?.status;
+    let known = null;
+    if (record) {
+      if (!record.stale && Date.now() - record.at < ttl) known = record.value;
+      else if (record.task) known = await record.task.catch(() => null);
+    }
+    return readChanges(root, on, 1000, known);
+  }, ttl);
 }
 
 /**
@@ -179,17 +210,19 @@ export function readAheadBehind(root, on = null) {
  * working-tree event leaves the graph and ahead/behind alone unless the caller
  * passes `{ refs: true }` (a branch switch, a commit, a fetch, a `.git` change).
  */
-export function invalidate(root, on = null, { refs = false } = {}) {
+export function invalidate(root, on = null, { refs = false, stat = true, untracked = true } = {}) {
   if (root === undefined) {
     cache.clear();
+    clearRepoCache();
     resetUntrackedLines();
     return;
   }
-  resetUntrackedLines(root);
+  if (untracked) resetUntrackedLines(root);
   const entry = cache.get(keyOf(root, on));
   if (!entry) return;
   for (const field of Object.keys(entry)) {
     if (!refs && (field === "graph" || field === "aheadBehind")) continue;
+    if (!stat && field === "stat") continue;
     markStale(entry, field);
   }
 }
@@ -200,10 +233,25 @@ export function invalidate(root, on = null, { refs = false } = {}) {
  * themselves for the first frame.
  */
 export function poll(cx, fn) {
-  if (checking()) return;
-  const step = (cx) => cx.timer.after(statusInterval(), (next) => {
-    if (!paused()) fn(next);
-    step(next);
-  });
-  step(cx);
+  let stopped = false;
+  let handle = null;
+  if (!checking()) {
+    const step = (cx) => {
+      if (stopped) return;
+      handle = cx.timer.after(statusInterval(), (next) => {
+        handle = null;
+        if (stopped) return;
+        if (!paused()) fn(next);
+        step(next);
+      });
+    };
+    step(cx);
+  }
+  return {
+    cancel() {
+      stopped = true;
+      handle?.cancel?.();
+      handle = null;
+    },
+  };
 }

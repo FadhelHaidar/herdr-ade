@@ -36,17 +36,24 @@ export class Diff {
     this.cwd = p.root ?? current.cwd;
     this.on = p.on !== undefined ? p.on : current.on;
     this.askedFile = p.file ?? null;
+    this.askedHint = p.status || p.fresh != null || p.from ? { status: p.status ?? "M", fresh: Boolean(p.fresh), from: p.from ?? null } : null;
     this.askedCommit = p.commit ?? null;
     this.pendingCommit = null;
     this.staged = typeof p.staged === "boolean" ? p.staged : null;
+    this.hasHead = true;
+    this.reloadGen = 0;
     this.targetNonce = shared("herdr-ade.diffTarget")?.nonce ?? null;
     this.tab = p.commit || p.tab === "history" ? "history" : "changes";
     this.view = localStorage.getItem("view") === "split" ? "split" : "unified";
     this.files = []; this.excluded = new Set(); this.commits = []; this.commit = null; this.commitFiles = [];
     this.file = null; this.rows = []; this.split = []; this.maxRowWidth = 400; this.note = null; this.images = null; this.sel = null;
     this.ahead = { count: 0, upstream: null };
+    this.hadSummary = false;
     this.summary = InputState.new({ placeholder: t("summaryPlaceholder") });
-    this.summary.on("change", (_e, cx) => cx.notify());
+    this.summary.on("change", (_e, cx) => {
+      const has = Boolean(this.summary.value().trim());
+      if (has !== this.hadSummary) { this.hadSummary = has; cx.notify(); }
+    });
     this.summary.on("submit", (_e, cx) => this.doCommit(cx));
     this.body = TextareaState.new({ placeholder: t("descriptionPlaceholder"), rows: 3 });
     this.comment = InputState.new({ placeholder: t("commentPlaceholder") });
@@ -57,11 +64,26 @@ export class Diff {
     this.handle.focus();
     this.shift = false;
     if (this.mode === "tab" && this.space) adoptDiffTab(cx, { space: this.space, root: p.root ?? null, on: this.on });
+    const knownBranch = (this.space == null || current.space?.id === this.space) ? current.branch : null;
     cx.spawn(async (cx) => {
-      const top = await git(this.cwd, ["rev-parse", "--show-toplevel"], this.on);
+      if (p.root) {
+        this.root = p.root;
+        this.branch = knownBranch || null;
+        this.pendingCommit = this.askedCommit;
+        const tasks = [this.reload(cx)];
+        if (!this.branch) {
+          tasks.push(git(this.root, ["branch", "--show-current"], this.on).then((b) => { this.branch = b.out || "HEAD"; cx.notify(); }));
+        }
+        await Promise.all(tasks);
+        return;
+      }
+      const [top, branchRes] = await Promise.all([
+        git(this.cwd, ["rev-parse", "--show-toplevel"], this.on),
+        knownBranch ? null : git(this.cwd, ["branch", "--show-current"], this.on),
+      ]);
       if (!top.ok) { this.error = t("notGit"); cx.notify(); return; }
       this.root = top.out;
-      this.branch = (await git(this.root, ["branch", "--show-current"], this.on)).out || "HEAD";
+      this.branch = knownBranch || branchRes?.out || "HEAD";
       this.pendingCommit = this.askedCommit;
       await this.reload(cx);
     });
@@ -85,18 +107,45 @@ export class Diff {
     this.commitFiles = [];
     this.pendingCommit = req.commit ?? null;
     this.askedFile = req.file ?? null;
+    this.askedHint = req.status || req.fresh != null || req.from ? { status: req.status ?? "M", fresh: Boolean(req.fresh), from: req.from ?? null } : null;
     this.staged = typeof req.staged === "boolean" ? req.staged : null;
     this.showFile(null);
     if (this.root) cx.spawn(async (cx) => { await this.reload(cx); });
   }
 
   async reload(cx) {
+    const rGen = ++this.reloadGen;
     try {
-      const { files, hasHead } = await readChangesCached(this.root, this.on);
+      const inTab = this.mode === "tab";
+      const asked = this.askedFile ?? props().file ?? null;
+      const speculativelyOpen = this.tab === "changes" && !this.file && !this.commit && Boolean(asked);
+      const placeholder = speculativelyOpen
+        ? {
+            path: asked,
+            status: this.askedHint?.status ?? "M",
+            fresh: Boolean(this.askedHint?.fresh),
+            ...(this.askedHint?.from ? { from: this.askedHint.from } : {}),
+            add: 0,
+            del: 0,
+          }
+        : null;
+      const hadHead = this.hasHead;
+      const specTask = placeholder ? this.openFile(placeholder, cx) : null;
+
+      const needAhead = !(inTab && this.tab === "changes");
+      const needHistory = this.tab === "history" && (this.pendingCommit || !this.commits.length);
+      const [{ files, hasHead }, aheadRes, historyRes] = await Promise.all([
+        readChangesCached(this.root, this.on),
+        needAhead ? ahead(this.root, this.on) : null,
+        needHistory ? history(this.root, this.on) : null,
+      ]);
+      if (this.reloadGen !== rGen) return;
+
       this.files = files; this.hasHead = hasHead;
       for (const path of [...this.excluded]) if (!files.some((f) => f.path === path)) this.excluded.delete(path);
-      this.ahead = await ahead(this.root, this.on);
-      if (this.tab === "history" && (this.pendingCommit || !this.commits.length)) this.commits = await history(this.root, this.on);
+      if (aheadRes) this.ahead = aheadRes;
+      if (historyRes) this.commits = historyRes;
+
       // A graph row asks for one commit: open it once the list it lives in has arrived.
       if (this.tab === "history" && this.pendingCommit) {
         const wanted = this.pendingCommit;
@@ -105,14 +154,33 @@ export class Diff {
         if (found) this.pickCommit(found, cx);
       }
       if (this.tab === "changes" && this.file && !this.commit && !files.some((f) => f.path === this.file.path)) this.showFile(null);
+
       // A Source Control row opens this view at its own file; if that file is
       // gone, show nothing rather than a different file's diff.
-      const asked = this.askedFile ?? props().file ?? null;
       const wanted = asked ? files.find((f) => f.path === asked) : null;
-      if (this.tab === "changes" && !this.file && !asked && files.length) await this.openFile(files[0], cx);
-      else if (this.tab === "changes" && !this.file && wanted) await this.openFile(wanted, cx);
-    } catch (e) { this.error = String(e?.message ?? e); }
-    cx.notify();
+      if (specTask) {
+        if (wanted && this.file === placeholder) {
+          const statusMismatch =
+            placeholder.status !== wanted.status ||
+            Boolean(placeholder.fresh) !== Boolean(wanted.fresh) ||
+            (placeholder.from ?? null) !== (wanted.from ?? null);
+          Object.assign(placeholder, wanted);
+          const needsReload = statusMismatch || (this.staged === null && hadHead !== hasHead);
+          if (needsReload) await this.openFile(wanted, cx);
+          else await specTask;
+        } else if (!wanted && this.file === placeholder) {
+          this.showFile(null);
+        } else {
+          await specTask;
+        }
+        if (this.reloadGen !== rGen) return;
+      } else if (this.tab === "changes" && !this.file && !asked && files.length) {
+        await this.openFile(files[0], cx);
+      } else if (this.tab === "changes" && !this.file && wanted) {
+        await this.openFile(wanted, cx);
+      }
+    } catch (e) { if (this.reloadGen === rGen) this.error = String(e?.message ?? e); }
+    if (this.reloadGen === rGen) cx.notify();
   }
 
   showFile(f) {
@@ -196,7 +264,7 @@ export class Diff {
     const body = this.body.value().trim(), unticked = this.files.filter((f) => this.excluded.has(f.path));
     this.act(cx, async () => {
       await commitPicked(this.root, this.on, { picked, unticked, hasHead: this.hasHead, summary, body });
-      this.summary.set_value(""); this.body.set_value(""); this.excluded = new Set(); this.showFile(null);
+      this.summary.set_value(""); this.hadSummary = false; this.body.set_value(""); this.excluded = new Set(); this.showFile(null);
     }, "commitFailed");
   }
 

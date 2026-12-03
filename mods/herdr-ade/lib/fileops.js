@@ -1,5 +1,5 @@
 import { exec, window } from "herdr";
-import { localWindows, powershell } from "./powershell.js";
+import { localWindows, powershell, chunkArgs } from "./powershell.js";
 
 const sh = (script, args, on) => exec("sh", ["-c", script, "herdr-ade", ...args], { on });
 const ok = (r) => { if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`); };
@@ -125,20 +125,39 @@ export const copyInto = (paths, dest, on = null) => batchInto("copy", paths, des
 /** Moves every path into `dest`, skipping names that are already there. */
 export const moveInto = (paths, dest, on = null) => batchInto("move", paths, dest, on);
 
-/** Sends every path to the trash; one call on a POSIX machine, one per item on Windows. */
+/** Sends every path to the trash in one batched call on POSIX or local Windows. */
 export async function removeMany(paths, on = null) {
   const list = (paths ?? []).filter(Boolean);
   if (!list.length) return 0;
-  if (localWindows(on)) { for (const path of list) await remove(path, on); return list.length; }
+  if (localWindows(on)) {
+    for (const chunk of chunkArgs(list, 50, 20_000)) {
+      await powershell(`$paths = @($args)
+        Add-Type -AssemblyName Microsoft.VisualBasic
+        foreach ($p in $paths) {
+          if (Test-Path -LiteralPath $p -PathType Container) {
+            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
+          } else {
+            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
+          }
+        }`, chunk);
+    }
+    return list.length;
+  }
   ok(await exec("sh", ["-c", TRASH_MANY, "herdr-ade", ...list], { on }));
   return list.length;
 }
 
-/** Deletes every path for good, the fallback after the trash refused. */
+/** Deletes every path for good in one batched call, the fallback after the trash refused. */
 export async function removeManyPermanently(paths, on = null) {
   const list = (paths ?? []).filter(Boolean);
   if (!list.length) return 0;
-  if (localWindows(on)) { for (const path of list) await removePermanently(path, on); return list.length; }
+  if (localWindows(on)) {
+    for (const chunk of chunkArgs(list, 50, 20_000)) {
+      await powershell(`$paths = @($args)
+        foreach ($p in $paths) { Remove-Item -LiteralPath $p -Recurse -Force }`, chunk);
+    }
+    return list.length;
+  }
   ok(await exec("sh", ["-c", RM_MANY, "herdr-ade", ...list], { on }));
   return list.length;
 }

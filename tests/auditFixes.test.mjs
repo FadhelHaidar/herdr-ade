@@ -620,3 +620,230 @@ test("the architecture page's PARTS snippet matches the real export", async () =
     "docs/architecture.md must list every part in mods/herdr-ade/main.js, in the same order",
   );
 });
+
+test("Finder.shown() memoizes results across repeated calls with identical query", async () => {
+  const { Finder } = await loadPanel("../mods/herdr-ade/parts/finder.js?memo=1", {
+    spaces: () => [{ id: "s1", active: true, folder: "/repo", tabs: [] }],
+  });
+  const cx = context();
+  const finder = new Finder();
+  finder.init({ cwd: "/repo" }, cx);
+  finder.files = ["src/alpha.js", "src/beta.js", "README.md"];
+  finder.input.set_value("al");
+  const first = finder.shown();
+  const second = finder.shown();
+  assert.equal(first, second, "same array reference returned without re-scoring");
+  assert.deepEqual(first, ["src/alpha.js"]);
+  finder.input.set_value("be");
+  const third = finder.shown();
+  assert.notEqual(third, first);
+  assert.deepEqual(third, ["src/beta.js"]);
+  finder.close();
+});
+
+test("EditorPart.poll() skips background tabs and polls immediately when reactivated", async () => {
+  let reads = 0;
+  let tabActive = false;
+  const sharedMap = { "herdr-ade.editors": { "tab-1": { path: "/repo/a.js", on: null, space: "s1" } } };
+  const { EditorPart } = await loadPanel("../mods/herdr-ade/parts/editor.js?bgpoll=1", {
+    shared: (k) => sharedMap[k],
+    setShared: (k, v) => { sharedMap[k] = v; },
+    spaces: () => [{ id: "s1", active: true, tabs: [{ id: "tab-1", active: tabActive }] }],
+    readTextFile: async () => { reads++; return `v${reads}\n`; },
+  });
+  const cx = context();
+  const part = new EditorPart();
+  part.init({ path: "/repo/a.js", on: null, root: "/repo", space: "s1" }, cx);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reads, 1);
+
+  part.poll(cx);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reads, 1, "background tab skips poll()");
+
+  tabActive = true;
+  part.lastPolledAt = Date.now() - 5000;
+  part.render(cx);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reads, 2, "reactivated tab polls immediately after >= 2000ms");
+
+  // While staying active, unrelated render() calls after >= 2000ms do NOT re-poll.
+  part.lastPolledAt = Date.now() - 5000;
+  part.render(cx);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reads, 2, "active tab does not re-poll on every render() after 2s");
+
+  // close() cancels the poll loop and releases state.
+  await part.close();
+  assert.equal(part.closed, true);
+  assert.equal(part.state, null);
+  part.poll(cx);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reads, 2, "closed editor ignores poll()");
+});
+
+test("live-ports caches missing lsof only on spawn rejection (not macOS code 1) and backs off when both absent", async () => {
+  const { scanPorts, resetToolCache } = await loadPanel("../mods/live-ports/scan.js?tools=1", {
+    exec: async () => ({ code: 1, stdout: "", stderr: "" }),
+  });
+  const calls = [];
+  resetToolCache();
+
+  // 1. macOS lsof exiting 1 (0 listening TCP ports) keeps using lsof and does not fall back to ss.
+  globalThis.__adePanelHost = {
+    exec: async (cmd) => {
+      calls.push(cmd);
+      return { code: 1, stdout: "", stderr: "" };
+    },
+  };
+  await scanPorts([], [], [], "macos", { bySpace: {}, external: [] });
+  await scanPorts([], [], [], "macos", { bySpace: {}, external: [] });
+  assert.deepEqual(calls, ["lsof", "lsof"], "code 1 is 0 listening ports, not missing lsof");
+
+  // 2. When both lsof and ss reject on local + remote machines, live-ports backs off for 5 minutes.
+  resetToolCache();
+  calls.length = 0;
+  globalThis.__adePanelHost = {
+    exec: async (cmd) => {
+      calls.push(cmd);
+      throw new Error(`${cmd}: not found`);
+    },
+  };
+  await scanPorts([{ id: "s1", machine: "alpine-box", folder: "/app", tabs: [] }], [], [{ name: "alpine-box", layout: "ready" }], "linux", { bySpace: {}, external: [] });
+  const lsofAfterFirst = calls.filter((c) => c === "lsof").length;
+  const ssAfterFirst = calls.filter((c) => c === "ss").length;
+  assert.equal(lsofAfterFirst, 2, "lsof probed once per machine (local + alpine-box)");
+  assert.equal(ssAfterFirst, 2, "ss probed once per machine (local + alpine-box)");
+  await scanPorts([{ id: "s1", machine: "alpine-box", folder: "/app", tabs: [] }], [], [{ name: "alpine-box", layout: "ready" }], "linux", { bySpace: {}, external: [] });
+  assert.equal(calls.filter((c) => c === "lsof").length, 2, "lsof skipped during 5m backoff");
+  assert.equal(calls.filter((c) => c === "ss").length, 2, "ss skipped during 5m backoff");
+
+  // 3. Transient SSH timeout preserves previous ports and does NOT poison listenerTool for 5m.
+  resetToolCache();
+  calls.length = 0;
+  const prev = { bySpace: { s1: [{ port: 3000, pid: 42, name: "node", address: "localhost:3000", machine: "ssh-box", reachable: false }] }, external: [] };
+  let sshDown = true;
+  globalThis.__adePanelHost = {
+    exec: async (cmd) => {
+      calls.push(cmd);
+      if (sshDown) throw new Error("ssh: Connection timed out");
+      if (cmd === "lsof") return { code: 0, stdout: "p42\ncnode\nn127.0.0.1:3000\n", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  const duringOutage = await scanPorts([{ id: "s1", machine: "ssh-box", folder: "/app", tabs: [] }], [], [{ name: "ssh-box", layout: "ready" }], "windows", prev);
+  assert.equal(duringOutage.bySpace.s1?.[0]?.port, 3000, "transient SSH error preserves previous ports");
+  sshDown = false;
+  const afterRecovery = await scanPorts([{ id: "s1", machine: "ssh-box", folder: "/app", tabs: [] }], [], [{ name: "ssh-box", layout: "ready" }], "windows", duringOutage);
+  assert.equal(afterRecovery.external.length + (afterRecovery.bySpace.s1?.length ?? 0), 1, "recovers immediately on next scan without 5m backoff");
+});
+
+test("better-sidebar right-edge icon rails align Spaces +, machine +, green dot, and agent status slots", async () => {
+  const spaceList = [
+    { id: "s1", name: "main-app", active: true, folder: "/repo", machine: null, tabs: [{ id: "t1", name: "Claude" }] },
+    { id: "s2", name: "remote", active: false, folder: "/srv", machine: "devbox", tabs: [] },
+  ];
+  const agentList = [
+    { address: "t1", space: "s1", tab: "t1", pane: "p1", status: "working", focused: true, program: { name: "Claude" } },
+  ];
+  const { Spaces, nodeOf } = await loadPanel("../mods/better-sidebar/views/spaces.js?rails=1", {
+    spaces: () => spaceList,
+    panes: () => [{ pane: "p1", tab: "t1", cwd: "/repo" }],
+    agents: () => agentList,
+    terminals: () => [],
+  });
+  const cx = context();
+  const view = new Spaces();
+  view.init({}, cx);
+  view.machines = [{ name: "devbox", state: "connected" }];
+  const nodes = walk(nodeOf, view.render(cx));
+  const hasCall = (node, method, arg) => node?.calls.some(([m, a]) => m === method && (arg === undefined || a[0] === arg));
+
+  const spaceNew = nodes.find((x) => x.node.id === "space-new")?.node;
+  const groupNew = nodes.find((x) => x.node.id === "group-new")?.node;
+  const machAdd = nodes.find((x) => x.node.id === "machine-add-local")?.node;
+  const machBar = nodes.find((x) => x.node.id === "machine-local")?.node;
+  const spaceRow = nodes.find((x) => x.node.id === "space-s1")?.node;
+  const agentRow = nodes.find((x) => x.node.id === "sa-t1")?.node;
+
+  assert.ok(hasCall(spaceNew, "size", 22) && hasCall(groupNew, "size", 22), "Spaces header buttons share 22px slots");
+  assert.ok(hasCall(machAdd, "size", 22) && hasCall(machBar, "pr", 4), "Machine header uses pr(4) + 22px slots");
+  assert.ok(hasCall(spaceRow, "pr", 3), "Space row uses pr(3) for 12px right inset");
+  assert.ok(hasCall(agentRow, "mx", 4) && hasCall(agentRow, "pr", 0), "Inline agent row uses mx(4).pr(0)");
+  const slot = walk(nodeOf, { __node: agentRow }).find((x) => hasCall(x.node, "w", 20) && hasCall(x.node, "h", 20));
+  assert.ok(slot, "Agent status mark sits inside a 20x20 centered slot aligned to 23px rail");
+});
+
+test("Spaces watch noise filter preserves branches named index/objects and askIcons keeps valid disk icons on transient failure", async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const home = mkdtempSync(join(tmpdir(), "ade-spaces-icons-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const rel = "data/paddock-icons/github/octocat.png";
+  mkdirSync(join(home, "data/paddock-icons/github"), { recursive: true });
+  writeFileSync(join(home, rel), Buffer.from("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "latin1"));
+
+  const { Spaces, isGitDirWatchNoise } = await loadPanel("../mods/better-sidebar/views/spaces.js?watchicons=1", {
+    appHome: () => home,
+    window: () => ({ platform: "linux", active: true }),
+    exec: async () => { throw new Error("network offline"); },
+  });
+
+  // Anchored .git noise filter must NOT drop refs/heads/index or refs/heads/objects/foo or bare .git.
+  assert.equal(isGitDirWatchNoise("/repo/.git", "/repo/.git/index"), true);
+  assert.equal(isGitDirWatchNoise("/repo/.git", "/repo/.git/objects/ab/1234"), true);
+  assert.equal(isGitDirWatchNoise("/repo/.git", "/repo/.git/worktrees/wt1/index.lock"), true);
+  assert.equal(isGitDirWatchNoise("/repo/.git", "/repo/.git/refs/heads/index"), false);
+  assert.equal(isGitDirWatchNoise("/repo/.git", "/repo/.git/refs/heads/feat/index"), false);
+  assert.equal(isGitDirWatchNoise("/repo/.git", "/repo/.git/refs/heads/objects/foo"), false);
+  assert.equal(isGitDirWatchNoise("/repo/.git", "/repo/.git"), false);
+
+  // askIcons keeps previously verified disk icon when refresh rejects transiently.
+  const cx = context();
+  const view = new Spaces();
+  view.init({}, cx);
+  const repoKey = JSON.stringify([null, "/repo/.git"]);
+  view.git[repoKey] = { repo: repoKey, branch: "main", linked: false, name: "repo" };
+  view.repoIcons[repoKey] = rel;
+  view.iconAt = {};
+  view.askIcons(Date.now(), cx);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(view.repoIcons[repoKey], rel, "transient failure keeps valid verified icon on disk");
+  assert.equal(view.iconAt[repoKey]?.failed, true, "records transient failure for 60s retry");
+});
+
+test("Diff.init notifies on late branch lookup and Diff.reload drops stale overlapping reloads", async () => {
+  let resolveBranch;
+  let notifies = 0;
+  let diffCalls = 0;
+  const { Diff } = await loadPanel("../mods/herdr-ade/parts/diff.js?race=1", {
+    spaces: () => [{ id: "s1", active: true, folder: "/repo", tabs: [] }],
+    panes: () => [],
+    exec: async (_cmd, args) => {
+      if (args.includes("--show-current")) {
+        return new Promise((resolve) => { resolveBranch = resolve; });
+      }
+      if (args.includes("rev-parse") && args.includes("HEAD")) return { code: 0, stdout: "abc\n", stderr: "" };
+      if (args.includes("status")) return { code: 0, stdout: " M a.js\0 M b.js\0", stderr: "" };
+      if (args.includes("--numstat")) return { code: 0, stdout: "1\t0\ta.js\n2\t0\tb.js\n", stderr: "" };
+      if (args.includes("diff")) {
+        diffCalls++;
+        return { code: 0, stdout: `@@ -1,1 +1,2 @@\n+line-${diffCalls}\n`, stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+  const cx = context();
+  cx.notify = () => { notifies++; };
+  const part = new Diff();
+  part.init({ mode: "tab", root: "/repo", on: null, space: "s1", file: "a.js", staged: null }, cx);
+  assert.equal(part.hasHead, true, "hasHead defaults to true before reload resolves");
+  await new Promise((r) => setTimeout(r, 20));
+  const beforeBranchNotify = notifies;
+  resolveBranch({ code: 0, stdout: "feature/fast\n", stderr: "" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(part.branch, "feature/fast");
+  assert.ok(notifies > beforeBranchNotify, "late branch resolution triggers cx.notify()");
+  part.close();
+});

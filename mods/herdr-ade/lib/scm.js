@@ -112,11 +112,14 @@ export async function discardWorktree(root, on, file) {
 
 /** How far the branch is from its upstream; all zeroes when it has none. */
 export async function aheadBehind(root, on) {
-  const up = await run(root, on, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
+  const [up, counts] = await Promise.all([
+    run(root, on, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]),
+    // --left-right --count: upstream-only first, HEAD-only second.
+    run(root, on, ["rev-list", "--left-right", "--count", "@{u}...HEAD"]),
+  ]);
   const upstream = up.code === 0 ? up.stdout.trim() : null;
   if (!upstream) return { upstream: null, ahead: 0, behind: 0 };
-  // --left-right --count: upstream-only first, HEAD-only second.
-  const r = ok(await run(root, on, ["rev-list", "--left-right", "--count", `${upstream}...HEAD`]));
+  const r = ok(counts);
   const [behind, ahead] = r.stdout.trim().split(/\s+/).map((n) => Number(n) || 0);
   return { upstream, ahead, behind };
 }

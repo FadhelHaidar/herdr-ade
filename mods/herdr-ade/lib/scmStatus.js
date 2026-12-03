@@ -60,9 +60,11 @@ export function parseScmStatus(text, { limit = 1000 } = {}) {
  * @returns {Promise<{ staged: ScmEntry[], unstaged: ScmEntry[], untracked: ScmEntry[], conflicts: ScmEntry[], hasHead: boolean, limited: boolean }>}
  */
 export async function readScmStatus(root, on, limit = 1000) {
-  const status = await exec("git", [...READ, "status", "--porcelain=v1", "-z", "--find-renames", "--untracked-files=all"], { cwd: root, on });
+  const [status, head] = await Promise.all([
+    exec("git", [...READ, "status", "--porcelain=v1", "-z", "--find-renames", "--untracked-files=all"], { cwd: root, on }),
+    exec("git", [...READ, "rev-parse", "--verify", "HEAD"], { cwd: root, on }),
+  ]);
   if (status.code !== 0) throw new Error((status.stderr || status.stdout || `git status exited ${status.code}`).trim());
-  const head = await exec("git", [...READ, "rev-parse", "--verify", "HEAD"], { cwd: root, on });
   const parsed = parseScmStatus(status.stdout, { limit });
   return {
     staged: parsed.staged,

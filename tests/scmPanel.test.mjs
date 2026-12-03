@@ -98,7 +98,7 @@ test("clicking a row opens the diff in the main panel and header shows +/- line 
     space: "s1",
     name: "Diff",
     mod: "herdr-ade",
-    props: { part: "diff", mode: "tab", space: "s1", root: "/repo", on: null, file: "src/b.ts", staged: false },
+    props: { part: "diff", mode: "tab", space: "s1", root: "/repo", on: null, file: "src/b.ts", staged: false, status: "M", fresh: false },
   });
   assert.equal(sharedMap["herdr-ade.diffTarget"].file, "src/b.ts");
   assert.equal(sharedMap["herdr-ade.diffTarget"].staged, false);
@@ -360,5 +360,244 @@ test("local spaces debounce watchFolder events and refresh", async (t) => {
   debounce.fn(cx);
   await flush();
   assert.equal(logCalls, 2, "debounced watchFolder invalidates cache and refreshes graph");
+  part.close();
+});
+
+test("optimistic stage/unstage updates UI synchronously, serializes clicks, and skips git log/aheadBehind", async (t) => {
+  const prevMachine = activeSpace.machine;
+  const prevFolder = activeSpace.folder;
+  const prevExec = hostState.exec;
+  const prevWatch = hostState.watchFolder;
+  t.after(() => {
+    activeSpace.machine = prevMachine;
+    activeSpace.folder = prevFolder;
+    hostState.exec = prevExec;
+    hostState.watchFolder = prevWatch;
+  });
+
+  activeSpace.machine = "ssh-opt";
+  activeSpace.folder = "/opt-repo";
+  hostState.watchFolder = async () => [];
+
+  const gates = [];
+  const calls = [];
+  let statusPayload = " M a.txt\0?? b.txt\0";
+  hostState.exec = (_cmd, args) => {
+    calls.push(args);
+    if (args.includes("--show-toplevel")) return Promise.resolve({ code: 0, stdout: "/opt-repo/.git\n/opt-repo\n", stderr: "" });
+    if (args.includes("add") || args.includes("restore")) {
+      return new Promise((resolve) => gates.push({ args, resolve }));
+    }
+    if (args.includes("status")) return Promise.resolve({ code: 0, stdout: statusPayload, stderr: "" });
+    if (args.includes("rev-parse") && args.includes("HEAD")) return Promise.resolve({ code: 0, stdout: "abc\n", stderr: "" });
+    if (args.includes("log")) return Promise.resolve({ code: 0, stdout: "aaa\x1faaa\x1f\x1fAda\x1f1m\x1fHEAD -> main\x1finit\n", stderr: "" });
+    return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+  };
+
+  const cx = context();
+  const part = new Scm();
+  part.init({}, cx);
+  await flush();
+
+  const initialLogs = calls.filter((a) => a.includes("log")).length;
+  const initialAb = calls.filter((a) => a.includes("@{u}")).length;
+  const initialStatus = calls.filter((a) => a.includes("status")).length;
+
+  // Stage a.txt and unstage/stage b.txt rapidly before git add resolves.
+  part.stageEntry({ path: "a.txt", status: "M" }, cx);
+  assert.deepEqual(part.staged.map((e) => e.path), ["a.txt"], "a.txt moved synchronously to staged");
+  assert.deepEqual(part.unstaged, [], "a.txt removed synchronously from unstaged");
+
+  part.stageEntry({ path: "b.txt", status: "?" }, cx);
+  assert.deepEqual(part.staged.map((e) => e.path), ["a.txt", "b.txt"]);
+  assert.deepEqual(part.untracked, []);
+  assert.equal(gates.length, 1, "second mutation waits in FIFO queue while first runs");
+
+  // Unstage a.txt while b.txt is still queued.
+  part.unstageEntry({ path: "a.txt", status: "M" }, cx);
+  assert.deepEqual(part.staged.map((e) => e.path), ["b.txt"]);
+  assert.deepEqual(part.unstaged.map((e) => e.path), ["a.txt"]);
+  assert.equal(gates.length, 1);
+
+  statusPayload = "A  b.txt\0 M a.txt\0";
+  gates.shift().resolve({ code: 0, stdout: "", stderr: "" });
+  await flush();
+  assert.equal(gates.length, 1, "second queued mutation starts after first finishes");
+  gates.shift().resolve({ code: 0, stdout: "", stderr: "" });
+  await flush();
+  assert.equal(gates.length, 1, "third queued mutation starts after second finishes");
+  gates.shift().resolve({ code: 0, stdout: "", stderr: "" });
+  await flush();
+
+  assert.equal(calls.filter((a) => a.includes("status")).length, initialStatus + 1, "one trailing reconciliation status");
+  assert.equal(calls.filter((a) => a.includes("log")).length, initialLogs, "stage/unstage never re-runs git log");
+  assert.equal(calls.filter((a) => a.includes("@{u}")).length, initialAb, "stage/unstage never re-runs aheadBehind");
+  part.close();
+});
+
+test("failed stage reconciles back to actual Git state and shows part.note", async (t) => {
+  const prevMachine = activeSpace.machine;
+  const prevFolder = activeSpace.folder;
+  const prevExec = hostState.exec;
+  t.after(() => {
+    activeSpace.machine = prevMachine;
+    activeSpace.folder = prevFolder;
+    hostState.exec = prevExec;
+  });
+
+  activeSpace.machine = "ssh-fail";
+  activeSpace.folder = "/fail-repo";
+  hostState.exec = async (_cmd, args) => {
+    if (args.includes("--show-toplevel")) return { code: 0, stdout: "/fail-repo/.git\n/fail-repo\n", stderr: "" };
+    if (args.includes("add")) return { code: 1, stdout: "", stderr: "index.lock exists" };
+    if (args.includes("status")) return { code: 0, stdout: " M a.txt\0", stderr: "" };
+    if (args.includes("HEAD")) return { code: 0, stdout: "abc\n", stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+
+  const cx = context();
+  const part = new Scm();
+  part.init({}, cx);
+  await flush();
+  part.stageEntry({ path: "a.txt", status: "M" }, cx);
+  assert.equal(part.staged.length, 1, "optimistically moved");
+  await flush();
+  assert.match(part.note, /index\.lock exists/);
+  assert.deepEqual(part.staged, [], "reconciled back to real Git state");
+  assert.deepEqual(part.unstaged.map((e) => e.path), ["a.txt"]);
+  part.close();
+});
+
+test("watch filter skips git log for .git/index and worktrees/<name>/index while preserving .git/HEAD and bare /.git", async (t) => {
+  const { classifyWatchBatch } = await import("../mods/herdr-ade/parts/scm.js");
+  assert.deepEqual(classifyWatchBatch(["/repo/.git/index"]), { refs: false, indexOnly: true });
+  assert.deepEqual(classifyWatchBatch(["C:\\repo\\.git\\worktrees\\feat\\index.lock"]), { refs: false, indexOnly: true });
+  assert.deepEqual(classifyWatchBatch(["/repo/.git/objects/ab/1234"]), { refs: false, indexOnly: true });
+  assert.deepEqual(classifyWatchBatch(["/repo/.git/HEAD"]), { refs: true, indexOnly: false });
+  assert.deepEqual(classifyWatchBatch(["/repo/.git"]), { refs: true, indexOnly: false });
+  assert.deepEqual(classifyWatchBatch(["/repo/src/app.js"]), { refs: false, indexOnly: false });
+});
+
+test("collapsed graph skips git log until expanded, hidden tab skips poll, and rejected watchFolder backs off", async (t) => {
+  const prevMachine = activeSpace.machine;
+  const prevFolder = activeSpace.folder;
+  const prevExec = hostState.exec;
+  const prevWatch = hostState.watchFolder;
+  const prevLayout = layoutTree;
+  t.after(() => {
+    activeSpace.machine = prevMachine;
+    activeSpace.folder = prevFolder;
+    hostState.exec = prevExec;
+    hostState.watchFolder = prevWatch;
+    layoutTree = prevLayout;
+  });
+
+  activeSpace.machine = null;
+  activeSpace.folder = "/vis-repo";
+  let logCalls = 0, statusCalls = 0, watchCalls = 0;
+  const timers = [];
+  hostState.watchFolder = async () => { watchCalls++; throw new Error("too many inotify watches"); };
+  hostState.exec = async (_cmd, args) => {
+    if (args.includes("--show-toplevel")) return { code: 0, stdout: "/vis-repo/.git\n/vis-repo\n", stderr: "" };
+    if (args.includes("status")) { statusCalls++; return { code: 0, stdout: "", stderr: "" }; }
+    if (args.includes("log")) { logCalls++; return { code: 0, stdout: "", stderr: "" }; }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+
+  const cx = context();
+  cx.timer = {
+    after: (ms, fn) => { const h = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(h); return h; },
+    every: () => ({ cancel() {} }),
+  };
+
+  // Start hidden on Files tab with collapsed graph.
+  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "files" }] }] };
+  const part = new Scm();
+  part.init({}, cx);
+  part.graphOpen = false;
+  part.graphNeedsRefresh = true;
+  await flush();
+  assert.equal(statusCalls, 0, "hidden scm skips initial scan");
+
+  // Poll tick while hidden is skipped.
+  const pollTimer = timers.find((entry) => entry.ms === 10_000);
+  pollTimer.fn(cx);
+  await flush();
+  assert.equal(statusCalls, 0, "hidden scm skips poll()");
+  assert.equal(part.needsRefreshOnShow, true);
+
+  // Switch stack to scm: render() refreshes immediately, still skipping git log while collapsed, and backs off rejected watchFolder.
+  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }] };
+  part.render(cx);
+  await flush();
+  assert.equal(statusCalls, 1, "showing scm triggers refresh");
+  assert.equal(logCalls, 0, "collapsed graph skips git log");
+  assert.equal(watchCalls, 1, "watchFolder attempted once");
+
+  // Second poll does not retry rejected watchFolder.
+  part.refresh(cx);
+  await flush();
+  assert.equal(watchCalls, 1, "watchFailed backs off instead of retrying every poll");
+
+  // Expanding graph loads git log on demand.
+  part.toggleGraph(cx);
+  await flush();
+  assert.equal(logCalls, 1, "expanding graph fetches commit log");
+  part.close();
+});
+
+test("Scm refresh() vs act() generation guard prevents stale overwrites and hidden render skips refresh", async () => {
+  let statusDeferred = null;
+  let statusCalls = 0;
+  let actCount = 0;
+  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }] };
+  activeSpace.folder = "/race-repo";
+  activeSpace.tabs = [{ id: "t1" }];
+  hostState.panes = [{ pane: "p1", tab: "t1", cwd: "/race-repo", branch: "main", terminal: "local/t1", status: "idle", program: { shell: true } }];
+  hostState.watchFolder = async () => new Promise(() => {});
+  hostState.exec = async (_cmd, args) => {
+    if (args.includes("--show-toplevel")) return { code: 0, stdout: "/race-repo/.git\n/race-repo\n", stderr: "" };
+    if (args.includes("status")) {
+      statusCalls++;
+      if (statusCalls === 1) {
+        return new Promise((resolve) => { statusDeferred = resolve; });
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+
+  const cx = context();
+  const part = new Scm();
+  part.init({}, cx);
+  await flush();
+  assert.equal(part.loading, true);
+  assert.ok(statusDeferred, "first refresh is in flight");
+
+  // Trigger act() while refresh #1 is still in flight; double-triggering while busy is ignored.
+  let resolveWork;
+  part.act(cx, async () => {
+    actCount++;
+    await new Promise((resolve) => { resolveWork = resolve; });
+  });
+  part.act(cx, async () => { actCount++; });
+  assert.equal(actCount, 1, "act() ignores overlapping invocation while busy");
+
+  // Stale refresh #1 resolves while act() is running / after act() finishes -> must NOT overwrite UI!
+  resolveWork();
+  await flush();
+  statusDeferred({ code: 0, stdout: "M  stale.js\0", stderr: "" });
+  await flush();
+  assert.deepEqual(part.staged, [], "stale refresh #1 does not overwrite post-action empty staged list");
+
+  // Hidden render on context switch does not trigger refresh() or detectExternalChanges().
+  const beforeCalls = statusCalls;
+  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "files" }] }] };
+  activeSpace.folder = "/other-hidden-repo";
+  hostState.panes = [{ pane: "p1", tab: "t1", cwd: "/other-hidden-repo", branch: "main", terminal: "local/t1", status: "idle", program: { shell: true } }];
+  part.render(cx);
+  await flush();
+  assert.equal(statusCalls, beforeCalls, "hidden Scm.render() skips refresh on context switch");
+  assert.equal(part.needsRefreshOnShow, true);
   part.close();
 });

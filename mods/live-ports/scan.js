@@ -9,7 +9,16 @@ const cwdsByMachine = new Map(); // machine -> Map<pid, cwd>
 const roots = new Map(); // [machine, folder] -> { value, at }
 const MAX_ROOTS = 200;
 const ROOT_TTL_MS = 5 * 60 * 1000;
+const TOOL_BACKOFF_MS = 5 * 60 * 1000;
 const wsl = new Map(); // machine -> whether it is WSL (its localhost reaches Windows' localhost)
+const listenerTool = new Map(); // machine -> "lsof" | "ss" | { noneAt: number }
+
+export function resetToolCache() {
+  listenerTool.clear();
+  wsl.clear();
+  roots.clear();
+  cwdsByMachine.clear();
+}
 
 function machineCwds(on) {
   let m = cwdsByMachine.get(on);
@@ -49,20 +58,60 @@ function ssToLsof(out) {
   return records.join("\n");
 }
 
+function isMissingToolError(err) {
+  const msg = String(err?.message ?? err ?? "");
+  return /ENOENT|not found|cannot start|no such file|program not found/i.test(msg);
+}
+
 async function listeners(on) {
-  const r = await exec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"], { on }).catch(() => null);
-  if (r) return parseListeners(r.stdout);
-  const ss = await exec("ss", ["-ltnpH"], { on });
-  return parseListeners(ssToLsof(ss.stdout));
+  const cached = listenerTool.get(on);
+  if (cached && typeof cached === "object") {
+    if (Date.now() - cached.noneAt < TOOL_BACKOFF_MS) return [];
+    listenerTool.delete(on);
+  }
+  if (cached !== "ss") {
+    try {
+      const r = await exec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"], { on });
+      if (r && r.code !== 127) {
+        listenerTool.set(on, "lsof");
+        return parseListeners(r.stdout);
+      }
+    } catch (e) {
+      if (!isMissingToolError(e)) throw e;
+    }
+  }
+  try {
+    const ss = await exec("ss", ["-ltnpH"], { on });
+    if (ss && ss.code !== 127) {
+      listenerTool.set(on, "ss");
+      return parseListeners(ssToLsof(ss.stdout));
+    }
+  } catch (e) {
+    if (!isMissingToolError(e)) throw e;
+  }
+  listenerTool.set(on, { noneAt: Date.now() });
+  return [];
 }
 
 async function loadCwds(on, pids) {
   const map = machineCwds(on);
   const missing = pids.filter((p) => !map.has(p));
   if (!missing.length) return;
-  const r = await exec("lsof", ["-a", "-d", "cwd", "-F", "n", "-p", missing.join(",")], { on })
+  const cached = listenerTool.get(on);
+  let r = null;
+  if (cached !== "ss" && typeof cached !== "object") {
+    try {
+      const res = await exec("lsof", ["-a", "-d", "cwd", "-F", "n", "-p", missing.join(",")], { on });
+      if (res && res.code !== 127) r = res;
+      else if (!cached) listenerTool.set(on, "ss");
+    } catch (e) {
+      if (!cached && isMissingToolError(e)) listenerTool.set(on, "ss");
+    }
+  }
+  if (!r) {
     // No lsof: the same records from /proc.
-    .catch(() => exec("sh", ["-c", 'for p; do printf "p%s\\nn%s\\n" "$p" "$(readlink "/proc/$p/cwd")"; done', "sh", ...missing.map(String)], { on }));
+    r = await exec("sh", ["-c", 'for p; do printf "p%s\\nn%s\\n" "$p" "$(readlink "/proc/$p/cwd")"; done', "sh", ...missing.map(String)], { on }).catch(() => ({ stdout: "" }));
+  }
   let pid = null;
   for (const line of r.stdout.split(/\r?\n/)) {
     if (line[0] === "p") pid = Number(line.slice(1));
@@ -126,14 +175,17 @@ async function spaceRoots(on, spaceList, paneList) {
 async function scanMachine(on, spaceList, paneList, appOnWindows) {
   const bySpace = {};
   const external = [];
-  const found = await listeners(on);
+  const [found, owners, wslHost] = await Promise.all([
+    listeners(on),
+    spaceRoots(on, spaceList, paneList),
+    on !== null && appOnWindows ? isWsl(on) : false,
+  ]);
   const map = machineCwds(on);
   const live = new Set(found.map((l) => l.pid));
   for (const pid of map.keys()) if (!live.has(pid)) map.delete(pid);
   await loadCwds(on, [...live]);
 
-  const owners = await spaceRoots(on, spaceList, paneList);
-  const reachable = on === null || (appOnWindows && (await isWsl(on)));
+  const reachable = on === null || (appOnWindows && wslHost);
   for (const l of found) {
     const cwd = map.get(l.pid);
     const owner = cwd && owners.find((o) => inside(cwd, o.root));

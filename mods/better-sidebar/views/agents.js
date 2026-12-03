@@ -67,8 +67,9 @@ export function agentLabel(spaceList = spaces(), paneList = panes()) {
 export function statusMark(t, status, compact = false) {
   const a = { status };
   const color = t[a.status] ?? t.dim;
+  const slot = (child) => div().w(20).h(20).flex_none().flex().items_center().justify_center().child(child);
   if (a.status === "working")
-    return Icon("spinner").size(12).mx(1).flex_none().text_color(t.working).spin(900);
+    return slot(Icon("spinner").size(12).text_color(t.working).spin(900));
   if (a.status === "blocked" && compact)
     return div()
       .size(14)
@@ -85,6 +86,7 @@ export function statusMark(t, status, compact = false) {
   if (a.status === "blocked")
     return div()
       .flex_none()
+      .mr(4)
       .px(6)
       .h(18)
       .rounded(5)
@@ -97,17 +99,17 @@ export function statusMark(t, status, compact = false) {
       .child("Needs you");
   // Idle: a ring; done: a dot.
   if (a.status === "idle")
-    return div()
+    return slot(
+      div()
+        .size(7)
+        .rounded(4)
+        .border(1.5)
+        .border_color(t.idle ?? t.dim),
+    );
+  return slot(
+    div()
       .size(7)
-      .mx(3)
-      .flex_none()
       .rounded(4)
-      .border(1.5)
-      .border_color(t.idle ?? t.dim);
-  return div()
-    .size(7)
-    .mx(3)
-    .flex_none()
-    .rounded(4)
-    .bg(a.status === "done" ? color : t.dim + "00");
+      .bg(a.status === "done" ? color : t.dim + "00"),
+  );
 }

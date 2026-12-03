@@ -140,8 +140,11 @@ export class SpaceAgents {
     const { count, subs, top } = tally(this.view, spaceIds);
     if (!count) return null;
     const text = `${count} agent${count === 1 ? "" : "s"}${subs ? ` · ${subs} sub` : ""}`;
+    const mark = top === "blocked"
+      ? statusMark(t, top)
+      : div().w(22).h(20).flex_none().flex().items_center().justify_center().child(statusMark(t, top));
     return h_flex().flex_none().gap(5).items_center().text_size(TEXT.caption).text_color(t.muted)
-      .child(text).child(statusMark(t, top));
+      .child(text).child(mark);
   }
 
   // A folded folder's line: how many need you, then how many are working.
@@ -183,7 +186,7 @@ export class SpaceAgents {
       .mx(4)
       .flex_none()
       .pl(Math.max(4, indent - 4))
-      .pr(4)
+      .pr(0)
       .gap(8)
       .items_center()
       .rounded(RADIUS.row)
@@ -239,7 +242,7 @@ export class SpaceAgents {
       .mx(4)
       .flex_none()
       .pl(Math.max(4, indent - 4))
-      .pr(4)
+      .pr(0)
       .items_center()
       .rounded(RADIUS.row)
       .cursor_pointer()
