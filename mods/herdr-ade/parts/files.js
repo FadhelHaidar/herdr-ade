@@ -674,7 +674,9 @@ export class Files {
         .when(this.selected.has(abs), (el) => el.bg(th.selected))
         .when(this.drop === abs, (el) => el.bg(th.accent))
         .text_color(mark ? markColor(mark, th) : th.muted).hover((s) => s.bg(this.selected.has(abs) ? th.selected : th.hover).text_color(mark ? markColor(mark, th) : th.foreground))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.beginPress(entry, path, abs, e, cx); })
+        // The press must reach the app: it is what focuses this block, and the
+        // block holding the keyboard is what brings Delete to the tree.
+        .on_mouse_down("left", (e, cx) => { this.rowHit = true; this.beginPress(entry, path, abs, e, cx); })
         .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); this.endPress(entry, path, abs, cx); })
         .on_mouse_move((e, cx) => this.overRow(entry, abs, e, cx))
         .on_drop((e, cx) => { cx.stop_propagation(); this.dropInto(entry.dir ? abs : abs.replace(/[\\/][^\\/]*$/, ""), e, cx); })
@@ -712,7 +714,12 @@ export class Files {
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(4).children(this.rows("", 0, [], th, dark))
           .track_focus(this.h).on_key_down((e, cx) => this.key(e, cx))
-          .on_mouse_down("left", (_e, cx) => { this.h?.focus(); this.selected = new Set(); this.anchor = null; cx.notify(); })
+          .on_mouse_down("left", (_e, cx) => {
+            this.h?.focus();
+            // A row's press arrives here too; only the empty space clears.
+            if (this.rowHit) this.rowHit = false;
+            else { this.selected = new Set(); this.anchor = null; cx.notify(); }
+          })
           .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rootMenu(); })
           .on_mouse_up("left", (_e, cx) => this.cancelPress(cx))
           .on_drop((e, cx) => this.dropInto(this.root, e, cx))

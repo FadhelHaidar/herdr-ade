@@ -190,3 +190,33 @@ test("rows take external drops and can be dragged out", async () => {
   assert.ok(names.includes("on_drop"), "a folder row accepts dropped files");
   assert.ok(names.includes("drag_paths"), "a row can be dragged into a terminal");
 });
+
+test("a row press bubbles, so the app focuses the block and keeps the selection", async () => {
+  const { nodeOf } = await loadPanel("../mods/herdr-ade/parts/files.js");
+  const files = part();
+  files.marks = {}; files.dirty = new Set();
+  files.refresh = () => {}; files.detectExternalChanges = () => {};
+  const root = nodeOf(files.render(context()));
+  const seek = (node, id) => {
+    if (!node) return null;
+    if (node.id === id) return node;
+    for (const child of node.children ?? []) { const found = seek(nodeOf(child), id); if (found) return found; }
+    return null;
+  };
+  const row = seek(root, "file-a.txt"), tree = seek(root, "files-tree");
+  assert.ok(row && tree, "the row and the tree were drawn");
+  const handler = (node) => node.calls.find(([name, args]) => name === "on_mouse_down" && args[0] === "left")[1][1];
+
+  const stopped = [];
+  const cx = { ...context(), stop_propagation: () => stopped.push("stopped") };
+  handler(row)({ position: { x: 0, y: 0 }, click_count: 1, modifiers: {} }, cx);
+  assert.deepEqual(stopped, [], "the press is not swallowed: the app focuses the block on it");
+  assert.deepEqual([...files.selected], ["/r/a.txt"]);
+
+  handler(tree)({}, cx);
+  assert.deepEqual([...files.selected], ["/r/a.txt"], "the bubbled press keeps the row's selection");
+
+  files.select("/r/b.txt");
+  handler(tree)({}, cx);
+  assert.deepEqual([...files.selected], [], "a press on the empty space clears the selection");
+});
