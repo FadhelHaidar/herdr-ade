@@ -110,7 +110,9 @@ export class Diff {
     this.askedHint = req.status || req.fresh != null || req.from ? { status: req.status ?? "M", fresh: Boolean(req.fresh), from: req.from ?? null } : null;
     this.staged = typeof req.staged === "boolean" ? req.staged : null;
     this.showFile(null);
-    if (this.root) cx.spawn(async (cx) => { await this.reload(cx); });
+    // takeTarget runs inside render, where the host refuses cx.notify() and drops
+    // the frame: reload's first call (openFile) notifies, so start it after it.
+    if (this.root) cx.timer.after(0, () => cx.spawn(async (cx) => { await this.reload(cx); }));
   }
 
   async reload(cx) {
