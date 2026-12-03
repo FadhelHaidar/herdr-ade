@@ -146,7 +146,7 @@ export default class Tabs extends View {
       const isDiff = Boolean(diffTabs[c.id]);
       const unsaved = Boolean(file && dirtyMap[`${file.on ?? ""}:${file.path}`]);
       const program = programByTab.get(c.id);
-      const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
+      const name = c.named ? c.name : program?.name ?? "Terminal";
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
