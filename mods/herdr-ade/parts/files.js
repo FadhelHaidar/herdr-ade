@@ -120,6 +120,7 @@ export class Files {
     this.watchHandle = null; this.watchDebounce = null; this.watchPaths = new Set(); this.watched = null; this.watchFailed = null; this.needsRefreshOnShow = false;
     this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingScan = null;
     this.selected = new Set(); this.anchor = null; this.order = []; this.press = null; this.drop = null;
+    this.h = cx.focus_handle();
     if (this.isVisible()) this.refresh(cx);
     else this.needsRefreshOnShow = true;
     // The timer is the backstop: it re-reads the root and the Git marks, while
@@ -152,6 +153,7 @@ export class Files {
 
   close() {
     this.stopWatch();
+    this.h?.release?.();
   }
 
   snapshotPanes(space) {
@@ -518,6 +520,7 @@ export class Files {
   }
 
   beginPress(entry, path, abs, event, cx) {
+    this.h?.focus();
     const m = event?.modifiers ?? {};
     if (m.platform || m.control) { this.select(abs, { toggle: true }); this.press = null; cx.notify(); return; }
     if (m.shift) { this.select(abs, { range: true }); this.press = null; cx.notify(); return; }
@@ -635,6 +638,26 @@ export class Files {
     openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: 112, props: { part: "fileMenu", blank: true, dir: true, root: this.root, on: this.on, space } });
   }
 
+  // The tree holds the keyboard after a click, so Delete (Backspace on a Mac
+  // keyboard) deletes the selection instead of reaching the terminal.
+  key(e, cx) {
+    if (e.key !== "delete" && e.key !== "backspace") return;
+    const paths = [...this.selected];
+    if (!paths.length) return;
+    cx.stop_propagation();
+    const only = paths.length === 1 ? this.entryFor(paths[0]) : null;
+    openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 220, props: { part: "fileDelete", root: this.root, on: this.on, paths, dir: Boolean(only?.dir) } });
+  }
+
+  // The row for an absolute path, when its folder is loaded.
+  entryFor(abs) {
+    const base = `${this.root}/`;
+    if (!abs.startsWith(base)) return null;
+    const rel = abs.slice(base.length), slash = rel.lastIndexOf("/");
+    const folder = slash < 0 ? "" : rel.slice(0, slash);
+    return (this.entries.get(folder) ?? []).find((e) => e.name === (slash < 0 ? rel : rel.slice(slash + 1)));
+  }
+
   rows(prefix, depth, out, th, dark = Boolean(settings().dark)) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
@@ -688,7 +711,8 @@ export class Files {
     return v_flex().id("files").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(4).children(this.rows("", 0, [], th, dark))
-          .on_mouse_down("left", (_e, cx) => { this.selected = new Set(); this.anchor = null; cx.notify(); })
+          .track_focus(this.h).on_key_down((e, cx) => this.key(e, cx))
+          .on_mouse_down("left", (_e, cx) => { this.h?.focus(); this.selected = new Set(); this.anchor = null; cx.notify(); })
           .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rootMenu(); })
           .on_mouse_up("left", (_e, cx) => this.cancelPress(cx))
           .on_drop((e, cx) => this.dropInto(this.root, e, cx))

@@ -69,6 +69,7 @@ A space menu closes the hover card and the live-ports popup, so neither is left 
 | `Ctrl+Shift+G` / `Ctrl+Shift+B` | Show or hide the right drawer (Source Control) |
 | `Ctrl+Shift+D` | Open the diff dialog (select lines, add review comments, send to an agent) |
 | `Ctrl+Shift+T` | Open a new terminal |
+| `Delete` | Delete the selected Files rows (click the tree first, so it holds the keyboard). Go to the trash; a permanent delete is offered when the machine has no trash. |
 | `Ctrl+Shift+L` | Change the layout |
 
 In a terminal, `Ctrl+G` opens the diff dialog.

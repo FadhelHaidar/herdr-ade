@@ -472,18 +472,21 @@ test("Windows batched listing prunes a deleted expanded subfolder without failin
   part.close();
 });
 
-test("right-click on the empty space below the tree creates in the root", async () => {
+
+// A Files panel on a local checkout that lists a.txt and the folder src, with
+// the popups it opens recorded.
+async function localPanel(root = "/repo") {
   const overlays = [];
   globalThis.__adePanelHost = {
-    spaces: () => [{ id: "s1", active: true, machine: null, folder: "/repo", tabs: [{ id: "t1" }] }],
-    panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: "/repo", branch: "main", status: "idle", program: { shell: true } }],
-    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: "/repo" }),
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: root, tabs: [{ id: "t1" }] }],
+    panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: root, branch: "main", status: "idle", program: { shell: true } }],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: root }),
     window: () => ({ platform: "linux", active: true }),
     watchFolder: async () => new Promise(() => {}),
     openOverlay: (spec) => { overlays.push(spec); return "overlay"; },
     exec: async (cmd, args) => {
-      if (cmd === "sh") return { code: 0, stdout: "f\0a.txt\0", stderr: "" };
-      if (args.includes("--show-toplevel")) return { code: 0, stdout: "/repo\n", stderr: "" };
+      if (cmd === "sh") return { code: 0, stdout: "f\0a.txt\0d\0src\0", stderr: "" };
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: `${root}\n`, stderr: "" };
       return { code: 0, stdout: "", stderr: "" };
     },
   };
@@ -491,12 +494,17 @@ test("right-click on the empty space below the tree creates in the root", async 
   const part = new Files();
   part.init({}, cx);
   await flush();
+  const tree = walk(nodeOf, part.render(cx)).find(({ node }) => node.id === "files-tree").node;
+  const onKeyDown = tree.calls.find(([prop]) => prop === "on_key_down")?.[1]?.[0];
+  const onMouseDown = (button) => tree.calls.find(([prop, args]) => prop === "on_mouse_down" && args[0] === button)?.[1]?.[1];
+  return { part, cx, overlays, tree, onKeyDown, onMouseDown };
+}
 
-  const tree = walk(nodeOf, part.render(cx)).find(({ node }) => node.id === "files-tree");
-  assert.ok(tree, "the tree is drawn");
-  const call = tree.node.calls.find(([name, args]) => name === "on_mouse_down" && args[0] === "right");
-  assert.ok(call, "the space below the tree handles right-click");
-  call[1][1]({}, cx);
+test("right-click on the empty space below the tree creates in the root", async () => {
+  const { part, cx, overlays, onMouseDown } = await localPanel();
+  const right = onMouseDown("right");
+  assert.ok(right, "the space below the tree handles right-click");
+  right({}, cx);
 
   const popup = overlays.at(-1);
   assert.equal(popup.kind, "popup");
@@ -507,5 +515,28 @@ test("right-click on the empty space below the tree creates in the root", async 
   const menu = new FileMenu();
   menu.init(popup.props);
   assert.deepEqual(menu.items().map(([, label]) => label), ["New File", "New Folder", "Refresh"]);
+  part.close();
+});
+
+test("Delete on the tree that holds the keyboard deletes the selection", async () => {
+  const { part, cx, overlays, tree, onKeyDown } = await localPanel();
+  assert.ok(tree.calls.some(([prop]) => prop === "track_focus"), "the tree takes the keyboard");
+  assert.ok(onKeyDown, "the tree handles keys");
+
+  onKeyDown({ key: "delete" }, cx);
+  assert.deepEqual(overlays, [], "nothing selected, nothing to delete");
+
+  part.select("/repo/a.txt");
+  onKeyDown({ key: "delete" }, cx);
+  assert.equal(overlays.at(-1).props.part, "fileDelete");
+  assert.deepEqual(overlays.at(-1).props.paths, ["/repo/a.txt"]);
+  assert.equal(overlays.at(-1).props.dir, false);
+
+  onKeyDown({ key: "enter" }, cx);
+  assert.equal(overlays.length, 1, "other keys do nothing");
+
+  part.select("/repo/src");
+  onKeyDown({ key: "backspace" }, cx);
+  assert.equal(overlays.at(-1).props.dir, true, "a folder keeps the folder wording");
   part.close();
 });
