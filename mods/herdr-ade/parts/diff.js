@@ -139,13 +139,14 @@ export class Diff {
 
       const needAhead = !(inTab && this.tab === "changes");
       const needHistory = this.tab === "history" && (this.pendingCommit || !this.commits.length);
-      const [{ files, hasHead }, aheadRes, historyRes] = await Promise.all([
+      const [list, aheadRes, historyRes] = await Promise.all([
         lone ? null : readChangesCached(this.root, this.on),
         needAhead ? ahead(this.root, this.on) : null,
         needHistory ? history(this.root, this.on) : null,
       ]);
       if (this.reloadGen !== rGen) return;
 
+      const files = list?.files ?? null, hasHead = list?.hasHead ?? null;
       this.files = files ?? []; this.hasHead = hasHead ?? this.hasHead;
       for (const path of [...this.excluded]) if (!this.files.some((f) => f.path === path)) this.excluded.delete(path);
       if (aheadRes) this.ahead = aheadRes;
@@ -170,7 +171,7 @@ export class Diff {
             Boolean(placeholder.fresh) !== Boolean(wanted.fresh) ||
             (placeholder.from ?? null) !== (wanted.from ?? null);
           Object.assign(placeholder, wanted);
-          const needsReload = statusMismatch || (this.staged === null && hadHead !== hasHead);
+          const needsReload = statusMismatch || (this.staged === null && hasHead !== null && hadHead !== hasHead);
           if (needsReload) await this.openFile(wanted, cx);
           else await specTask;
         } else if (files && !wanted && this.file === placeholder) {

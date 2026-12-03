@@ -58,10 +58,11 @@ test("opening a changed file in a Diff tab reads the diff only, no status scan",
   };
   const part = new Diff();
   part.init({ part: "diff", mode: "tab", space: "s1", root: "/repo", file: "a.txt", staged: false, status: "M" }, context());
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 20));
 
   assert.equal(part.file?.path, "a.txt");
   assert.equal(part.rows.length, 4);
+  assert.equal(part.error ?? null, null, "no reload error");
   assert.equal(part.file.add, 1, "the header counts the diff it shows");
   assert.equal(part.file.del, 1);
   assert.deepEqual(git.filter((c) => c.includes("status") || c.includes("numstat")), [], "no list scan for a hidden list");
