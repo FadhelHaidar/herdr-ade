@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { loadPanel, context } = await import("./panelHarness.mjs");
-const { Files } = await loadPanel("../mods/herdr-ade/parts/files.js");
+const { loadPanel, context, walk } = await import("./panelHarness.mjs");
+const { Files, nodeOf } = await loadPanel("../mods/herdr-ade/parts/files.js");
+const { FileMenu } = await loadPanel("../mods/herdr-ade/parts/fileMenu.js");
 
 function rootWith({ folder = "/home/me", panes = [], focus = null } = {}) {
   globalThis.__adePanelHost = {
@@ -468,5 +469,43 @@ test("Windows batched listing prunes a deleted expanded subfolder without failin
   assert.equal(part.error, null, "deleted expanded subfolder does not fail root listing");
   assert.deepEqual(part.entries.get("").map((e) => e.name), ["src"]);
   assert.equal(part.folders.has("gone"), false, "deleted expanded subfolder is pruned");
+  part.close();
+});
+
+test("right-click on the empty space below the tree creates in the root", async () => {
+  const overlays = [];
+  globalThis.__adePanelHost = {
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: "/repo", tabs: [{ id: "t1" }] }],
+    panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: "/repo", branch: "main", status: "idle", program: { shell: true } }],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: "/repo" }),
+    window: () => ({ platform: "linux", active: true }),
+    watchFolder: async () => new Promise(() => {}),
+    openOverlay: (spec) => { overlays.push(spec); return "overlay"; },
+    exec: async (cmd, args) => {
+      if (cmd === "sh") return { code: 0, stdout: "f\0a.txt\0", stderr: "" };
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: "/repo\n", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  const cx = context();
+  const part = new Files();
+  part.init({}, cx);
+  await flush();
+
+  const tree = walk(nodeOf, part.render(cx)).find(({ node }) => node.id === "files-tree");
+  assert.ok(tree, "the tree is drawn");
+  const call = tree.node.calls.find(([name, args]) => name === "on_mouse_down" && args[0] === "right");
+  assert.ok(call, "the space below the tree handles right-click");
+  call[1][1]({}, cx);
+
+  const popup = overlays.at(-1);
+  assert.equal(popup.kind, "popup");
+  assert.equal(popup.props.part, "fileMenu");
+  assert.equal(popup.props.blank, true);
+  assert.equal(popup.props.root, "/repo");
+
+  const menu = new FileMenu();
+  menu.init(popup.props);
+  assert.deepEqual(menu.items().map(([, label]) => label), ["New File", "New Folder", "Refresh"]);
   part.close();
 });

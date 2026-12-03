@@ -49,6 +49,8 @@ It also moves a broken `keys.json` aside.
 | Center workspace | Pill tab bar (`my-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`t3-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `my-pane` headers. Bottom status bar, 28 px (`my-status` and `live-ports`). |
 | Right panel (368 px, drags down to 220) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 
+The Files tree works by right-click: a row gives New File, New Folder, Rename, Delete, copy path, open and reveal; the empty space below the tree gives New File and New Folder in the workspace root.
+
 A 0 px command host is always mounted.
 Thus the global commands (`newTerminal`, `find`, `diff`, `search`, `focusSidebar`) operate even when the right panel is hidden.
 

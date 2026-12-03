@@ -17,7 +17,14 @@ export class FileMenu {
   }
 
   items() {
-    const { path, dir, root, on, space, selected = [] } = this.p;
+    const { path, dir, root, on, space, selected = [], blank } = this.p;
+    const dialog = (part, extra = {}) => () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 220, props: { part, root, on, ...extra } });
+    // Right-click on the empty space below the tree: create in the root only.
+    if (blank) return [
+      ["plus", t("newFile"), dialog("filePrompt", { mode: "file", folder: root })],
+      ["folder", t("newFolder"), dialog("filePrompt", { mode: "folder", folder: root })],
+      ["undo", t("refresh"), () => refresh()],
+    ];
     if (selected.length > 1) return this.bulkItems();
     const platform = window()?.platform ?? "linux";
     const canOpenLocal = !on || platform === "windows";
@@ -28,7 +35,6 @@ export class FileMenu {
         : t("reveal");
     const rel = path.startsWith(root + "/") ? path.slice(root.length + 1) : path;
     const folder = dir ? path : parentOf(path);
-    const dialog = (part, extra = {}) => () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 220, props: { part, root, on, ...extra } });
     return [
       ...(!dir ? [["file", t("open"), (cx) => openFile(cx, { space, path, on, root })]] : []),
       ...(canOpenLocal && !dir ? [["external-link", t("openDefault"), () => openDefault(path, on)]] : []),

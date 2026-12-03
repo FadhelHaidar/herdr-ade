@@ -628,6 +628,13 @@ export class Files {
     openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: entry.dir ? 300 : 330, props: { part: "fileMenu", path: `${this.root}/${path}`, dir: entry.dir, root: this.root, on: this.on, space, selected: [...this.selected] } });
   }
 
+  // Right-click on the empty space below the tree: new file or folder in the root.
+  rootMenu() {
+    if (!this.root) return;
+    const space = spaces().find((s) => s.active)?.id;
+    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: 112, props: { part: "fileMenu", blank: true, dir: true, root: this.root, on: this.on, space } });
+  }
+
   rows(prefix, depth, out, th, dark = Boolean(settings().dark)) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
@@ -682,6 +689,7 @@ export class Files {
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(4).children(this.rows("", 0, [], th, dark))
           .on_mouse_down("left", (_e, cx) => { this.selected = new Set(); this.anchor = null; cx.notify(); })
+          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rootMenu(); })
           .on_mouse_up("left", (_e, cx) => this.cancelPress(cx))
           .on_drop((e, cx) => this.dropInto(this.root, e, cx))
           .when(Boolean(this.error) || !this.entries.get("")?.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(this.error || (this.loading ? t("filesLoading") : this.root ? t("filesEmpty") : t("noFolder")))))
