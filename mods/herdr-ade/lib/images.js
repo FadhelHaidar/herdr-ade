@@ -248,11 +248,13 @@ export async function pruneImageCache(maxFiles = 40, { keep = null } = {}) {
       try {
         const names = await fs.readdir(dir);
         if (names.length <= maxFiles) continue;
-        // Evaluate `keep` AFTER readdir so files written while readdir was in flight are never pruned.
+        // Evaluate `keep` AFTER readdir and only ever consider the oldest `excess` entries,
+        // so protected older entries can never shift eviction onto brand-new files at the tail.
         const protectedSet = typeof keep === "function" ? keep() : keep;
-        const candidates = [...names].sort().filter((name) => !protectedSet?.has(`${IMAGE_CACHE}/${sub}/${name}`));
-        const excess = names.length - maxFiles;
-        const drop = candidates.slice(0, Math.min(excess, candidates.length));
+        const drop = [...names]
+          .sort()
+          .slice(0, names.length - maxFiles)
+          .filter((name) => !protectedSet?.has(`${IMAGE_CACHE}/${sub}/${name}`));
         await Promise.all(drop.map(async (name) => {
           await fs.unlink(`${dir}/${name}`).catch(() => {});
           pruned.push(`${IMAGE_CACHE}/${sub}/${name}`);

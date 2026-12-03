@@ -12,6 +12,8 @@ const DATA_DIR = "data/paddock-icons";
 const TYPES = ["png", "jpg", "jpeg", "gif", "webp"];
 const DRAWABLE_TYPES = new Set(["png", "gif", "webp"]);
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+const MAX_ICON_PX = 96;
+const MAX_UNRESIZED_PX = 512;
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const B64_INDEX = Object.fromEntries([...B64].map((c, i) => [c, i]));
 
@@ -105,6 +107,65 @@ export function detectRasterType(bytes) {
 
 const isDrawableType = (type) => Boolean(type && DRAWABLE_TYPES.has(type));
 
+const u16be = (b, i) => (b[i] << 8) | b[i + 1];
+const u16le = (b, i) => b[i] | (b[i + 1] << 8);
+const u32be = (b, i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+
+/** Parses pixel dimensions `{ w, h }` from leading raster header bytes, or `null` if unknown. */
+export function rasterDimensions(bytes, type = detectRasterType(bytes)) {
+  if (!bytes || !type) return null;
+  const len = bytes.length ?? bytes.byteLength ?? 0;
+  const sane = (w, h) => (w > 0 && h > 0 && w <= 65536 && h <= 65536 ? { w, h } : null);
+  if (type === "png" && len >= 24 && bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52) {
+    return sane(u32be(bytes, 16), u32be(bytes, 20));
+  }
+  if (type === "gif" && len >= 10) {
+    return sane(u16le(bytes, 6), u16le(bytes, 8));
+  }
+  if (type === "webp" && len >= 30) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === "VP8X") {
+      const w = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const h = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return sane(w, h);
+    }
+    if (chunk === "VP8 " && len >= 30) {
+      return sane(u16le(bytes, 26) & 0x3fff, u16le(bytes, 28) & 0x3fff);
+    }
+    if (chunk === "VP8L" && len >= 25) {
+      const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
+      return sane((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+    }
+  }
+  if (isJpeg(type) && len >= 12) {
+    let i = 2;
+    while (i + 8 < len) {
+      if (bytes[i] !== 0xff) break;
+      while (i < len && bytes[i] === 0xff) i++;
+      if (i >= len) break;
+      const m = bytes[i++];
+      if (m === 0xd8 || m === 0xd9 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) continue;
+      if (i + 1 >= len) break;
+      const segLen = u16be(bytes, i);
+      if (segLen < 2 || i + segLen > len) break;
+      if (
+        (m >= 0xc0 && m <= 0xc3) || (m >= 0xc5 && m <= 0xc7) ||
+        (m >= 0xc9 && m <= 0xcb) || (m >= 0xcd && m <= 0xcf)
+      ) {
+        if (i + 7 <= len) return sane(u16be(bytes, i + 5), u16be(bytes, i + 3));
+      }
+      i += segLen;
+    }
+  }
+  return null;
+}
+
+function needsNormalizeToPng(actual, bytes) {
+  if (isJpeg(actual) || actual === "gif") return true;
+  const dims = rasterDimensions(bytes, actual);
+  return Boolean(dims && (dims.w > MAX_ICON_PX || dims.h > MAX_ICON_PX));
+}
+
 // The icon picked in paddock for the project at `root`, if any.
 export function pickedIcon(machine, root) {
   const m = machine ?? "";
@@ -121,12 +182,18 @@ async function runUi(cmd, args) {
 }
 
 async function runPowershell(script) {
-  return runUi("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; ${script}`]);
+  return runUi("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; ${script}`]);
 }
 
 async function downloadToTemp(url, tmp) {
   const platform = uiPlatform();
   if (platform === "windows") {
+    // Prefer Windows' built-in curl.exe (fast, native Schannel TLS 1.2/1.3, matches prior reliable path),
+    // falling back to PowerShell Invoke-WebRequest if curl.exe is unavailable or fails.
+    try {
+      await runUi("curl.exe", ["-fsSL", "--max-time", "10", "-o", winPath(tmp), "--", url]);
+      return;
+    } catch {}
     await runPowershell(
       `[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; ` +
       `Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri ${psQuote(url)} -OutFile ${psQuote(winPath(tmp))}`,
@@ -177,25 +244,50 @@ async function decodeBase64ToTemp(cleanB64, tmp) {
   }
 }
 
-async function convertJpegToPng(src, tmp) {
+async function convertAndResizeToPng(src, tmp, actual, dims = null) {
   const platform = uiPlatform();
+  const oversized = Boolean(dims && (dims.w > MAX_ICON_PX || dims.h > MAX_ICON_PX));
   if (platform === "windows") {
-    await runPowershell(
-      `Add-Type -AssemblyName System.Drawing; ` +
-      `$img=[System.Drawing.Image]::FromFile(${psQuote(winPath(src))}); ` +
-      `try { $img.Save(${psQuote(winPath(tmp))}, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $img.Dispose() }`,
-    );
-    return;
+    // .NET Framework System.Drawing supports PNG, JPEG, and GIF (extracting static frame 0)
+    // but not WebP; downscale to <= 96x96 so GPUI never decodes multi-MB RGBA textures.
+    if (actual !== "webp") {
+      await runPowershell(
+        `Add-Type -AssemblyName System.Drawing; ` +
+        `$img=[System.Drawing.Image]::FromFile(${psQuote(winPath(src))}); ` +
+        `try { ` +
+        `$w=$img.Width; $h=$img.Height; ` +
+        `if ($w -gt ${MAX_ICON_PX} -or $h -gt ${MAX_ICON_PX}) { ` +
+        `$s=[Math]::Min(${MAX_ICON_PX}.0/$w, ${MAX_ICON_PX}.0/$h); ` +
+        `$nw=[Math]::Max(1,[int][Math]::Round($w*$s)); $nh=[Math]::Max(1,[int][Math]::Round($h*$s)); ` +
+        `} else { $nw=$w; $nh=$h } ` +
+        `$bmp=New-Object System.Drawing.Bitmap $nw, $nh; ` +
+        `try { ` +
+        `$g=[System.Drawing.Graphics]::FromImage($bmp); ` +
+        `try { ` +
+        `$g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; ` +
+        `$g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::HighQuality; ` +
+        `$g.PixelOffsetMode=[System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality; ` +
+        `$g.DrawImage($img, 0, 0, $nw, $nh); ` +
+        `} finally { $g.Dispose() } ` +
+        `$bmp.Save(${psQuote(winPath(tmp))}, [System.Drawing.Imaging.ImageFormat]::Png); ` +
+        `} finally { $bmp.Dispose() } ` +
+        `} finally { $img.Dispose() }`,
+      );
+      return;
+    }
   }
   if (platform === "macos") {
-    await runUi("/usr/bin/sips", ["-s", "format", "png", src, "--out", tmp]);
+    const args = oversized
+      ? ["-Z", String(MAX_ICON_PX), "-s", "format", "png", src, "--out", tmp]
+      : ["-s", "format", "png", src, "--out", tmp];
+    await runUi("/usr/bin/sips", args);
     return;
   }
   const attempts = [
-    ["magick", [src, `png:${tmp}`]],
-    ["convert", [src, `png:${tmp}`]],
-    ["ffmpeg", ["-y", "-v", "error", "-i", src, "-frames:v", "1", "-f", "image2", "-c:v", "png", tmp]],
-    ["python3", ["-c", 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], format="PNG")', src, tmp]],
+    ["magick", [`${src}[0]`, "-resize", `${MAX_ICON_PX}x${MAX_ICON_PX}>`, `png:${tmp}`]],
+    ["convert", [`${src}[0]`, "-resize", `${MAX_ICON_PX}x${MAX_ICON_PX}>`, `png:${tmp}`]],
+    ["ffmpeg", ["-y", "-v", "error", "-i", src, "-frames:v", "1", "-vf", `scale='min(${MAX_ICON_PX},iw)':'min(${MAX_ICON_PX},ih)':force_original_aspect_ratio=decrease`, "-f", "image2", "-c:v", "png", tmp]],
+    ["python3", ["-c", `import sys; from PIL import Image; im=Image.open(sys.argv[1]); im.thumbnail((${MAX_ICON_PX},${MAX_ICON_PX})); im.save(sys.argv[2], format="PNG")`, src, tmp]],
   ];
   let lastErr = null;
   for (const [cmd, args] of attempts) {
@@ -206,14 +298,14 @@ async function convertJpegToPng(src, tmp) {
       lastErr = e;
     }
   }
-  throw lastErr ?? new Error("no JPEG converter available");
+  throw lastErr ?? new Error("no image converter available");
 }
 
 async function verifyTempFile(tmp, expectedBytes = null, requiredType = null) {
   const platform = uiPlatform();
   if (platform === "windows") {
     const wTmp = psQuote(winPath(tmp));
-    const r = await runPowershell(`[Console]::Write(([IO.FileInfo]::new(${wTmp})).Length)`);
+    const r = await runPowershell(`(Get-Item -LiteralPath ${wTmp}).Length`);
     const size = Number(r.stdout.trim());
     if (!Number.isFinite(size) || size <= 0) throw new Error("icon temp file was empty");
     if (expectedBytes !== null && size !== expectedBytes) throw new Error("icon temp file size mismatch");
@@ -240,8 +332,10 @@ async function atomicPublishTemp(tmp, dest) {
     const wTmp = psQuote(winPath(tmp));
     const wDest = psQuote(winPath(dest));
     await runPowershell(
-      `if ([IO.File]::Exists(${wDest})) { [IO.File]::Replace(${wTmp}, ${wDest}, $null) } ` +
-      `else { [IO.File]::Move(${wTmp}, ${wDest}) }`,
+      `if ([IO.File]::Exists(${wDest})) { ` +
+      `try { [IO.File]::Replace(${wTmp}, ${wDest}, $null) } ` +
+      `catch { [IO.File]::Copy(${wTmp}, ${wDest}, $true); [IO.File]::Delete(${wTmp}) } ` +
+      `} else { [IO.File]::Move(${wTmp}, ${wDest}) }`,
     );
     return;
   }
@@ -299,14 +393,24 @@ async function githubAvatar(root, machine) {
       const actual = detectRasterType(dlBytes);
       if (!actual) throw new Error("avatar download was not a valid raster image");
 
-      const outType = savedType(actual);
-      const rel = `${DATA_DIR}/github/${name}.${outType}`;
-      const dest = `${home}/${rel}`;
+      const dims = rasterDimensions(dlBytes, actual);
+      const shouldConvert = needsNormalizeToPng(actual, dlBytes);
+      let outType = shouldConvert ? "png" : savedType(actual);
+      let rel = `${DATA_DIR}/github/${name}.${outType}`;
+      let dest = `${home}/${rel}`;
 
-      if (isJpeg(actual)) {
+      if (shouldConvert) {
         stageTmp = uniqueTmp(dest);
-        await convertJpegToPng(dlTmp, stageTmp);
-        await verifyAndPublish(stageTmp, dest, null, "png");
+        try {
+          await convertAndResizeToPng(dlTmp, stageTmp, actual, dims);
+          await verifyAndPublish(stageTmp, dest, null, "png");
+        } catch (e) {
+          if (isJpeg(actual) || actual === "gif" || !dims || dims.w > MAX_UNRESIZED_PX || dims.h > MAX_UNRESIZED_PX) throw e;
+          outType = actual;
+          rel = `${DATA_DIR}/github/${name}.${outType}`;
+          dest = `${home}/${rel}`;
+          await verifyAndPublish(dlTmp, dest, dlBytes.length, actual);
+        }
       } else {
         await verifyAndPublish(dlTmp, dest, dlBytes.length, actual);
       }
@@ -415,7 +519,8 @@ async function repoFileIcon(root, machine) {
   const baseKey = `${safe(machine ?? "local")}-${hashText(root)}-${safe(sum)}`;
 
   // Reuse an existing cached file (across all drawable extensions in case content type
-  // differed from filename extension) only after verifying nonzero size and magic bytes.
+  // differed from filename extension) only after verifying nonzero size, magic bytes,
+  // and that it is not an oversized (> 96px) or animated GIF asset from an older cache.
   const hintRel = `${DATA_DIR}/repo/${baseKey}.${savedType(hintType)}`;
   const checkExts = [savedType(hintType), ...[...DRAWABLE_TYPES].filter((e) => e !== savedType(hintType))];
   for (const ext of checkExts) {
@@ -424,7 +529,9 @@ async function repoFileIcon(root, machine) {
     if (!(await fileExists(dest))) continue;
     const existingBytes = await readFileBytes(dest);
     const existingKind = detectRasterType(existingBytes);
-    if (existingBytes && isDrawableType(existingKind)) return rel;
+    const existingDims = rasterDimensions(existingBytes, existingKind);
+    const tooLarge = Boolean(existingDims && (existingDims.w > MAX_ICON_PX || existingDims.h > MAX_ICON_PX));
+    if (existingBytes && isDrawableType(existingKind) && existingKind !== "gif" && !tooLarge) return rel;
     await fs.unlink(dest).catch(() => {});
   }
 
@@ -455,20 +562,33 @@ async function repoFileIcon(root, machine) {
     const actual = detectRasterType(rawBytes);
     if (!actual) return null;
 
-    const outType = savedType(actual);
-    const rel = `${DATA_DIR}/repo/${baseKey}.${outType}`;
-    const dest = `${homeDir()}/${rel}`;
+    const dims = rasterDimensions(rawBytes, actual);
+    const shouldConvert = needsNormalizeToPng(actual, rawBytes);
+    let outType = shouldConvert ? "png" : savedType(actual);
+    let rel = `${DATA_DIR}/repo/${baseKey}.${outType}`;
+    let dest = `${homeDir()}/${rel}`;
 
     if (rel !== hintRel && (await fileExists(dest))) {
       const existingBytes = await readFileBytes(dest);
-      if (existingBytes && isDrawableType(detectRasterType(existingBytes))) return rel;
+      const existingKind = detectRasterType(existingBytes);
+      const existingDims = rasterDimensions(existingBytes, existingKind);
+      const tooLarge = Boolean(existingDims && (existingDims.w > MAX_ICON_PX || existingDims.h > MAX_ICON_PX));
+      if (existingBytes && isDrawableType(existingKind) && existingKind !== "gif" && !tooLarge) return rel;
       await fs.unlink(dest).catch(() => {});
     }
 
-    if (isJpeg(actual)) {
+    if (shouldConvert) {
       convTmp = uniqueTmp(dest);
-      await convertJpegToPng(rawTmp, convTmp);
-      await verifyAndPublish(convTmp, dest, null, "png");
+      try {
+        await convertAndResizeToPng(rawTmp, convTmp, actual, dims);
+        await verifyAndPublish(convTmp, dest, null, "png");
+      } catch (e) {
+        if (isJpeg(actual) || actual === "gif" || !dims || dims.w > MAX_UNRESIZED_PX || dims.h > MAX_UNRESIZED_PX) throw e;
+        outType = actual;
+        rel = `${DATA_DIR}/repo/${baseKey}.${outType}`;
+        dest = `${homeDir()}/${rel}`;
+        await verifyAndPublish(rawTmp, dest, rawBytes.length, actual);
+      }
     } else {
       await verifyAndPublish(rawTmp, dest, rawBytes.length, actual);
     }

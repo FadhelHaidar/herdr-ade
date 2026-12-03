@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-const { FIND, iconOnDisk, findRepoIcon, detectRasterType } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/better-sidebar/git/project-icons.js"));
+const { FIND, iconOnDisk, findRepoIcon, detectRasterType, rasterDimensions } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/better-sidebar/git/project-icons.js"));
 
 const STAR = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="#ffd54f" d="m16 24 10 6Z"/></svg>';
 // What ppt-master ships under skills/…/templates/icons/simple-icons: a path with no
@@ -129,7 +129,7 @@ test("Windows UI verified cache pipeline uses PowerShell primitives and never pa
           writeFileSync(toHostPath(outMatch[1]), REAL_PNG);
           return { code: 0, stdout: "", stderr: "" };
         }
-        const lenMatch = /\[IO\.FileInfo\]::new\('([^']+)'\)\)\.Length/.exec(script);
+        const lenMatch = /Get-Item -LiteralPath '([^']+)'\)\.Length/.exec(script);
         if (lenMatch) {
           return { code: 0, stdout: String(statSync(toHostPath(lenMatch[1])).size), stderr: "" };
         }
@@ -171,7 +171,7 @@ test("Windows UI verified cache pipeline uses PowerShell primitives and never pa
         writeFileSync(outP, Buffer.from(readFileSync(inP, "utf8"), "base64"));
         return { code: 0, stdout: "", stderr: "" };
       }
-      const lenMatch = /\[IO\.FileInfo\]::new\('([^']+)'\)\)\.Length/.exec(script);
+      const lenMatch = /Get-Item -LiteralPath '([^']+)'\)\.Length/.exec(script);
       if (lenMatch) return { code: 0, stdout: String(statSync(toHostPath(lenMatch[1])).size), stderr: "" };
       const moveMatch = /\[IO\.File\]::(?:Replace|Move)\('([^']+)', '([^']+)'/.exec(script);
       if (moveMatch) {
@@ -202,7 +202,7 @@ test("Windows UI verified cache pipeline uses PowerShell primitives and never pa
         writeFileSync(toHostPath(copyMatch[2]), readFileSync(toHostPath(copyMatch[1])));
         return { code: 0, stdout: "", stderr: "" };
       }
-      const lenMatch = /\[IO\.FileInfo\]::new\('([^']+)'\)\)\.Length/.exec(script);
+      const lenMatch = /Get-Item -LiteralPath '([^']+)'\)\.Length/.exec(script);
       if (lenMatch) return { code: 0, stdout: String(statSync(toHostPath(lenMatch[1])).size), stderr: "" };
       const moveMatch = /\[IO\.File\]::(?:Replace|Move)\('([^']+)', '([^']+)'/.exec(script);
       if (moveMatch) {
@@ -233,7 +233,7 @@ test("Linux & macOS command selection and remote isolation work cleanly", async 
       if (cmd === "git") return { code: 0, stdout: "https://github.com/linuxuser/proj.git\n", stderr: "" };
       if (cmd === "curl") { writeFileSync(args[args.indexOf("-o") + 1], REAL_JPG); return { code: 0, stdout: "", stderr: "" }; }
       if (cmd === "magick") throw new Error("not installed");
-      if (cmd === "convert") { writeFileSync(args[1].slice(4), REAL_PNG); return { code: 0, stdout: "", stderr: "" }; }
+      if (cmd === "convert") { writeFileSync(args.at(-1).slice(4), REAL_PNG); return { code: 0, stdout: "", stderr: "" }; }
       if (cmd === "stat") return { code: 0, stdout: String(statSync(args.at(-1)).size), stderr: "" };
       if (cmd === "mv") { renameSync(args[2], args[3]); return { code: 0, stdout: "", stderr: "" }; }
       return { code: 1, stdout: "", stderr: "" };
@@ -365,4 +365,98 @@ test("concurrent same-owner GitHub avatars deduplicate and never unlink sibling 
   assert.ok(ffmpegArgs && ffmpegArgs.includes("-f") && ffmpegArgs.includes("image2") && ffmpegArgs.includes("-c:v") && ffmpegArgs.includes("png"),
     "Linux ffmpeg fallback specifies -f image2 -c:v png for .tmp output");
   assert.equal(await iconOnDisk(a), true);
+});
+
+function makePng(w, h) {
+  const b = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).copy(b, 0);
+  b.writeUInt32BE(w, 16);
+  b.writeUInt32BE(h, 20);
+  return b;
+}
+
+test("rasterDimensions parses headers and oversized PNG/GIF logos are downscaled to <= 96px PNG while Windows prefers curl.exe", async (t) => {
+  const smallPng = makePng(96, 96);
+  const hugePng = makePng(2048, 1024);
+  const gif = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x80, 0x02, 0xe0, 0x01]);
+  assert.deepEqual(rasterDimensions(smallPng), { w: 96, h: 96 });
+  assert.deepEqual(rasterDimensions(hugePng), { w: 2048, h: 1024 });
+  assert.deepEqual(rasterDimensions(gif), { w: 640, h: 480 });
+
+  const home = mkdtempSync(join(tmpdir(), "ade-resize-icons-"));
+  const toHostPath = (s) => s.replace(/''/g, "'").replace(/’’/g, "’").replace(/\\/g, "/");
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  // 1. Windows prefers curl.exe for GitHub avatar and skips System.Drawing when PNG is already <= 96x96.
+  const calls = [];
+  globalThis.__adePanelHost = {
+    appHome: () => home,
+    window: () => ({ platform: "windows", active: true }),
+    exec: async (cmd, args, opts) => {
+      calls.push([cmd, args, opts]);
+      if (cmd === "git") return { code: 0, stdout: "https://github.com/fadhel/repo.git\n", stderr: "" };
+      if (cmd === "curl.exe") {
+        writeFileSync(toHostPath(args[args.indexOf("-o") + 1]), smallPng);
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (cmd === "powershell.exe") {
+        const script = args.at(-1);
+        const lenMatch = /Get-Item -LiteralPath '([^']+)'\)\.Length/.exec(script);
+        if (lenMatch) return { code: 0, stdout: String(statSync(toHostPath(lenMatch[1])).size), stderr: "" };
+        const moveMatch = /\[IO\.File\]::(?:Replace|Move)\('([^']+)', '([^']+)'/.exec(script);
+        if (moveMatch) { renameSync(toHostPath(moveMatch[1]), toHostPath(moveMatch[2])); return { code: 0, stdout: "", stderr: "" }; }
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    },
+  };
+  const avatarRel = await findRepoIcon("/home/dev/herdr-ade", "wsl");
+  assert.equal(avatarRel, "data/paddock-icons/github/fadhel.png");
+  assert.ok(calls.some(([c, , o]) => c === "curl.exe" && o === undefined), "uses native curl.exe first on Windows");
+  assert.equal(calls.some(([c, a]) => c === "powershell.exe" && a.at(-1).includes("System.Drawing")), false, "already-96px PNG skips resize");
+
+  // 2. Oversized 2048x1024 PNG repo logo on Windows is downscaled via System.Drawing HighQualityBicubic.
+  calls.length = 0;
+  globalThis.__adePanelHost.exec = async (cmd, args, opts) => {
+    calls.push([cmd, args, opts]);
+    if (cmd === "git") return { code: 1, stdout: "", stderr: "" };
+    if (cmd === "sh" && args[1]?.includes("cksum")) return { code: 0, stdout: "assets/logo.png\n777\n", stderr: "" };
+    if (cmd === "sh" && args[1]?.includes("base64")) return { code: 0, stdout: hugePng.toString("base64"), stderr: "" };
+    if (cmd === "powershell.exe") {
+      const script = args.at(-1);
+      const b64Match = /WriteAllBytes\('([^']+)', \[Convert\]::FromBase64String\('([^']+)'\)\)/.exec(script);
+      if (b64Match) { writeFileSync(toHostPath(b64Match[1]), Buffer.from(b64Match[2], "base64")); return { code: 0, stdout: "", stderr: "" }; }
+      const saveMatch = /\$bmp\.Save\('([^']+)'/.exec(script);
+      if (saveMatch) { writeFileSync(toHostPath(saveMatch[1]), smallPng); return { code: 0, stdout: "", stderr: "" }; }
+      const lenMatch = /Get-Item -LiteralPath '([^']+)'\)\.Length/.exec(script);
+      if (lenMatch) return { code: 0, stdout: String(statSync(toHostPath(lenMatch[1])).size), stderr: "" };
+      const moveMatch = /\[IO\.File\]::(?:Replace|Move)\('([^']+)', '([^']+)'/.exec(script);
+      if (moveMatch) { renameSync(toHostPath(moveMatch[1]), toHostPath(moveMatch[2])); return { code: 0, stdout: "", stderr: "" }; }
+    }
+    return { code: 1, stdout: "", stderr: "unexpected" };
+  };
+  const resizedRel = await findRepoIcon("/home/dev/huge-logo", "wsl");
+  assert.ok(resizedRel && resizedRel.endsWith(".png"));
+  assert.ok(calls.some(([c, a]) => c === "powershell.exe" && a.at(-1).includes("HighQualityBicubic")), "oversized PNG triggers System.Drawing downscale to <= 96px");
+
+  // 3. GIF logo on Linux is flattened to frame-0 <= 96px PNG ([0] + -resize 96x96>).
+  calls.length = 0;
+  globalThis.__adePanelHost = {
+    appHome: () => home,
+    window: () => ({ platform: "linux", active: true }),
+    exec: async (cmd, args, opts) => {
+      calls.push([cmd, args, opts]);
+      if (cmd === "git") return { code: 1, stdout: "", stderr: "" };
+      if (cmd === "sh" && opts?.on === "ssh-linux" && args[1]?.includes("cksum")) return { code: 0, stdout: "logo.gif\n888\n", stderr: "" };
+      if (cmd === "sh" && opts?.on === "ssh-linux" && args[1]?.includes("base64")) return { code: 0, stdout: gif.toString("base64"), stderr: "" };
+      if (cmd === "sh" && !opts?.on && args[1]?.includes("base64 -d")) { writeFileSync(args[4], Buffer.from(args[3], "base64")); return { code: 0, stdout: "", stderr: "" }; }
+      if (cmd === "magick") { writeFileSync(args.at(-1).slice(4), smallPng); return { code: 0, stdout: "", stderr: "" }; }
+      if (cmd === "stat") return { code: 0, stdout: String(statSync(args.at(-1)).size), stderr: "" };
+      if (cmd === "mv") { renameSync(args[2], args[3]); return { code: 0, stdout: "", stderr: "" }; }
+      return { code: 1, stdout: "", stderr: "" };
+    },
+  };
+  const gifRel = await findRepoIcon("/srv/gif-proj", "ssh-linux");
+  assert.ok(gifRel && gifRel.endsWith(".png"), "GIF logo saved as static PNG");
+  const magickCall = calls.find(([c]) => c === "magick");
+  assert.ok(magickCall && magickCall[1][0].endsWith("[0]") && magickCall[1].includes("96x96>"), "flattens GIF frame 0 and caps at 96x96");
 });
