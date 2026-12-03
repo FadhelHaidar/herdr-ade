@@ -87,6 +87,3 @@ Develop in this repo and sync to the detached app home
 (`./scripts/sync.sh --dev --launch`; omit `--dev` only when promoting to the
 primary config). Passing tests does not replace the live smoke test in
 [`docs/testing.md`](docs/testing.md).
-
-----
-----
