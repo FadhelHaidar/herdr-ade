@@ -20,25 +20,31 @@ globalThis.__adePanelHost = {
   exec: async () => ({ code: 0, stdout: "", stderr: "" }),
 };
 
-test("a new diff target is taken after the render phase, not during it", () => {
+test("render neither notifies nor applies the target; the init loop does", () => {
   const part = new Diff();
-  part.init({ part: "diff", mode: "tab", space: "s1", root: "/repo" }, context());
-  const at = part.targetNonce;
-
-  diffTarget = target;
   const timers = [];
   const cx = {
     ...context(),
     notify() { throw new Error("cx.notify() is not allowed during the 'render' phase"); },
-    timer: { after: (ms, fn) => { timers.push(fn); return { cancel() {}, is_done: () => true }; }, every: () => ({ cancel() {}, is_done: () => true }) },
+    timer: {
+      every: (ms, fn) => { timers.push({ ms, fn }); return { cancel() {}, is_done: () => true }; },
+      after: () => ({ cancel() {}, is_done: () => true }),
+    },
   };
+  diffTarget = null;
+  part.init({ part: "diff", mode: "tab", space: "s1", root: "/repo" }, cx);
+  const at = part.targetNonce;
 
+  diffTarget = target;
   assert.doesNotThrow(() => part.render(cx), "render must not notify");
-  assert.notEqual(part.targetNonce, at, "the target is recorded");
+  assert.equal(part.targetNonce, at, "render does not apply the target itself");
+
+  const watcher = timers.find((t) => t.ms <= 200);
+  assert.ok(watcher, "init starts the target loop");
+  watcher.fn(cx);
+  assert.equal(part.targetNonce, "2");
   assert.equal(part.askedFile, "b.txt");
   assert.equal(part.staged, false);
-  assert.equal(part.file, null, "the old file is cleared until the reload lands");
-  assert.equal(timers.length, 1, "the reload waits for the render phase to end");
   part.close();
 });
 

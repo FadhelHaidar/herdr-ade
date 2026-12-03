@@ -63,6 +63,9 @@ export class Diff {
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.shift = false;
+    // A re-target arrives while render() runs, and the host drops any task
+    // started from there, so this loop, started in init, applies it instead.
+    this.targetTask = cx.timer.every(80, (cx) => this.applyTarget(cx));
     if (this.mode === "tab" && this.space) adoptDiffTab(cx, { space: this.space, root: p.root ?? null, on: this.on });
     const knownBranch = (this.space == null || current.space?.id === this.space) ? current.branch : null;
     cx.spawn(async (cx) => {
@@ -94,9 +97,10 @@ export class Diff {
     this.body?.release?.();
     this.comment?.release?.();
     this.handle?.release?.();
+    this.targetTask?.cancel?.();
   }
 
-  takeTarget(cx) {
+  applyTarget(cx) {
     if (this.mode !== "tab") return;
     const req = shared("herdr-ade.diffTarget");
     if (!req || !req.nonce || req.nonce === this.targetNonce) return;
@@ -110,9 +114,7 @@ export class Diff {
     this.askedHint = req.status || req.fresh != null || req.from ? { status: req.status ?? "M", fresh: Boolean(req.fresh), from: req.from ?? null } : null;
     this.staged = typeof req.staged === "boolean" ? req.staged : null;
     this.showFile(null);
-    // takeTarget runs inside render, where the host refuses cx.notify() and drops
-    // the frame: reload's first call (openFile) notifies, so start it after it.
-    if (this.root) cx.timer.after(0, () => cx.spawn(async (cx) => { await this.reload(cx); }));
+    if (this.root) cx.spawn(async (cx) => { await this.reload(cx); });
   }
 
   async reload(cx) {
@@ -469,7 +471,6 @@ export class Diff {
   render(cx) {
     const th = theme();
     shared("herdr-ade.locale"); shared("herdr-ade.review");
-    this.takeTarget(cx);
     const inTab = this.mode === "tab";
     const showList = !inTab || this.tab === "history";
     const queued = this.root ? reviewList(this.root).length : 0;

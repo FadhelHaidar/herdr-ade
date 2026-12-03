@@ -144,8 +144,15 @@ export class FilePrompt {
 }
 
 export class FileDelete {
-  init(p) {
+  init(p, cx) {
     this.p = p;
+    // Enter deletes and Escape cancels, so the dialog works without the mouse.
+    this.handle = cx.focus_handle();
+    this.handle.focus();
+  }
+
+  close() {
+    this.handle?.release?.();
   }
 
   // Trash first; when the trash refuses (some mounts have none), say so and
@@ -170,6 +177,10 @@ export class FileDelete {
   render() {
     const th = theme(), paths = this.paths(), name = paths[0].split("/").pop();
     return v_flex().size_full().p(18).gap(10).bg(th.popover).text_color(th.foreground).text_size(13)
+      .track_focus(this.handle).on_key_down((e, cx) => {
+        if (e.key === "enter") { cx.stop_propagation(); this.go(cx); }
+        else if (e.key === "escape") { cx.stop_propagation(); closeOverlay(props().overlay); }
+      })
       .child(div().text_size(15).font_semibold().child(paths.length > 1 ? t("deleteItemsTitle", { count: paths.length }) : t("deleteFileTitle", { name })))
       .child(div().text_color(th.muted).child(paths.length > 1 ? t("deleteItemsBody") : t(this.p.dir ? "deleteFolderBody" : "deleteFileBody")))
       .when(Boolean(this.error), (el) => el.child(div().text_size(12).text_color(th.ansi1).child(this.error)))
