@@ -19,7 +19,7 @@ and an unbalanced brace in a JSON layout.
 | `remoteFs.test.mjs` | Tests the save protocol against real files through the real POSIX shell: hash mismatch, missing file, Unicode, chunk limits, size cap, mode preservation |
 | `scm.test.mjs` | Tests staging, unstaging, index-only commit, index against worktree diffs, `--` and leading-dash guards, against real checkouts |
 | `scmStatus.test.mjs` | Tests the `X`/`Y` parser: both sides kept, unmerged codes first, literal NUL paths untrimmed |
-| `graph.test.mjs` | Tests the graph's log parsing, refs, `assignLanes`, and the local-only set behind the pushed-boundary ring against real checkouts: merges, a lane cap, a windowed history, a remote-tracking ref, a detached HEAD |
+| `graph.test.mjs` | Tests the graph's log parsing, refs, `assignLanes`, and the local-only set behind the empty dots against real checkouts: merges, a lane cap, a windowed history, a remote-tracking ref, a detached HEAD |
 | `repoCache.test.mjs` | Tests one `git status` per checkout, one scan at a time, faster while an agent works, none while the window is away |
 | `search.test.mjs` | Tests `rg --vimgrep` and `git grep` output, grouping, and which tool answers when `rg` is absent or refuses |
 | `panelHarness.mjs` + `filesPanel` / `scmPanel` / `searchPanel` / `drawerTabs` | Tests the panel element trees, headless |

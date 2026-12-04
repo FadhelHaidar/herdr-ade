@@ -1,6 +1,6 @@
 // The Source Control panel's commit graph: the last commits, the refs that point
 // at them, the lane layout drawn beside each row, and the commits no remote has
-// (the ones the panel rings as the pushed boundary). Reading only — `graphLog`
+// (the rows the panel draws as empty dots). Reading only — `graphLog`
 // runs one `git log`, and the lane layout is pure so a test needs no repository.
 import { exec } from "herdr";
 import { READ } from "./git.js";

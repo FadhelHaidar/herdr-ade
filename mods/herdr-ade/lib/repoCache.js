@@ -195,7 +195,7 @@ export function readGraphCached(root, on = null) {
   return cached(keyOf(root, on), "graph", () => graphLog(root, on), GRAPH_MS);
 }
 
-/** The shown commits no remote has, behind the graph's pushed-boundary ring. */
+/** The shown commits no remote has, behind the graph's empty dots. */
 export function readLocalOnlyCached(root, on = null) {
   return cached(keyOf(root, on), "local", () => localOnly(root, on), GRAPH_MS);
 }

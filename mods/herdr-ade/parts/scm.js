@@ -352,7 +352,7 @@ export class Scm {
     });
   }
 
-  // The rows and the pushed-boundary marker together. A failed marker read is
+  // The rows and the empty-dot marker together. A failed marker read is
   // silence; a failed log read is the section's own error line, never the
   // panel's.
   async loadGraph(root, on) {
