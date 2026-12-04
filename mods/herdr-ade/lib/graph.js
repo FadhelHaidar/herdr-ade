@@ -1,5 +1,6 @@
 // The Source Control panel's commit graph: the last commits, the refs that point
-// at them, and the lane layout drawn beside each row. Reading only — `graphLog`
+// at them, the lane layout drawn beside each row, and the commits no remote has
+// (the ones the panel rings as the pushed boundary). Reading only — `graphLog`
 // runs one `git log`, and the lane layout is pure so a test needs no repository.
 import { exec } from "herdr";
 import { READ } from "./git.js";
@@ -28,6 +29,31 @@ export async function graphLog(root, on = null, count = GRAPH_COUNT) {
     throw new Error((r.stderr || r.stdout || "").trim() || `git log exited ${r.code}`);
   }
   return r.stdout.split("\n").filter(Boolean).map(parseCommit);
+}
+
+/**
+ * Commits HEAD has that no remote-tracking ref has: the ones not pushed yet.
+ * Walked in `graphLog`'s order so a commit in the shown window is classed the
+ * same here. `null` when there is nothing to compare against (no `refs/remotes`,
+ * an unborn HEAD, git refusing): the panel then draws no marker rather than a
+ * wrong one. A failed `exec` rejects, so the cache does not keep `null` for a
+ * machine that was merely unreachable.
+ * @returns {Promise<Set<string>|null>}
+ */
+export async function localOnly(root, on = null, count = GRAPH_COUNT) {
+  if (!root) return null;
+  const opts = { cwd: root, on };
+  const r = await exec("git", [...READ, "rev-list", "--date-order", `--max-count=${Math.max(1, count) * 2}`, "HEAD", "--not", "--remotes"], opts);
+  if (r.code !== 0) return null;
+  const hashes = String(r.stdout ?? "").split(/\r?\n/).filter(Boolean);
+  // Nothing left after the remote tips is the steady state: one call, and no
+  // need to ask whether any remote ref exists.
+  if (!hashes.length) return new Set();
+  // A non-empty answer also covers a checkout with no remote ref at all, where
+  // everything looks local. That is not a boundary, so ask before claiming one.
+  const refs = await exec("git", [...READ, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes"], opts);
+  if (refs.code !== 0 || !String(refs.stdout ?? "").trim()) return null;
+  return new Set(hashes);
 }
 
 /** One `%x1f`-separated log line; a subject may itself contain the separator. */

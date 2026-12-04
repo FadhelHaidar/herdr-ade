@@ -181,6 +181,99 @@ test("the graph section lists commits with their lanes, refs and a way into Hist
   assert.equal(sharedMap["herdr-ade.diffTarget"].tab, "history");
 });
 
+// The ring and the header count come from one set: the shown commits no remote has.
+const cellOf = (found, short) => children(nodeOf, found.find((entry) => entry.node.id === `scm-graph-${short}`).node)[0];
+const ringed = (cell) => cell.calls.some(([prop]) => prop === "tooltip");
+
+test("the newest commit a remote has wears a ring, and the header counts the ones above it", () => {
+  const { part, cx } = panel();
+  part.root = "/repo";
+  part.commits = commits;
+
+  // Unknown: no remote to compare against, so nothing is claimed.
+  part.local = null;
+  let found = walk(nodeOf, part.render(cx));
+  const plain = cellOf(found, "aaa111").children.length;
+  assert.ok(!ringed(cellOf(found, "aaa111")) && !ringed(cellOf(found, "bbb222")));
+  assert.ok(!found.some((entry) => entry.node.id === "scm-graph-unpushed"), "no count without a remote");
+
+  // Everything pushed: the ring is on the newest row, and there is nothing to count.
+  part.local = new Set();
+  assert.equal(part.pushedBoundary(), "aaa111");
+  found = walk(nodeOf, part.render(cx));
+  assert.equal(cellOf(found, "aaa111").children.length, plain + 1, "the ring is one more child of the lane cell");
+  assert.ok(ringed(cellOf(found, "aaa111")) && !ringed(cellOf(found, "bbb222")));
+  assert.ok(!found.some((entry) => entry.node.id === "scm-graph-unpushed"), "nothing local, no count");
+
+  // Two local commits: the ring leaves, and the header says so.
+  part.local = new Set(commits.map((c) => c.hash));
+  assert.equal(part.pushedBoundary(), null);
+  found = walk(nodeOf, part.render(cx));
+  assert.ok(!ringed(cellOf(found, "aaa111")) && !ringed(cellOf(found, "bbb222")));
+  const count = found.find((entry) => entry.node.id === "scm-graph-unpushed").node;
+  assert.equal(count.children[0], "↑2");
+  assert.ok(count.calls.some(([prop, args]) => prop === "tooltip" && args[0] === "2 not pushed"));
+
+  // The ring's own tooltip sits on the whole lane cell, where the pointer can find it.
+  part.local = new Set([commits[0].hash]);
+  assert.equal(part.pushedBoundary(), "bbb222");
+  found = walk(nodeOf, part.render(cx));
+  assert.ok(ringed(cellOf(found, "bbb222")));
+  assert.deepEqual(cellOf(found, "bbb222").calls.find(([prop]) => prop === "tooltip")[1], ["Newest commit on a remote"]);
+  assert.equal(found.find((entry) => entry.node.id === "scm-graph-unpushed").node.children[0], "↑1");
+});
+
+test("a collapsed or stale section hides the count, and local history past the window reads with a plus", () => {
+  const { part, cx } = panel();
+  part.root = "/repo";
+  part.commits = commits;
+  part.local = new Set([...commits.map((c) => c.hash), "outside-the-window"]);
+  let found = walk(nodeOf, part.render(cx));
+  assert.equal(found.find((entry) => entry.node.id === "scm-graph-unpushed").node.children[0], "↑2+");
+  assert.ok(found.find((entry) => entry.node.id === "scm-graph-unpushed").node
+    .calls.some(([prop, args]) => prop === "tooltip" && args[0] === "2+ not pushed"), "the tooltip says what the label says");
+
+  // Collapsed: the rows are not refreshed on ref events, so the count waits with them.
+  part.graphOpen = false;
+  found = walk(nodeOf, part.render(cx));
+  assert.ok(!found.some((entry) => entry.node.id === "scm-graph-unpushed"), "no count while collapsed");
+
+  // Open but waiting on a refresh: same reason.
+  part.graphOpen = true;
+  part.graphNeedsRefresh = true;
+  found = walk(nodeOf, part.render(cx));
+  assert.ok(!found.some((entry) => entry.node.id === "scm-graph-unpushed"), "no stale count");
+});
+
+test("only the marker changing repaints, and a failed marker read is silence, not a panel error", async () => {
+  const { part, cx } = panel();
+  part.root = "/repo";
+  part.commits = commits;
+  part.local = null;
+  const before = part.viewSnapshot();
+  part.local = new Set([commits[0].hash]);
+  assert.notEqual(part.viewSnapshot(), before);
+  // Local history growing past the window turns ↑2 into ↑2+ without a new row.
+  const all = new Set(commits.map((c) => c.hash));
+  part.local = all;
+  const two = part.viewSnapshot();
+  part.local = new Set([...all, "outside"]);
+  assert.notEqual(part.viewSnapshot(), two);
+
+  // A log that fails is the section's error; a marker that fails is nothing.
+  hostState.exec = async (_cmd, args) => {
+    if (args.includes("log")) return { code: 128, stdout: "", stderr: "fatal: not a git repository" };
+    if (args.includes("--remotes")) throw new Error("ssh: connection refused");
+    return { code: 0, stdout: "abc1234\n", stderr: "" };
+  };
+  part.local = null;
+  const { log, err, local } = await part.loadGraph("/repo-marker", null);
+  assert.deepEqual(log, []);
+  assert.match(err, /not a git repository/);
+  assert.equal(local, null);
+  hostState.exec = async () => ({ code: 0, stdout: "", stderr: "" });
+});
+
 test("the graph collapses, keeps a resizable height, and the divider drags it", () => {
   runCalls.length = 0;
   const { part, cx } = panel();

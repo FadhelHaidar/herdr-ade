@@ -14,7 +14,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const focused = () => null;
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
-const { graphLog, assignLanes, parseCommit, parseRefs } = await import("../mods/herdr-ade/lib/graph.js");
+const { graphLog, localOnly, assignLanes, parseCommit, parseRefs } = await import("../mods/herdr-ade/lib/graph.js");
 hook.deregister();
 
 const run = (cmd, args, { cwd } = {}) => new Promise((resolve, reject) => {
@@ -40,6 +40,7 @@ async function repository(t) {
     await writeFile(join(root, file), `${message}\n`);
     await ok("add", "-A");
     await ok("commit", "-q", "-m", message);
+    return (await ok("rev-parse", "HEAD")).stdout.trim();
   };
   return { root, ok, commit };
 }
@@ -159,4 +160,65 @@ test("git log failing for any other reason reaches the panel", async () => {
     : { code: 0, stdout: "abc1234\n", stderr: "" } };
   const { graphLog } = await import("../mods/herdr-ade/lib/graph.js");
   await assert.rejects(() => graphLog("/repo", null, 5), /dubious ownership/);
+});
+
+// The panel rings the newest commit a remote has and counts the ones above it,
+// so the read has to agree with `graphLog` about which commits those are.
+async function pushedRepository(t) {
+  const repo = await repository(t);
+  const first = await repo.commit("first", "a.txt");
+  // A remote-tracking ref is all git needs: no network, no clone.
+  await repo.ok("update-ref", "refs/remotes/origin/main", first);
+  return { ...repo, first };
+}
+
+test("the local commits are the ones after the remote tip, in one read once everything is pushed", async (t) => {
+  const { root, commit, first } = await pushedRepository(t);
+  const second = await commit("second", "b.txt");
+  const third = await commit("third", "c.txt");
+  const calls = [];
+  globalThis.adeGraphHost = { exec: (cmd, args, opts = {}) => { calls.push(args); return run(cmd, args, opts); } };
+
+  const local = await localOnly(root);
+  assert.deepEqual([...local].sort(), [second, third].sort());
+  assert.ok(!local.has(first));
+  assert.equal(calls.filter((args) => args.includes("--remotes")).length, 1);
+  assert.equal(calls.filter((args) => args.includes("for-each-ref")).length, 1, "a boundary is confirmed against a real remote ref");
+  // The cap is twice the window, whatever the repository holds.
+  assert.equal((await localOnly(root, null, 1)).size, 2);
+
+  // Steady state: the remote catches up and the answer is empty, in one call.
+  await commit("fourth", "d.txt");
+  await run("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: root });
+  calls.length = 0;
+  assert.deepEqual(await localOnly(root), new Set());
+  assert.equal(calls.length, 1, "nothing local needs no second call");
+});
+
+test("no remote to compare against is unknown, not ‘everything is local’", async (t) => {
+  const { root, commit, ok } = await repository(t);
+  const first = await commit("first", "a.txt");
+  await commit("second", "b.txt");
+  assert.equal(await localOnly(root), null, "a checkout that never fetched claims nothing");
+
+  // An unborn HEAD with a remote ref is the same answer.
+  const fresh = await mkdtemp(join(tmpdir(), "ade graph unborn "));
+  t.after(() => rm(fresh, { recursive: true, force: true }));
+  await run("git", ["init", "-q", "-b", "main"], { cwd: fresh });
+  await run("git", ["update-ref", "refs/remotes/origin/main", first], { cwd: fresh });
+  assert.equal(await localOnly(fresh), null);
+});
+
+test("a detached HEAD is read like any other", async (t) => {
+  const { root, ok, commit, first } = await pushedRepository(t);
+  const second = await commit("second", "b.txt");
+  await ok("checkout", "-q", "--detach", first);
+  assert.deepEqual(await localOnly(root), new Set());
+  await ok("checkout", "-q", "--detach", second);
+  assert.deepEqual(await localOnly(root), new Set([second]));
+});
+
+test("a machine that cannot be reached rejects instead of answering null", async () => {
+  globalThis.adeGraphHost = { exec: async () => { throw new Error("ssh: connect to host port 22: Connection refused"); } };
+  await assert.rejects(() => localOnly("/repo", "ssh-box"), /Connection refused/);
 });

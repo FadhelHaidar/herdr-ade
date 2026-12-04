@@ -150,6 +150,11 @@ Each section shows Material file icons and `+add -del` stats.
 Below the changed files, **Graph** shows the last 30 commits, newest first.
 Each row draws the commit on its lane: merges open a second lane and join it where the branch started.
 A branch or tag badge sits next to the subject, and the author's name sits at the right.
+The newest commit any remote already has wears a ring around its dot: everything above it is yours alone.
+A fetched commit merged into your branch can leave a local commit below the ring, so trust the count.
+That count sits at the right of the section header: `↑3` is how many shown commits no remote has, `↑3+` when local history runs past the window.
+It compares against every remote-tracking ref, so a commit pushed to another branch counts as pushed even when the sync row still shows it as ahead.
+A checkout with no fetched remote draws neither the ring nor the count.
 Select a commit to open it in the **Diff** tab's History, with its files already listed.
 The clock in the section header opens History without a commit.
 

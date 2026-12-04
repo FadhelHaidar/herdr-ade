@@ -9,7 +9,7 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar }
 import { theme, settings, shared, layout, openOverlay, panes, watchFolder, checking } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { readStatus, readDiffStat, readGraphCached, readAheadBehind, invalidate, paused, poll } from "../lib/repoCache.js";
+import { readStatus, readDiffStat, readGraphCached, readLocalOnlyCached, readAheadBehind, invalidate, paused, poll } from "../lib/repoCache.js";
 import { assignLanes } from "../lib/graph.js";
 import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, fetch, pull, push } from "../lib/scm.js";
 import { here, repoOf } from "../lib/git.js";
@@ -82,6 +82,8 @@ export class Scm {
     this.hasHead = true; this.limited = false; this.sync = { upstream: null, ahead: 0, behind: 0 };
     this.stats = { add: 0, del: 0 };
     this.commits = [];
+    // The shown commits no remote has, or `null` when that is not known.
+    this.local = null;
     const height = Number(stored("scmGraphHeight", 200));
     this.graphHeight = Number.isFinite(height) && height >= GRAPH_MIN ? height : 200;
     this.graphOpen = stored("scmGraphOpen", "1") !== "0";
@@ -240,12 +242,14 @@ export class Scm {
   viewSnapshot() {
     const rowsSig = (list) => list.map((e) => `${e.status}:${e.path}:${e.from ?? ""}`).join("\0");
     const commitsSig = this.commits.map((c) => `${c.hash}:${c.refs.map((r) => `${r.name}${r.head ? "*" : ""}`).join(",")}`).join("\0");
+    // Membership over the shown rows, and the set's size for the `+` in `↑30+`.
+    const localSig = this.local ? `${this.commits.map((c) => (this.local.has(c.hash) ? "1" : "0")).join("")}|${this.local.size}` : "-";
     return JSON.stringify([
       this.root ?? "", this.on ?? "", this.branch ?? "", Boolean(this.hasHead), Boolean(this.limited),
       this.error ?? "", this.note ?? "", this.graphError ?? "", Boolean(this.loading && !this.root), Boolean(this.busy),
       rowsSig(this.conflicts), rowsSig(this.staged), rowsSig(this.unstaged), rowsSig(this.untracked),
       this.sync.upstream ?? "", this.sync.ahead, this.sync.behind,
-      this.stats.add, this.stats.del, Boolean(this.graphOpen), commitsSig,
+      this.stats.add, this.stats.del, Boolean(this.graphOpen), commitsSig, localSig,
     ]);
   }
 
@@ -267,7 +271,7 @@ export class Scm {
       this.watchFailed = null; this.queue = []; this.mutationGen++;
       this.branch = branch; this.paneBusy = this.snapshotPanes(space); this.pendingRefresh = false;
       this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
-      this.error = null; this.graphError = null; this.note = null; this.confirm = null; this.commits = [];
+      this.error = null; this.graphError = null; this.note = null; this.confirm = null; this.commits = []; this.local = null;
       this.sync = { upstream: null, ahead: 0, behind: 0 };
       this.stats = { add: 0, del: 0 };
       this.shown = null; this.graphNeedsRefresh = !this.graphOpen;
@@ -321,14 +325,13 @@ export class Scm {
         if (!this.graphOpen) this.graphNeedsRefresh = true;
         else this.graphNeedsRefresh = false;
         const graphDone = this.graphOpen
-          ? readGraphCached(top, on)
-            .then((log) => ({ log, err: null }), (e) => ({ log: [], err: String(e?.message ?? e) }))
-            .then(({ log, err }) => {
-              if (contextKey() !== context || this.refreshGen !== rGen) return;
-              this.commits = assignLanes(log);
-              this.graphError = err;
-              this.notifyIfChanged(cx);
-            })
+          ? this.loadGraph(top, on).then(({ log, err, local }) => {
+            if (contextKey() !== context || this.refreshGen !== rGen) return;
+            this.commits = assignLanes(log);
+            this.local = local;
+            this.graphError = err;
+            this.notifyIfChanged(cx);
+          })
           : null;
         await Promise.all([statusDone, syncDone, statsDone, ...(graphDone ? [graphDone] : [])]);
       } catch (e) {
@@ -349,18 +352,44 @@ export class Scm {
     });
   }
 
+  // The rows and the pushed-boundary marker together. A failed marker read is
+  // silence; a failed log read is the section's own error line, never the
+  // panel's.
+  async loadGraph(root, on) {
+    const [graph, local] = await Promise.all([
+      readGraphCached(root, on)
+        .then((log) => ({ log, err: null }), (e) => ({ log: [], err: String(e?.message ?? e) })),
+      readLocalOnlyCached(root, on).catch(() => null),
+    ]);
+    return { ...graph, local };
+  }
+
+  // The newest shown commit any remote has: the one wearing the ring. `null`
+  // when none does, or when that is not known.
+  pushedBoundary() {
+    if (!this.local || !this.commits.length) return null;
+    return this.commits.find((c) => !this.local.has(c.hash))?.hash ?? null;
+  }
+
+  // Shown commits no remote has, and whether local history runs past the window.
+  localCount() {
+    if (!this.local) return { count: 0, more: false };
+    const count = this.commits.filter((c) => this.local.has(c.hash)).length;
+    return { count, more: this.local.size > count };
+  }
+
   refreshGraph(cx) {
     const root = this.root, on = this.on, context = this.context;
     if (!root || this.loadingGraph) return;
     this.loadingGraph = true;
     this.graphNeedsRefresh = false;
     cx.spawn(async (cx) => {
-      let graphError = null;
       try {
-        const log = await readGraphCached(root, on).catch((e) => { graphError = String(e?.message ?? e); return []; });
+        const { log, err, local } = await this.loadGraph(root, on);
         if (contextKey() !== context || this.root !== root) return;
         this.commits = assignLanes(log);
-        this.graphError = graphError;
+        this.local = local;
+        this.graphError = err;
         this.notifyIfChanged(cx);
       } finally {
         this.loadingGraph = false;
@@ -688,12 +717,20 @@ export class Scm {
   }
 
   graphSection(th, colors = laneColors(th)) {
+    const boundary = this.pushedBoundary();
+    const info = this.localCount();
+    const shown = `${info.count}${info.more ? "+" : ""}`;
+    // The count is only honest while the rows are: a collapsed section skips the
+    // ref refreshes, and `↑3` under a sync row reading `↑0` is worse than nothing.
     const header = h_flex().id("scm-graph-header").h(26).flex_none().px(10).gap(6).items_center().cursor_pointer()
       .hover((s) => s.bg(th.hover))
       .on_click((_e, cx) => this.toggleGraph(cx))
       .child(icon(this.graphOpen ? "chevron-down" : "chevron-right", 12).text_color(th.dim))
       .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(th.dim)
         .child(this.commits.length ? `${t("graph").toUpperCase()} · ${this.commits.length}` : t("graph").toUpperCase()))
+      .when(this.graphOpen && !this.graphNeedsRefresh && info.count > 0, (el) => el
+        .child(div().id("scm-graph-unpushed").flex_none().text_size(10.5).text_color(th.ansi3)
+          .tooltip(t("unpushedCount", { count: shown })).child(`↑${shown}`)))
       .child(glyph("scm-graph-history", th, "clock", t("history"), () => this.openHistory()));
     if (!this.graphOpen) return v_flex().flex_none().child(header);
     return v_flex().flex_none().min_h(0)
@@ -701,15 +738,16 @@ export class Scm {
       .child(header)
       .child(div().flex_none().h(this.graphHeight).min_h(0).relative()
         .child(v_flex().id("scm-graph").absolute().inset_0().overflow_y_scroll().py(2)
-          .children(this.commits.map((commit) => this.commitRow(commit, th, colors)))
+          .children(this.commits.map((commit) => this.commitRow(commit, th, colors, commit.hash === boundary)))
           .when(!this.commits.length, (el) => el.child(this.emptyGraph(th))))
         .child(Scrollbar.vertical("scm-graph").absolute().inset_0()));
   }
 
-  commitRow(commit, th, colors = laneColors(th)) {
+  commitRow(commit, th, colors = laneColors(th), boundary = false) {
     const head = commit.refs.find((ref) => ref.head) ?? null;
     const label = head ?? commit.refs.find((ref) => ref.kind !== "remote") ?? null;
     const cell = div().relative().flex_none().w(commit.cols * LANE_W + 4).h(GRAPH_ROW);
+    if (boundary) cell.tooltip(t("onRemote"));
     for (const line of commit.lines) {
       const color = colors[line.c % colors.length] + "80", x = 3 + line.c * LANE_W;
       if (line.top) cell.child(div().absolute().left(x).top(0).w(2).h(GRAPH_ROW / 2).bg(color));
@@ -721,6 +759,14 @@ export class Scm {
         .bg(colors[c % colors.length] + "80"));
     }
     const color = colors[commit.lane % colors.length];
+    // A ring outside the dot marks the newest commit a remote already has. 14 px
+    // leaves 2 px around the 8 px dot (12 px leaves 1 px, which blurs into the
+    // hollow HEAD dot when both land here) and stays 2 px clear of the lane
+    // lines 10 px either side. No fill: it would notch the line it sits on.
+    if (boundary) {
+      cell.child(div().absolute().left(3 + commit.lane * LANE_W - 6).top(GRAPH_ROW / 2 - 7)
+        .size(14).rounded(7).border_1().border_color(color));
+    }
     const dot = div().absolute().left(3 + commit.lane * LANE_W - 3).top(GRAPH_ROW / 2 - 4).size(8).rounded(4);
     cell.child(head ? dot.bg(th.background).border_1().border_color(color) : dot.bg(color));
     return h_flex().id(`scm-graph-${commit.short}`).h(GRAPH_ROW).flex_none().mx(4).px(4).gap(6).items_center().rounded(4).cursor_pointer()

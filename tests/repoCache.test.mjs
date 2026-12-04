@@ -22,7 +22,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
-  readStatus, readDiffStat, readChangesCached, readGraphCached, readAheadBehind, statusInterval, agentWorking, paused, invalidate, poll,
+  readStatus, readDiffStat, readChangesCached, readGraphCached, readLocalOnlyCached, readAheadBehind, statusInterval, agentWorking, paused, invalidate, poll,
   FAST_MS, SLOW_MS, GRAPH_MS,
 } = await import("../mods/herdr-ade/lib/repoCache.js");
 hook.deregister();
@@ -259,6 +259,42 @@ test("a watcher-style invalidate does not force a graph re-read", posix, async (
   invalidate(repo.root, "ssh-box", { refs: true });
   await readGraphCached(repo.root, "ssh-box");
   assert.equal(logs(), 2);
+});
+
+// The marker behind the graph's ring: cached like the graph, re-read only when a
+// ref moved, and one scan for panels that ask together.
+test("the pushed boundary is cached with the graph and re-read only on a ref event", posix, async (t) => {
+  const repo = await repository(t);
+  await writeFile(join(repo.root, "a.txt"), "one\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "first");
+  const first = (await repo.ok("rev-parse", "HEAD")).stdout.trim();
+  await repo.ok("update-ref", "refs/remotes/origin/main", first);
+  await writeFile(join(repo.root, "b.txt"), "two\n");
+  await repo.ok("add", "-A");
+  await repo.ok("commit", "-qm", "second");
+  const second = (await repo.ok("rev-parse", "HEAD")).stdout.trim();
+
+  const { calls } = useHost({ status: "idle" });
+  invalidate();
+  const reads = () => calls.filter(([, args]) => args.includes("--remotes")).length;
+
+  const [a, b] = await Promise.all([readLocalOnlyCached(repo.root, null), readLocalOnlyCached(repo.root, null)]);
+  assert.deepEqual([...a], [second], "only the commit past the remote tip is local");
+  assert.deepEqual(a, b);
+  assert.equal(reads(), 1, "one scan for two callers");
+
+  // A working-tree tick leaves it alone, like the graph.
+  await writeFile(join(repo.root, "a.txt"), "one\ntwo\n");
+  invalidate(repo.root, null);
+  assert.deepEqual([...await readLocalOnlyCached(repo.root, null)], [second]);
+  assert.equal(reads(), 1, "a watcher debounce does not walk the refs again");
+
+  // A fetch or push moves a ref: re-read, and the answer changes.
+  await repo.ok("update-ref", "refs/remotes/origin/main", second);
+  invalidate(repo.root, null, { refs: true });
+  assert.deepEqual(await readLocalOnlyCached(repo.root, null), new Set());
+  assert.equal(reads(), 2);
 });
 
 const revParseHeadCalls = (calls) => calls.filter(([, args]) => args.includes("rev-parse") && args.includes("--verify") && args.includes("HEAD")).length;

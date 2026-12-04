@@ -11,7 +11,7 @@ import { agents, exec, window, checking } from "herdr";
 import { READ, clearRepoCache } from "./git.js";
 import { readScmStatus } from "./scmStatus.js";
 import { readChanges, resetUntrackedLines, untrackedLineCounts } from "./changes.js";
-import { graphLog } from "./graph.js";
+import { graphLog, localOnly } from "./graph.js";
 import { aheadBehind } from "./scm.js";
 
 export const FAST_MS = 2500;
@@ -195,6 +195,11 @@ export function readGraphCached(root, on = null) {
   return cached(keyOf(root, on), "graph", () => graphLog(root, on), GRAPH_MS);
 }
 
+/** The shown commits no remote has, behind the graph's pushed-boundary ring. */
+export function readLocalOnlyCached(root, on = null) {
+  return cached(keyOf(root, on), "local", () => localOnly(root, on), GRAPH_MS);
+}
+
 /**
  * The branch's distance from its upstream. It has no TTL: commits, fetches,
  * and branch switches invalidate it, while the working tree's ticks do not.
@@ -221,7 +226,7 @@ export function invalidate(root, on = null, { refs = false, stat = true, untrack
   const entry = cache.get(keyOf(root, on));
   if (!entry) return;
   for (const field of Object.keys(entry)) {
-    if (!refs && (field === "graph" || field === "aheadBehind")) continue;
+    if (!refs && (field === "graph" || field === "local" || field === "aheadBehind")) continue;
     if (!stat && field === "stat") continue;
     markStale(entry, field);
   }
