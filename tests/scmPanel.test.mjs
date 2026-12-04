@@ -181,45 +181,46 @@ test("the graph section lists commits with their lanes, refs and a way into Hist
   assert.equal(sharedMap["herdr-ade.diffTarget"].tab, "history");
 });
 
-// The ring and the header count come from one set: the shown commits no remote has.
+// The dot and the header count come from one set: the shown commits no remote has.
 const cellOf = (found, short) => children(nodeOf, found.find((entry) => entry.node.id === `scm-graph-${short}`).node)[0];
-const ringed = (cell) => cell.calls.some(([prop]) => prop === "tooltip");
+// The dot is the cell's last child; a hollow one is drawn with a border.
+const dotOf = (found, short) => children(nodeOf, cellOf(found, short)).at(-1);
+const hollow = (found, short) => dotOf(found, short).calls.some(([prop]) => prop === "border_1");
+const titled = (found, short) => cellOf(found, short).calls.some(([prop]) => prop === "tooltip");
 
-test("the newest commit a remote has wears a ring, and the header counts the ones above it", () => {
+test("an empty dot means no remote has the commit, a filled one means it does", () => {
   const { part, cx } = panel();
   part.root = "/repo";
   part.commits = commits;
 
-  // Unknown: no remote to compare against, so nothing is claimed.
+  // Unknown: no fetched remote to compare against, so everything is filled.
   part.local = null;
   let found = walk(nodeOf, part.render(cx));
-  const plain = cellOf(found, "aaa111").children.length;
-  assert.ok(!ringed(cellOf(found, "aaa111")) && !ringed(cellOf(found, "bbb222")));
+  assert.ok(!hollow(found, "aaa111") && !hollow(found, "bbb222"), "nothing is claimed");
+  assert.ok(!titled(found, "aaa111") && !titled(found, "bbb222"));
   assert.ok(!found.some((entry) => entry.node.id === "scm-graph-unpushed"), "no count without a remote");
 
-  // Everything pushed: the ring is on the newest row, and there is nothing to count.
+  // Everything pushed: filled dots, including HEAD, and nothing to count.
   part.local = new Set();
-  assert.equal(part.pushedBoundary(), "aaa111");
   found = walk(nodeOf, part.render(cx));
-  assert.equal(cellOf(found, "aaa111").children.length, plain + 1, "the ring is one more child of the lane cell");
-  assert.ok(ringed(cellOf(found, "aaa111")) && !ringed(cellOf(found, "bbb222")));
+  assert.ok(!hollow(found, "aaa111") && !hollow(found, "bbb222"));
   assert.ok(!found.some((entry) => entry.node.id === "scm-graph-unpushed"), "nothing local, no count");
 
-  // Two local commits: the ring leaves, and the header says so.
+  // Two local commits: both dots empty, and the header says how many.
   part.local = new Set(commits.map((c) => c.hash));
-  assert.equal(part.pushedBoundary(), null);
   found = walk(nodeOf, part.render(cx));
-  assert.ok(!ringed(cellOf(found, "aaa111")) && !ringed(cellOf(found, "bbb222")));
+  assert.ok(hollow(found, "aaa111") && hollow(found, "bbb222"));
+  assert.ok(titled(found, "aaa111"), "an empty dot explains itself on hover");
+  assert.deepEqual(cellOf(found, "aaa111").calls.find(([prop]) => prop === "tooltip")[1], ["Not pushed to remote"]);
   const count = found.find((entry) => entry.node.id === "scm-graph-unpushed").node;
   assert.equal(count.children[0], "↑2");
   assert.ok(count.calls.some(([prop, args]) => prop === "tooltip" && args[0] === "2 not pushed"));
 
-  // The ring's own tooltip sits on the whole lane cell, where the pointer can find it.
+  // One of each: the empty dot is the local commit, not the newest row.
   part.local = new Set([commits[0].hash]);
-  assert.equal(part.pushedBoundary(), "bbb222");
   found = walk(nodeOf, part.render(cx));
-  assert.ok(ringed(cellOf(found, "bbb222")));
-  assert.deepEqual(cellOf(found, "bbb222").calls.find(([prop]) => prop === "tooltip")[1], ["Newest commit on a remote"]);
+  assert.ok(hollow(found, "aaa111") && !hollow(found, "bbb222"));
+  assert.ok(titled(found, "aaa111") && !titled(found, "bbb222"));
   assert.equal(found.find((entry) => entry.node.id === "scm-graph-unpushed").node.children[0], "↑1");
 });
 

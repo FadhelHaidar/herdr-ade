@@ -364,13 +364,6 @@ export class Scm {
     return { ...graph, local };
   }
 
-  // The newest shown commit any remote has: the one wearing the ring. `null`
-  // when none does, or when that is not known.
-  pushedBoundary() {
-    if (!this.local || !this.commits.length) return null;
-    return this.commits.find((c) => !this.local.has(c.hash))?.hash ?? null;
-  }
-
   // Shown commits no remote has, and whether local history runs past the window.
   localCount() {
     if (!this.local) return { count: 0, more: false };
@@ -717,7 +710,6 @@ export class Scm {
   }
 
   graphSection(th, colors = laneColors(th)) {
-    const boundary = this.pushedBoundary();
     const info = this.localCount();
     const shown = `${info.count}${info.more ? "+" : ""}`;
     // The count is only honest while the rows are: a collapsed section skips the
@@ -738,16 +730,18 @@ export class Scm {
       .child(header)
       .child(div().flex_none().h(this.graphHeight).min_h(0).relative()
         .child(v_flex().id("scm-graph").absolute().inset_0().overflow_y_scroll().py(2)
-          .children(this.commits.map((commit) => this.commitRow(commit, th, colors, commit.hash === boundary)))
+          .children(this.commits.map((commit) => this.commitRow(commit, th, colors, Boolean(this.local?.has(commit.hash)))))
           .when(!this.commits.length, (el) => el.child(this.emptyGraph(th))))
         .child(Scrollbar.vertical("scm-graph").absolute().inset_0()));
   }
 
-  commitRow(commit, th, colors = laneColors(th), boundary = false) {
+  // A filled dot is a commit a remote has, an empty one is a commit no remote
+  // has. Nothing known (no fetched remote) fills everything, so it claims none.
+  commitRow(commit, th, colors = laneColors(th), unpushed = false) {
     const head = commit.refs.find((ref) => ref.head) ?? null;
     const label = head ?? commit.refs.find((ref) => ref.kind !== "remote") ?? null;
     const cell = div().relative().flex_none().w(commit.cols * LANE_W + 4).h(GRAPH_ROW);
-    if (boundary) cell.tooltip(t("onRemote"));
+    if (unpushed) cell.tooltip(t("notPushed"));
     for (const line of commit.lines) {
       const color = colors[line.c % colors.length] + "80", x = 3 + line.c * LANE_W;
       if (line.top) cell.child(div().absolute().left(x).top(0).w(2).h(GRAPH_ROW / 2).bg(color));
@@ -759,16 +753,8 @@ export class Scm {
         .bg(colors[c % colors.length] + "80"));
     }
     const color = colors[commit.lane % colors.length];
-    // A ring outside the dot marks the newest commit a remote already has. 14 px
-    // leaves 2 px around the 8 px dot (12 px leaves 1 px, which blurs into the
-    // hollow HEAD dot when both land here) and stays 2 px clear of the lane
-    // lines 10 px either side. No fill: it would notch the line it sits on.
-    if (boundary) {
-      cell.child(div().absolute().left(3 + commit.lane * LANE_W - 6).top(GRAPH_ROW / 2 - 7)
-        .size(14).rounded(7).border_1().border_color(color));
-    }
     const dot = div().absolute().left(3 + commit.lane * LANE_W - 3).top(GRAPH_ROW / 2 - 4).size(8).rounded(4);
-    cell.child(head ? dot.bg(th.background).border_1().border_color(color) : dot.bg(color));
+    cell.child(unpushed ? dot.bg(th.background).border_1().border_color(color) : dot.bg(color));
     return h_flex().id(`scm-graph-${commit.short}`).h(GRAPH_ROW).flex_none().mx(4).px(4).gap(6).items_center().rounded(4).cursor_pointer()
       .hover((s) => s.bg(th.hover))
       .on_click(() => this.openCommit(commit))
