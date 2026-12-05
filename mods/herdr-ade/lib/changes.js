@@ -105,7 +105,7 @@ function itemsFromKnownStatus(knownStatus) {
     byPath.set(f.path, { x: prev?.x ?? " ", y: f.status, from: prev?.from ?? f.from });
   }
   const items = [];
-  for (const f of knownStatus.conflicts) items.push({ path: f.path, status: "U", fresh: false });
+  for (const f of knownStatus.conflicts) items.push({ path: f.path, status: "!", fresh: false });
   for (const [path, info] of byPath) {
     const renamed = info.x === "R" || info.y === "R";
     const s = renamed ? "R" : (info.x === "D" || info.y === "D") ? "D" : (info.x === "A" || info.y === "A") ? "A" : "M";
@@ -116,7 +116,8 @@ function itemsFromKnownStatus(knownStatus) {
   return { rawItems: items, hasTracked: byPath.size > 0 || knownStatus.conflicts.length > 0 };
 }
 
-// The working tree's changes: [{ path, from?, status: A|M|D|R|U, fresh, add, del, binary }].
+// The working tree's changes: [{ path, from?, status: A|M|D|R|U|!, fresh, add, del, binary }].
+// U is an untracked file, ! a merge conflict.
 export async function readChanges(root, on, limit = 1000, knownStatus = null) {
   const run = (args) => exec("git", [...READ, ...args], { cwd: root, on });
   let hasHead, limited = false, rawItems = [], hasTracked = false;
@@ -143,7 +144,7 @@ export async function readChanges(root, on, limit = 1000, knownStatus = null) {
       if (rawItems.length >= limit) continue;
       if (!fresh) hasTracked = true;
       const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
-      const s = conflict ? "U" : renamed ? "R" : xy.includes("D") ? "D" : fresh || xy.includes("A") ? "A" : "M";
+      const s = conflict ? "!" : renamed ? "R" : xy.includes("D") ? "D" : fresh || xy.includes("A") ? "A" : "M";
       rawItems.push({ path, ...(from ? { from } : {}), status: s, fresh });
     }
     limited = nonEmpty > limit;

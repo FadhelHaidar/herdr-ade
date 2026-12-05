@@ -34,8 +34,11 @@ export function button(id, t, label, onClick, { primary = false, disabled = fals
     .child(label);
 }
 
-// Git status square badges: added green, modified / renamed blue, deleted and conflicted red.
-export const badgeColor = (status, th) => (status === "A" ? th.ansi2 : status === "M" || status === "R" ? th.ansi4 : th.ansi1);
+// Git status square badges: added and untracked (U) green, modified / renamed
+// blue, conflicted yellow, deleted red — red is kept for deletions only.
+export const badgeColor = (status, th) => (status === "A" || status === "U" ? th.ansi2
+  : status === "M" || status === "R" ? th.ansi4
+    : status === "D" ? th.ansi1 : th.ansi3);
 
 export function badge(status, th) {
   const color = badgeColor(status, th);
