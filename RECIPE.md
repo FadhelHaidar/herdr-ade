@@ -20,7 +20,7 @@ column root (titlebar: none, background: canvas)
 │     │  └─ block panel-toggle (36 px) — shows or hides the right panel
 │     └─ row work-body (divider 1 px, hover: accent)
 │        ├─ column main-frame → block main
-│        └─ column panel (368 px, drags down to 220)
+│        └─ column panel (368 px fixed, min 220 in a narrow window)
 │           ├─ block drawer-header (42 px) → stack panel-body
 │           │  └─ blocks files | scm | search
 └─ row status-row (28 px)

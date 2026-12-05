@@ -47,7 +47,7 @@ It also moves a broken `keys.json` aside.
 |---|---|
 | Left sidebar (268 px) | Orca `better-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (note, live ports), worktree notes, and a footer with the agent count. |
 | Center workspace | Pill tab bar (`my-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`t3-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `my-pane` headers. Bottom status bar, 28 px (`my-status` and `live-ports`). |
-| Right panel (368 px, drags down to 220) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
+| Right panel (368 px, fixed; a narrow window squeezes it to 220) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 
 The Files tree works by right-click: a row gives New File, New Folder, Rename, Delete, copy path, open and reveal; the empty space below the tree gives New File and New Folder in the workspace root.
 
@@ -130,7 +130,7 @@ Each section shows Material file icons and `+add -del` stats.
   Worktree rows give stage and discard (press a second time to arm it).
   Conflict rows give neither.
   `Stage all` / `Unstage all` are in the group headers.
-  Squeeze the panel under 300 px and those row buttons wait for the pointer, so the name keeps the width.
+  A narrow window squeezes the panel under 300 px, and those row buttons then wait for the pointer, so the name keeps the width.
 - The commit box commits **only staged files**.
   No summary means no commit.
   An empty index causes an error, not a commit of all files.

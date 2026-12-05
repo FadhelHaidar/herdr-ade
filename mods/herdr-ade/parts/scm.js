@@ -639,8 +639,9 @@ export class Scm {
     });
   }
 
-  // The panel drags down to 220 px; the layout's own size is the only width a
-  // part can see, and it changes on every divider drag, so this is read fresh.
+  // The layout fixes the panel at 368 px, but a narrow window squeezes it to
+  // 220, and the layout's own size is the only width a part can see, so this is
+  // read fresh.
   narrow() {
     const px = find(layout(), "panel")?.size?.px;
     return Number.isFinite(px) && px < NARROW_ROW_PX;

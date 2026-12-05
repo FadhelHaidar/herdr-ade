@@ -182,6 +182,7 @@
                   },
                   "min": 220,
                   "max": 900,
+                  "resizable": false,
                   "background": "chrome",
                   "children": [
                     {

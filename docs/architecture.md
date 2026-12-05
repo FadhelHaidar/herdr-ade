@@ -128,7 +128,8 @@ body
    ├─ tabs-row (42 px) → tabs, actions 108 px, panel-toggle 36 px
    └─ work-body (divider 1 px, hover: accent)
       ├─ main-frame → main (flush pane: no padding, no radius, no border, border-coloured focus ring)
-      └─ panel (368 px, min 220, flush to the window edge) → drawer-header 42 px, stack panel-body { files, scm, search }
+      └─ panel (368 px, resizable: false; min 220 when a narrow window squeezes it, flush to the window edge)
+         → drawer-header 42 px, stack panel-body { files, scm, search }
 status-row (28 px) → status-commands, live-ports 64 px, status 120 px
 ade-host (0 px)    → part "host", always mounted
 ```
