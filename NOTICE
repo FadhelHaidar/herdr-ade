@@ -21,3 +21,6 @@ Included Orca shell mods (Apache-2.0):
   and Herdr Desktop's shipped mods (https://github.com/herdrdev/herdr-app).
 
 See mods/herdr-ade/NOTICE for attribution of the herdr-ade mod and file icons.
+
+Everything else here — the IDE mod, the script and the tests — is MIT
+(LICENSE, Copyright 2026 Fadhel Haidar).

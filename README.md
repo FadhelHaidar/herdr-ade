@@ -227,3 +227,11 @@ Data about build, test and ship operations is in [`docs/`](docs/index.md):
 | [`docs/remote-files.md`](docs/remote-files.md) | The one write path, size limits, image decoding |
 | [`docs/testing.md`](docs/testing.md) | Test suites, panel harness, live smoke checklist |
 | [`docs/release.md`](docs/release.md) | `sync.sh` app homes, `--dev` test, promotion of a dev build |
+
+## License
+
+MIT © 2026 Fadhel Haidar — see [`LICENSE`](LICENSE).
+That covers this repo's own code, layouts, themes and docs.
+Files derived from other projects keep their own terms:
+the Orca shell mods and the IDE parts taken from Herdr's shipped mods are Apache-2.0, the Lucide icons are ISC and the Material file icons are MIT.
+[`NOTICE`](NOTICE) and [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) name each upstream, with the full texts in [`licenses/`](licenses), [`mods/herdr-ade/LICENSE-Herdr.txt`](mods/herdr-ade/LICENSE-Herdr.txt) and beside the icons.
