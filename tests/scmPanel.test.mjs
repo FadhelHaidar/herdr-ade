@@ -695,3 +695,23 @@ test("Scm refresh() vs act() generation guard prevents stale overwrites and hidd
   assert.equal(part.needsRefreshOnShow, true);
   part.close();
 });
+
+test("the error strip scrolls under a cap and its clear button drops part.note", () => {
+  const { part, cx } = panel();
+  part.note = "Sync failed: hint: You have divergent branches";
+  const found = walk(nodeOf, part.render(cx));
+
+  const text = found.filter((entry) => entry.node.id === "scm-note");
+  assert.equal(text.length, 1, "one message block");
+  assert.ok(text[0].node.calls.some(([method]) => method === "overflow_y_scroll"), "long hints scroll");
+  assert.ok(text[0].node.calls.some(([method, args]) => method === "max_h" && args[0] === 120), "under the cap");
+
+  const button = found.filter((entry) => entry.node.id === "scm-note-clear");
+  assert.equal(button.length, 1, "one clear button");
+  button[0].node.onClick({}, cx);
+
+  assert.equal(part.note, null, "cleared");
+  const after = walk(nodeOf, part.render(cx)).filter((entry) => entry.node.id === "scm-note");
+  assert.equal(after.length, 0, "strip gone");
+  part.close();
+});

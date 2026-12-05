@@ -88,7 +88,7 @@ export const PARTS = { host: Host, diff: Diff, review: Review, editor: EditorPar
 |---|---|
 | `host` | 0 px command host: locale detection, closed-tab removal, global command dispatch |
 | `files` | Shows the file tree |
-| `scm` | Shows Source Control rows, commit graph, commit box, sync row |
+| `scm` | Shows Source Control rows, commit graph, commit box, sync row, and the dismissible action error strip |
 | `search` | Shows project search field and grouped hits |
 | `editor` | Shows a code/Markdown/SVG/image tab |
 | `diff` | Shows the reusable main-panel Diff tab (Unified/Split, History, review) |

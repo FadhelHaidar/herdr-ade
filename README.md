@@ -138,7 +138,7 @@ Each section shows Material file icons and `+add -del` stats.
   `Amend` changes the last commit; it does not add a new commit.
 - The sync row shows the upstream and `↓behind ↑ahead` with Fetch, Pull and Push.
   A diverged branch causes plain `git pull` to refuse (this is a Git rule).
-  The message shows below the box.
+  The message shows below the box with a × that clears it.
   Resolve it in a terminal.
 - `Discard` removes worktree changes only:
   it deletes an untracked file,

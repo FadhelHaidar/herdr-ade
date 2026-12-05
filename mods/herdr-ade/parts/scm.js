@@ -26,6 +26,8 @@ const pathsOf = (entry) => (entry.from ? [entry.from, entry.path] : [entry.path]
 
 // The graph rows: one 22 px line each, lanes drawn 10 px apart at the left.
 const LANE_W = 10, GRAPH_ROW = 22, GRAPH_MIN = 90, PAGE_MIN = 260, WATCH_DEBOUNCE_MS = 300;
+// A failed sync prints 20+ lines of git hints; the strip scrolls past this.
+const NOTE_MAX_H = 120;
 // Below this panel width a row's two-to-four action glyphs (20 px each, plus
 // gaps) and the dim folder path crowd out the file name, so the name keeps the
 // width and the actions wait for the row under the pointer.
@@ -767,6 +769,15 @@ export class Scm {
       .child(div().flex_none().max_w(88).truncate().text_size(10.5).text_color(th.dim).child(commit.author));
   }
 
+  // The action's error, at the foot of the panel. Git hints run to 20 lines, so
+  // the text scrolls under a cap and its clear button stays reachable.
+  noteRow(th) {
+    return h_flex().flex_none().gap(8).px(12).py(6).items_start().border_t(1).border_color(th.border)
+      .child(div().id("scm-note").flex_1().min_w(0).max_h(NOTE_MAX_H).overflow_y_scroll()
+        .text_size(11).text_color(th.ansi1).child(this.note))
+      .child(glyph("scm-note-clear", th, "x", t("clearMessage"), (_e, cx) => { this.note = null; cx.notify(); }));
+  }
+
   field(id, focused, child) {
     const th = theme();
     return div().id(id).w_full().px(10).rounded(6).border_1().border_color(focused ? th.accent : th.input).bg(th.background).cursor_text()
@@ -846,6 +857,6 @@ export class Scm {
       .when(this.limited, (el) => el.child(div().px(12).py(4).text_size(11).text_color(th.dim).child(t("changesLimited"))))
       .child(this.graphSection(th, colors))
       .child(commitBox)
-      .when(Boolean(this.note), (el) => el.child(div().px(12).py(6).text_size(11).text_color(th.ansi1).child(this.note)));
+      .when(Boolean(this.note), (el) => el.child(this.noteRow(th)));
   }
 }
