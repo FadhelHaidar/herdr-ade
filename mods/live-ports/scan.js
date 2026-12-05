@@ -5,10 +5,13 @@ export const SHARED_KEY = "live-ports";
 
 // Keyed by machine as well: pids and folders mean different things on different machines.
 const key = (on, x) => JSON.stringify([on, x]);
-const cwdsByMachine = new Map(); // machine -> Map<pid, cwd>
+const cwdsByMachine = new Map(); // machine -> Map<pid, { cwd, at }>
 const roots = new Map(); // [machine, folder] -> { value, at }
 const MAX_ROOTS = 200;
 const ROOT_TTL_MS = 5 * 60 * 1000;
+// A process can change folder after it starts listening (agents chdir into their project),
+// so a pid's cached cwd expires instead of lasting as long as the port stays open.
+const CWD_TTL_MS = 15 * 1000;
 const TOOL_BACKOFF_MS = 5 * 60 * 1000;
 const wsl = new Map(); // machine -> whether it is WSL (its localhost reaches Windows' localhost)
 const listenerTool = new Map(); // machine -> "lsof" | "ss" | { noneAt: number }
@@ -95,7 +98,11 @@ async function listeners(on) {
 
 async function loadCwds(on, pids) {
   const map = machineCwds(on);
-  const missing = pids.filter((p) => !map.has(p));
+  const now = Date.now();
+  const missing = pids.filter((p) => {
+    const hit = map.get(p);
+    return !hit || now - hit.at >= CWD_TTL_MS;
+  });
   if (!missing.length) return;
   const cached = listenerTool.get(on);
   let r = null;
@@ -115,9 +122,9 @@ async function loadCwds(on, pids) {
   let pid = null;
   for (const line of r.stdout.split(/\r?\n/)) {
     if (line[0] === "p") pid = Number(line.slice(1));
-    else if (line[0] === "n" && pid && line.length > 1) map.set(pid, line.slice(1));
+    else if (line[0] === "n" && pid && line.length > 1) map.set(pid, { cwd: line.slice(1), at: now });
   }
-  for (const p of missing) if (!map.has(p)) map.set(p, null);
+  for (const p of missing) if (!map.has(p)) map.set(p, { cwd: null, at: now });
 }
 
 async function gitRoot(on, folder) {
@@ -146,30 +153,35 @@ async function isWsl(on) {
 const inside = (path, root) => path === root || path.startsWith(`${root}/`);
 
 // Every space on machine `on` whose terminals sit in a git checkout, by checkout root.
+// A checkout belongs to the space that lives in it: the space's own place (its first terminal,
+// else the folder it was made in) outranks a folder another space only visits, and the checkout's
+// own root outranks a nested one. One stray terminal can't hand a whole project over.
 async function spaceRoots(on, spaceList, paneList) {
   const folderSet = new Set();
-  const spaceFolders = [];
+  const claims = [];
   for (const s of spaceList) {
     if ((s.machine ?? null) !== on) continue;
     const tabs = new Set((s.tabs ?? []).map((t) => t.id));
-    const folders = [...new Set([s.folder, ...paneList.filter((p) => tabs.has(p.tab)).map((p) => p.cwd)].filter(Boolean))];
+    const cwds = paneList.filter((p) => tabs.has(p.tab) && p.cwd).map((p) => p.cwd);
+    // Where the space itself sits: the same first terminal its branch line reads.
+    const home = cwds[0] ?? s.folder ?? null;
+    const folders = [...new Set([home, s.folder, ...cwds].filter(Boolean))];
     for (const f of folders) folderSet.add(f);
-    spaceFolders.push({ s, folders });
+    claims.push({ s, home, folders });
   }
-  const uniqueFolders = [...folderSet];
-  const resolved = new Map(await Promise.all(uniqueFolders.map(async (f) => [f, await gitRoot(on, f)])));
-  const out = [];
-  const seenRoots = new Set();
-  for (const { s, folders } of spaceFolders) {
+  const resolved = new Map(await Promise.all([...folderSet].map(async (f) => [f, await gitRoot(on, f)])));
+  const best = new Map(); // root -> the space with the strongest claim
+  for (const { s, home, folders } of claims) {
     for (const f of folders) {
       const root = resolved.get(f);
-      if (root && !seenRoots.has(root)) {
-        seenRoots.add(root);
-        out.push({ space: s.id, name: s.name, root });
-      }
+      if (!root) continue;
+      // 0: the checkout is the space's own place; 1: a folder of its own inside it; 2: a visit.
+      const rank = f !== home ? 2 : home === root ? 0 : 1;
+      const hit = best.get(root);
+      if (!hit || rank < hit.rank) best.set(root, { space: s.id, name: s.name, root, rank });
     }
   }
-  return out.sort((a, b) => b.root.length - a.root.length); // deepest checkout wins
+  return [...best.values()].sort((a, b) => b.root.length - a.root.length); // deepest checkout wins
 }
 
 async function scanMachine(on, spaceList, paneList, appOnWindows) {
@@ -187,7 +199,7 @@ async function scanMachine(on, spaceList, paneList, appOnWindows) {
 
   const reachable = on === null || (appOnWindows && wslHost);
   for (const l of found) {
-    const cwd = map.get(l.pid);
+    const cwd = map.get(l.pid)?.cwd ?? null;
     const owner = cwd && owners.find((o) => inside(cwd, o.root));
     const port = { port: l.port, pid: l.pid, name: l.name ?? `PID ${l.pid}`, address: `localhost:${l.port}`, machine: on, reachable };
     if (owner) (bySpace[owner.space] ??= []).push(port);
