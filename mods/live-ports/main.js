@@ -2,11 +2,11 @@
 // and, with props.view "popup", the list it opens.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar } from "gpui-base";
-import { spaces, panes, machines, agents, theme, run, props, exec, shared, setShared, settings, window, openOverlay, closeOverlay, nextCommand, checking } from "herdr";
+import { spaces, panes, machines, theme, run, props, exec, shared, setShared, settings, window, openOverlay, closeOverlay, nextCommand, checking } from "herdr";
 import { scanPorts, portUrl, SHARED_KEY } from "./scan.js";
 
 const SCAN_FAST_MS = 4000;
-const SCAN_IDLE_MS = 12000;
+const SCAN_IDLE_MS = 20000;
 // The open popup's overlay id, so the button closes it instead of opening a second copy.
 const OPEN_KEY = "live-ports.popup";
 // Fixed row heights let the bar place the popup exactly above its button.
@@ -31,27 +31,43 @@ export default class LivePorts extends View {
     this.popup = props()?.view === "popup" || Boolean(props()?.overlay);
     this.showExternal = false;
     this.lastJson = null;
+    this.scanTimer = null;
+    this.programScanTimer = null;
+    this.nonAgentSig = this.nonAgentProgramsSig();
     if (this.popup || checking()) return;
     // Forget a popup the last session left in shared state: its id may name another overlay by now.
     setShared(OPEN_KEY, null);
     this.scan(cx);
-    const step = (cx) => cx.timer.after(this.scanInterval(), (next) => {
-      const w = window();
-      if (w?.active && w?.visible !== false) this.scan(next);
-      step(next);
-    });
-    step(cx);
+    this.reschedule(cx);
     // "live-ports.open" in keys.json toggles the popup over the button.
     if (cx.spawn) cx.spawn(async (cx) => { for (;;) if ((await nextCommand()) === "open") this.toggle(cx); });
   }
 
+  reschedule(cx) {
+    this.scanTimer?.cancel?.();
+    this.scanTimer = null;
+    if (this.popup || checking()) return;
+    const step = (targetCx) => {
+      this.scanTimer = targetCx.timer.after(this.scanInterval(), (next) => {
+        this.scanTimer = null;
+        const w = window();
+        if (w?.active && w?.visible !== false) this.scan(next);
+        step(next);
+      });
+    };
+    step(cx);
+  }
+
+  nonAgentProgramsSig() {
+    return panes()
+      .filter((p) => p.terminal && p.program && !(p.program.shell || p.program.agent))
+      .map((p) => `${p.pane}:${p.program.key}:${p.status ?? ""}`)
+      .sort()
+      .join(",");
+  }
+
   scanInterval() {
-    if (shared(OPEN_KEY)?.id) return SCAN_FAST_MS;
-    if (agents().some((a) => a.status === "working")) return SCAN_FAST_MS;
-    if (panes().some((p) => p.terminal && (p.status === "working" || (p.program && !(p.program.shell || p.program.agent))))) {
-      return SCAN_FAST_MS;
-    }
-    return SCAN_IDLE_MS;
+    return shared(OPEN_KEY)?.id ? SCAN_FAST_MS : SCAN_IDLE_MS;
   }
 
   scan(cx) {
@@ -75,6 +91,18 @@ export default class LivePorts extends View {
   }
 
   render(cx) {
+    if (!this.popup && !checking()) {
+      const next = this.nonAgentProgramsSig();
+      if (next !== this.nonAgentSig) {
+        this.nonAgentSig = next;
+        this.programScanTimer?.cancel?.();
+        this.programScanTimer = cx.timer.after(1200, (nextCx) => {
+          this.programScanTimer = null;
+          const w = window();
+          if (w?.active !== false && w?.visible !== false) this.scan(nextCx);
+        });
+      }
+    }
     return this.popup ? this.renderPopup(cx) : this.renderButton(cx);
   }
 
@@ -119,11 +147,18 @@ export default class LivePorts extends View {
     const at = b ? { x: Math.max(8, b.x + b.width - SIZE.width * zoom), y: Math.max(8, b.y - height * zoom - 6) } : "pointer";
     const id = openOverlay({ mod: "live-ports", kind: "popup", at, props: { view: "popup", height }, width: SIZE.width, height });
     setShared(OPEN_KEY, { id });
-    if (cx) this.scan(cx);
+    if (cx) {
+      this.scan(cx);
+      this.reschedule(cx);
+    }
   }
 
   // The host closed the popup (Esc, a press beside it, a picked space): the button forgets it.
   close() {
+    this.scanTimer?.cancel?.();
+    this.scanTimer = null;
+    this.programScanTimer?.cancel?.();
+    this.programScanTimer = null;
     if (this.popup) setShared(OPEN_KEY, { closedAt: Date.now() });
   }
 

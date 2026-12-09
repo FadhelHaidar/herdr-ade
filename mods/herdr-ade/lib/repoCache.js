@@ -22,7 +22,7 @@ export const GRAPH_MS = 30_000;
 // Keep cache TTL slightly shorter than the poll interval and stamp at scan start,
 // so a poll tick never hits the cache from the previous tick due to git latency.
 const TTL_MARGIN_MS = 500;
-const MAX_CACHE_ENTRIES = 16;
+const MAX_CACHE_ENTRIES = 4;
 
 const cache = new Map();
 let lastWorking = false;

@@ -8,17 +8,34 @@ import { test } from "node:test";
 
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 
+let layoutTree = {};
 const calls = [], shared = {}, dispatch = [];
 const { PARTS, nodeOf } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/main.js", {
   run: (name, args) => { calls.push([name, args]); dispatch.push([name, args]); return null; },
   setShared: (key, value) => { shared[key] = value; dispatch.push(["shared", key, value]); return null; },
   shared: (key) => shared[key],
+  layout: () => layoutTree,
   readTextFile: async (path) => (path.endsWith(".svg") ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>' : "line1\nline2\nline3\n"),
 }));
 const { walk } = await import("./panelHarness.mjs");
 
-test("Host.command('search') shows the panel, selects the search tab, and hands over a nonce", () => {
+test("Host.command('search') shows the panel, handles consolidated and legacy layouts, and hands over a nonce", () => {
   assert.ok(PARTS.host.COMMANDS.includes("search"), "the host claims the search command");
+
+  // Consolidated layout: no panel-body stack in layout(), only layout.show + shared handoff.
+  layoutTree = { id: "root", children: [{ id: "panel", children: [{ id: "drawer" }] }] };
+  dispatch.length = 0;
+  new PARTS.host().command("search");
+  assert.equal(dispatch.length, 2, "show, then the shared handoff");
+  assert.deepEqual(dispatch[0], ["layout.show", { id: "panel" }]);
+  const [kind1, key1, payload1] = dispatch[1];
+  assert.equal(kind1, "shared");
+  assert.equal(key1, "herdr-ade.command");
+  assert.equal(payload1.name, "search");
+  assert.match(payload1.nonce, /^\d+:\d+$/, "the handoff carries a nonce so it runs once");
+
+  // Legacy stack layout: also issues layout.select before the shared handoff.
+  layoutTree = { id: "root", children: [{ id: "panel", children: [{ id: "panel-body", children: [{ id: "files" }, { id: "scm" }, { id: "search" }] }] }] };
   dispatch.length = 0;
   new PARTS.host().command("search");
   assert.equal(dispatch.length, 3, "show, select, then the shared handoff");
@@ -33,6 +50,7 @@ test("Host.command('search') shows the panel, selects the search tab, and hands 
   assert.equal(payload.name, "search");
   assert.match(payload.nonce, /^\d+:\d+$/, "the handoff carries a nonce so it runs once");
   assert.equal(shared["herdr-ade.command"], payload);
+  layoutTree = {};
 });
 
 test("every palette entry, keybinding, and layout part resolves cleanly", async () => {
@@ -43,8 +61,10 @@ test("every palette entry, keybinding, and layout part resolves cleanly", async 
 
   const shipped = new Set(["workspace-chrome"]);
   const modChecks = [];
+  let mountedModCount = 0;
   const walkLayout = (node) => {
     const modName = node?.content?.mod ?? node?.content?.pane?.header?.content?.mod;
+    if (node?.content?.mod) mountedModCount++;
     if (modName && !shipped.has(modName)) {
       modChecks.push(access(join(root, "mods", modName, "main.js")));
     }
@@ -56,6 +76,7 @@ test("every palette entry, keybinding, and layout part resolves cleanly", async 
   };
   walkLayout(layout);
   await Promise.all(modChecks);
+  assert.equal(mountedModCount, 6, "consolidated layout mounts exactly 6 mod blocks");
 
   const handled = new Set(Object.values(PARTS).flatMap((Part) => Part.COMMANDS ?? []));
 

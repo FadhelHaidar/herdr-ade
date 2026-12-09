@@ -15,7 +15,7 @@ export function place(space, all = panes()) {
   return all.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || space.folder || null;
 }
 
-const REPO_CACHE_MAX = 32;
+const REPO_CACHE_MAX = 16;
 const REPO_CACHE_TTL_MS = 60_000;
 const repoCache = new Map();
 const repoInflight = new Map();

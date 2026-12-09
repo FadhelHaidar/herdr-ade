@@ -183,7 +183,7 @@ function editorView(view) {
           openOverlay({ mod: "confirm", kind: "dialog", width: 400, height: 170, props: {
             title: `Delete ${view.action.name}?`,
             detail: "This removes the action and can't be undone.",
-            command: { name: `${MOD}.delete-action:${view.action.id}` },
+            command: { name: `my-tabs.delete-action:${view.action.id}` },
           } });
         }).child("Delete")))
       .child(div().flex_1())

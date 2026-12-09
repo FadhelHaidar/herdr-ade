@@ -5,7 +5,7 @@
 // space); row actions open the file in the editor, open the full diff dialog,
 // stage, unstage, and discard working-tree changes after a second click.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
 import { theme, settings, shared, layout, openOverlay, panes, watchFolder, checking } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
@@ -79,7 +79,8 @@ function chip(id, th, label, onClick, { primary = false, active = false, disable
 }
 
 export class Scm {
-  init(_props, cx) {
+  init(p, cx) {
+    this.visibilityCheck = p?.isVisible ?? null;
     this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
     this.hasHead = true; this.limited = false; this.sync = { upstream: null, ahead: 0, behind: 0 };
     this.stats = { add: 0, del: 0 };
@@ -101,19 +102,25 @@ export class Scm {
     this.makeInputs();
     if (this.isVisible()) this.refresh(cx);
     else this.needsRefreshOnShow = true;
-    poll(cx, (cx) => {
+    this.pollTask = poll(cx, (cx) => {
       if (!this.isVisible()) { this.needsRefreshOnShow = true; return; }
       this.refresh(cx);
     });
   }
 
   isVisible() {
+    if (this.visibilityCheck) return Boolean(this.visibilityCheck());
     const root = layout();
     const panel = find(root, "panel");
     if (!panel) return true;
     if (panel.hidden) return false;
     const stack = find(panel, "panel-body");
     return !stack?.active || stack.active === "scm";
+  }
+
+  onHide() {
+    this.stopWatch();
+    this.needsRefreshOnShow = true;
   }
 
   stopWatch() {
@@ -126,6 +133,8 @@ export class Scm {
   }
 
   close() {
+    this.pollTask?.cancel?.();
+    this.pollTask = null;
     this.stopWatch();
     this.summaryState?.release();
     this.bodyState?.release();
@@ -728,14 +737,24 @@ export class Scm {
           .tooltip(t("unpushedCount", { count: shown })).child(`↑${shown}`)))
       .child(glyph("scm-graph-history", th, "clock", t("history"), () => this.openHistory()));
     if (!this.graphOpen) return v_flex().flex_none().child(header);
+    const list = this.commits.length
+      ? v_virtual_list(
+          "scm-graph",
+          this.commits.length,
+          GRAPH_ROW,
+          (i) => this.commits[i].hash,
+          (range) => this.commits.slice(range.start, range.end).map((commit) => this.commitRow(commit, th, colors, Boolean(this.local?.has(commit.hash)))),
+        ).on_item_click((hash) => {
+          const c = this.commits.find((x) => x.hash === hash);
+          if (c) this.openCommit(c);
+        }).absolute().inset_0()
+      : div().id("scm-graph").absolute().inset_0().overflow_y_scroll().py(2).child(this.emptyGraph(th));
     return v_flex().flex_none().min_h(0)
       .child(this.divider(th))
       .child(header)
       .child(div().flex_none().h(this.graphHeight).min_h(0).relative()
-        .child(v_flex().id("scm-graph").absolute().inset_0().overflow_y_scroll().py(2)
-          .children(this.commits.map((commit) => this.commitRow(commit, th, colors, Boolean(this.local?.has(commit.hash)))))
-          .when(!this.commits.length, (el) => el.child(this.emptyGraph(th))))
-        .child(Scrollbar.vertical("scm-graph").absolute().inset_0()));
+        .child(list)
+        .when(this.commits.length > 0, (el) => el.child(Scrollbar.vertical("scm-graph").viewport_from_layout().absolute().inset_0())));
   }
 
   // A filled dot is a commit a remote has, an empty one is a commit no remote
@@ -760,7 +779,6 @@ export class Scm {
     cell.child(unpushed ? dot.bg(th.background).border_1().border_color(color) : dot.bg(color));
     return h_flex().id(`scm-graph-${commit.short}`).h(GRAPH_ROW).flex_none().mx(4).px(4).gap(6).items_center().rounded(4).cursor_pointer()
       .hover((s) => s.bg(th.hover))
-      .on_click(() => this.openCommit(commit))
       .child(cell)
       .child(div().flex_1().min_w(0).truncate().text_color(th.foreground).child(commit.subject))
       .when(Boolean(label), (el) => el.child(div().flex_none().max_w(96).truncate().h(15).px(5).flex().items_center().rounded(3).text_size(10)
@@ -787,8 +805,11 @@ export class Scm {
 
   render(cx) {
     if (!this.isVisible()) {
+      if (this.watchHandle) this.stopWatch();
       if (this.context === null || contextKey() !== this.context) this.needsRefreshOnShow = true;
-    } else if (this.context === null || contextKey() !== this.context) {
+      return div();
+    }
+    if (this.context === null || contextKey() !== this.context) {
       this.needsRefreshOnShow = false;
       this.refresh(cx);
     } else if (this.needsRefreshOnShow) {

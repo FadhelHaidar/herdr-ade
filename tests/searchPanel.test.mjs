@@ -4,7 +4,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const harness = await import("./panelHarness.mjs");
-const { Search, nodeOf } = await harness.loadPanel("../mods/herdr-ade/parts/search.js");
+const runCalls = [];
+const { Search, nodeOf } = await harness.loadPanel("../mods/herdr-ade/parts/search.js", {
+  spaces: () => [{ id: "s1", active: true, folder: "/repo", tabs: [] }],
+  run: (name, args) => { runCalls.push([name, args]); return null; },
+});
 const { context, walk } = harness;
 
 function panel() {
@@ -21,7 +25,8 @@ test("an empty query shows the field and nothing else", () => {
   assert.ok(!found.some((entry) => String(entry.node.id ?? "").startsWith("sf-")));
 });
 
-test("hits are drawn under a header per file", () => {
+test("hits are drawn in a virtual list under a header per file and dispatch clicks", () => {
+  runCalls.length = 0;
   const { part, cx } = panel();
   part.query = "needle";
   part.root = "/repo";
@@ -35,10 +40,16 @@ test("hits are drawn under a header per file", () => {
   const ids = found.map((entry) => entry.node.id).filter(Boolean);
   assert.deepEqual(ids.filter((id) => id.startsWith("sf-")), ["sf-src/a.ts", "sf-notes.md"]);
   assert.deepEqual(ids.filter((id) => id.startsWith("sh-")), ["sh-src/a.ts:0", "sh-src/a.ts:1", "sh-notes.md:0"]);
-  // The rows sit under the list, not loose in the panel.
+  // The rows sit under the virtualized list, not loose in the panel.
   const list = found.find((entry) => entry.node.id === "search-list");
+  assert.equal(list.node.tag, "v_virtual_list");
   const rows = found.filter((entry) => String(entry.node.id ?? "").startsWith("sh-"));
   assert.ok(rows.every((row) => row.depth > list.depth), rows.map((row) => row.depth).join(","));
+
+  const onItemClick = list.node.calls.find(([m]) => m === "on_item_click")?.[1]?.[0];
+  assert.equal(typeof onItemClick, "function");
+  onItemClick("sh-src/a.ts:1", cx);
+  assert.ok(runCalls.some(([cmd, args]) => cmd === "tab.new" && args.props?.path === "/repo/src/a.ts" && args.props?.line === 9));
 });
 
 test("a failed search says what went wrong", () => {

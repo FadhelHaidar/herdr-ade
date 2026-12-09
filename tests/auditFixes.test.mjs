@@ -171,8 +171,12 @@ test("Files, Review, Finder, Spaces, and ProjectSettings render native scroll + 
   const finder = new Finder();
   finder.init({}, cx);
   const finNodes = walk(finNode, finder.render(cx));
-  assert.ok(finNodes.some((x) => x.node.id === "finder-list" && x.node.calls.some(([m]) => m === "overflow_y_scroll")));
+  assert.ok(finNodes.some((x) => x.node.id === "finder-list" && (x.node.tag === "v_virtual_list" || x.node.calls.some(([m]) => m === "overflow_y_scroll"))));
   assert.ok(finNodes.some((x) => x.node.tag === "scrollbar" && x.node.id === "vertical:finder-list"));
+  finder.files = ["src/a.js"];
+  const finPopNodes = walk(finNode, finder.render(cx));
+  assert.ok(finPopNodes.some((x) => x.node.id === "finder-list" && x.node.tag === "v_virtual_list"));
+  assert.ok(finPopNodes.some((x) => x.node.tag === "scrollbar" && x.node.id === "vertical:finder-list"));
 
   const { Spaces, nodeOf: spNode } = await loadPanel("../mods/better-sidebar/views/spaces.js?scroll=1", {
     spaces: () => [{ id: "s1", name: "app", active: true, folder: "/repo", tabs: [] }],

@@ -114,11 +114,30 @@ previous = keys.read_bytes() if keys.exists() else None
 try:
     merged = read_keys(previous) if previous is not None else {}
     defaults = read_keys((root / "keys.json").read_bytes())
+    legacy_migrations = {
+        "layout:herdr-ade": {
+            "ctrl-shift-b": ("better-sidebar.toggle-panel", defaults["layout:herdr-ade"]["ctrl-shift-b"]),
+            "cmd-shift-b": ("better-sidebar.toggle-panel", defaults["layout:herdr-ade"]["cmd-shift-b"]),
+            "cmd-alt-]": ("better-sidebar.next-space", "my-tabs.next-space"),
+            "cmd-alt-[": ("better-sidebar.prev-space", "my-tabs.prev-space"),
+            "ctrl-alt-]": ("better-sidebar.next-space", "my-tabs.next-space"),
+            "ctrl-alt-[": ("better-sidebar.prev-space", "my-tabs.prev-space"),
+            "cmd-]": ("better-sidebar.next-agent", "my-tabs.next-agent"),
+            "cmd-[": ("better-sidebar.prev-agent", "my-tabs.prev-agent"),
+            "ctrl-]": ("better-sidebar.next-agent", "my-tabs.next-agent"),
+            "ctrl-[": ("better-sidebar.prev-agent", "my-tabs.prev-agent"),
+        }
+    }
     added = 0
+    migrated = 0
     for scope in ("layout:herdr-ade", "mod:herdr-ade"):
         bindings = merged.setdefault(scope, {})
         if not isinstance(bindings, dict):
             raise ValueError(f"{scope} must be an object")
+        for key, (old_cmd, new_cmd) in legacy_migrations.get(scope, {}).items():
+            if bindings.get(key) == old_cmd:
+                bindings[key] = new_cmd
+                migrated += 1
         for key, command in defaults[scope].items():
             if key not in bindings:
                 bindings[key] = command
@@ -128,7 +147,7 @@ except (UnicodeError, ValueError) as error:
 
 for source in assets:
     put(home / source.relative_to(root), source.read_bytes())
-if added:
+if added or migrated:
     if (keys.read_bytes() if keys.exists() else None) != previous:
         parser.error("keys.json changed during sync; rerun to merge the new bindings")
     if previous is not None:
@@ -138,7 +157,10 @@ if added:
             f.write(previous)
         print(f"Keys backup: {backup}")
     put(keys, (json.dumps(merged, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-print(f"Herdr ADE synced to {home} ({added} new bindings)")
+if migrated:
+    print(f"Herdr ADE synced to {home} ({added} new bindings, {migrated} migrated)")
+else:
+    print(f"Herdr ADE synced to {home} ({added} new bindings)")
 if args.launch:
     # A second app home is a second window; the core's spaces are shared, so the
     # point is a separate layout, keys and mod build to try things in.

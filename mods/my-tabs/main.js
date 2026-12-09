@@ -1,6 +1,9 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand, checking } from "herdr";
+import { renderActionsControl, deleteAction } from "./actions.js";
+import { renderPanelToggle, togglePanel } from "./panel-toggle.js";
+import { stepSpace, stepAgent } from "./space-nav.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -81,14 +84,22 @@ export default class Tabs extends View {
     this.pressed = null; // dragged tab id
     this.pressToken = null;
     this.pressReleaseTask = null;
+    this.hot = null;
+    this.actionPress = null;
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}") ?? {}; } catch { this.panels = {}; }
-    // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w (layout:orca-* keys) and my-menu's tab Close.
-    // Only the keys send no id, so only they ask first; menu and button clicks close at once.
+    // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w (layout:orca-* keys) and my-menu's tab Close,
+    // plus bar actions/navigation commands hosted in this always-mounted top bar.
     if (cx.spawn && !checking()) cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
         if (c === "close-tab" || c.startsWith("close-tab:")) closeTab(c.slice("close-tab:".length), cx, c === "close-tab");
         else if (c === "close-pane" || c.startsWith("close-pane:")) closePane(c.slice("close-pane:".length), cx, c === "close-pane");
+        else if (c.startsWith("delete-action:")) deleteAction(c.slice("delete-action:".length));
+        else if (c === "toggle-panel") togglePanel(layout());
+        else if (c === "next-space") stepSpace(1);
+        else if (c === "prev-space") stepSpace(-1);
+        else if (c === "next-agent") stepAgent(1);
+        else if (c === "prev-agent") stepAgent(-1);
       }
     });
   }
@@ -188,8 +199,8 @@ export default class Tabs extends View {
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const enabled = (shared("workspace.panels") ?? ["files", "scm", "search"]).filter(id => body?.children?.some(c => c.id === id));
-    this.syncPanel(space, panel, body, enabled, allSpaces);
-    return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+    if (enabled.length) this.syncPanel(space, panel, body, enabled, allSpaces);
+    return h_flex().size_full().min_w(0).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_window_mouse_up("left", (_e, cx) => {
         if (this.pressed == null) return;
         const token = this.pressToken;
@@ -204,6 +215,9 @@ export default class Tabs extends View {
         .tooltip("Show sidebar")))
       .child(div().flex_1().min_w(0).h_full().relative()
         .child(h_flex().id("tab-scroll").absolute().inset_0().items_center().gap(3).overflow_x_scroll().children(shown.map(item))))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })));
+      .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })))
+      .child(div().w(7).flex_none())
+      .child(h_flex().flex_none().pr(8).items_center().child(renderActionsControl(this, t, stop)))
+      .child(renderPanelToggle(root, t, w, stop));
   }
 }

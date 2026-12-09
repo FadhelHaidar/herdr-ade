@@ -23,6 +23,7 @@ import {
   focused,
   checking,
   settings,
+  props,
 } from "herdr";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
 import { findRepoIcon, pickedIcon, iconOnDisk } from "../git/project-icons.js";
@@ -32,7 +33,8 @@ import { TEXT, RADIUS, Icon, IconButton, Badge, cardSurface } from "./ui.js";
 import { HOVER_KEY } from "./card.js";
 import { noteOf, openNote } from "./notes.js";
 import { SpaceAgents, inlineAgents, setInlineAgents } from "./space-agents.js";
-import { ORDER_KEY } from "./space-nav.js";
+import { Footer } from "./footer.js";
+import { ORDER_KEY, stepSpace, stepAgent } from "./space-nav.js";
 import { readGroups, groupTint, isFolded, setFold, toggleFold, fileUnder, newGroupWith, openNameDialog, openProjectPicker, openGroupMenu } from "./groups.js";
 
 const CARD_DELAY_MS = 450;
@@ -151,9 +153,16 @@ export class Spaces {
     this.worktreeCount = {};
     this.worktreeIds = {}; // repo key -> its worktree spaces' ids
     this.agents = new SpaceAgents();
+    this.footer = new Footer();
+    this.footer.init(_props, cx);
+    this.withFooter = props()?.withFooter !== false;
     this.scroll = ScrollHandle.new();
     this.owners = [];
     this.lastAgentOrder = null;
+    this.lastCheckAt = 0;
+    this.bornTimer = null;
+    this.checkTimer = null;
+    this.machinesTimer = null;
     // Spaces whose agents are folded away (a repo's row folds through reposFolded).
     this.agentsFolded = new Set();
     try {
@@ -169,24 +178,44 @@ export class Spaces {
     }
     // "better-sidebar.new-group" in keys.json asks for a new folder's name.
     if (cx.spawn && !checking()) cx.spawn(async () => {
-      for (;;) if ((await nextCommand()) === "new-group") openNameDialog(null, this.focusedMachine());
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "new-group") openNameDialog(null, this.focusedMachine());
+        else if (c === "toggle-panel") {
+          const panel = findNode(layout(), "panel");
+          if (panel) run("layout.toggle", { id: panel.id });
+        } else if (c === "next-space") stepSpace(1);
+        else if (c === "prev-space") stepSpace(-1);
+        else if (c === "next-agent") stepAgent(1);
+        else if (c === "prev-agent") stepAgent(-1);
+      }
     });
     this.revealed = spaces().find((w) => w.active)?.id ?? null;
     if (!checking()) {
       this.refreshMachines(cx);
-      cx.timer.every(15000, (cx) => {
+      this.machinesTimer = cx.timer.every(30_000, (cx) => {
         const w = window();
         if (w?.active !== false && w?.visible !== false) this.refreshMachines(cx);
       });
       // `git rev-parse` reads refs only, on another machine a process there:
       // only when its answer could have changed (see `due`).
-      cx.timer.every(500, (cx) => {
-        if (window()?.visible !== false) this.checkNew(cx);
+      this.checkTimer = cx.timer.every(3000, (cx) => {
+        const w = window();
+        if (w?.visible === false) return;
+        const now = Date.now();
+        if (w?.active === false && now - this.lastCheckAt < 15_000) return;
+        this.checkNew(cx);
       });
     }
   }
 
   close() {
+    this.checkTimer?.cancel?.();
+    this.checkTimer = null;
+    this.machinesTimer?.cancel?.();
+    this.machinesTimer = null;
+    this.bornTimer?.cancel?.();
+    this.bornTimer = null;
     this.dragReleaseTask?.cancel?.();
     this.dragReleaseTask = null;
     for (const timer of this.watchDebounce.values()) timer?.cancel?.();
@@ -194,6 +223,7 @@ export class Spaces {
     for (const handle of this.watches.values()) handle?.cancel?.();
     this.watches.clear();
     this.watching.clear();
+    this.footer?.close?.();
     this.scroll?.release?.();
   }
 
@@ -219,6 +249,7 @@ export class Spaces {
 
   checkNew(cx) {
     const now = Date.now();
+    this.lastCheckAt = now;
     const sp = spaces();
     const ps = panes();
     const machineList = machines();
@@ -237,7 +268,14 @@ export class Spaces {
     this.pruneCheckoutCaches(sp, ps, machineList);
     if (due.size) this.refreshGit(due, cx);
     this.askIcons(now, cx);
-    if (sp.some((s) => !this.shown.has(s.id))) cx.notify();
+    if (sp.some((s) => !this.shown.has(s.id))) {
+      this.bornTimer?.cancel?.();
+      this.bornTimer = cx.timer.after(500, (nextCx) => {
+        this.bornTimer = null;
+        if (window()?.visible !== false) this.checkNew(nextCx);
+      });
+      cx.notify();
+    }
   }
 
   pruneCheckoutCaches(spaceList, paneList, machineList = machines()) {
@@ -1729,6 +1767,7 @@ export class Spaces {
               .children(rows),
           )
           .child(Scrollbar.vertical("spaces-list").absolute().inset_0()),
-      );
+      )
+      .when(this.withFooter, (el) => el.child(div().h(69).flex_none().w_full().child(this.footer.render(this.agents.view))));
   }
 }

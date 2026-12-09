@@ -7,7 +7,7 @@ export const SHARED_KEY = "live-ports";
 const key = (on, x) => JSON.stringify([on, x]);
 const cwdsByMachine = new Map(); // machine -> Map<pid, { cwd, at }>
 const roots = new Map(); // [machine, folder] -> { value, at }
-const MAX_ROOTS = 200;
+const MAX_ROOTS = 64;
 const ROOT_TTL_MS = 5 * 60 * 1000;
 // A process can change folder after it starts listening (agents chdir into their project),
 // so a pid's cached cwd expires instead of lasting as long as the port stays open.

@@ -28,6 +28,7 @@ const IMG_BG_KEY = "herdr-ade.imgBg";
 const SVG_MODE_KEY = "herdr-ade.svgMode";
 const AUTOSAVE_MS = 800;
 const RECOVERY_MS = 1500;
+export const HIBERNATE_MS = 5 * 60_000;
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
 const mermaidThemeSig = (th) => [th.background, th.raised, th.border, th.foreground, th.muted, th.dim, th.accent, th.ansi1, th.ansi2, th.ansi3, th.ansi4, th.ansi5, th.ansi6].join(",");
@@ -144,8 +145,12 @@ export class EditorPart {
     this.find = null; this.inputs = {}; this.autoSaveTask = null;
     this.pendingJump = jumpPosition(p.line, p.column); this.jumpNonce = null; this.jumpScheduled = false;
     this.lastPolledAt = Date.now();
+    this.hiddenSince = null;
+    this.hibernated = false;
+    this.hibernatedCursor = null;
+    this.wakeTask = null;
     this.wasShown = this.isShown();
-    this.recovery = `${normalizedAppHome()}/${IMAGE_CACHE}/recovery/${this.recoveryKey}.txt`; this.recovered = null;
+    this.recovery = `${normalizedAppHome()}/${IMAGE_CACHE}/recovery/${this.recoveryKey}.txt`; this.recoveredHash = null;
     activeEditors.add(this);
     cx.spawn(async (cx) => { await this.load(cx); });
     this.pollTask = poll(cx, (cx) => this.poll(cx));
@@ -388,8 +393,9 @@ export class EditorPart {
   keepRecovery() {
     if (this.readonly || !this.state) return;
     const text = this.dirty ? this.state.value() : null;
-    if (text === this.recovered) return;
-    this.recovered = text;
+    const sig = text === null ? null : `${text.length}:${hash(text)}`;
+    if (sig === this.recoveredHash) return;
+    this.recoveredHash = sig;
     if (text === null) fs.unlink(this.recovery).catch(() => {});
     else fs.mkdir(`${normalizedAppHome()}/${IMAGE_CACHE}/recovery`, { recursive: true }).then(() => fs.writeFile(this.recovery, text)).catch(() => {});
   }
@@ -397,7 +403,7 @@ export class EditorPart {
   markSaved(text) {
     this.saved = text; this.dirty = false; this.banner = null;
     setDirty(this.path, this.on, false);
-    this.recovered = null; fs.unlink(this.recovery).catch(() => {});
+    this.recoveredHash = null; fs.unlink(this.recovery).catch(() => {});
   }
 
   save(cx, then) {
@@ -440,13 +446,65 @@ export class EditorPart {
     return tab ? Boolean(tab.active) : true;
   }
 
+  hibernate() {
+    if (this.hibernated || this.dirty || this.saving || this.banner) return;
+    this.hibernatedCursor = this.state?.selected_range?.() ?? null;
+    this.state?.release?.();
+    this.state = null;
+    for (const k of Object.keys(this.inputs ?? {})) {
+      this.inputs[k]?.release?.();
+      delete this.inputs[k];
+    }
+    this.find = null;
+    this.saved = null;
+    this.recoveredHash = null;
+    this.lastSplitText = null;
+    this.lastSplitSegments = null;
+    this.mermaidEntries?.clear?.();
+    this.svgPreviewTask?.cancel?.(); this.svgPreviewTask = null;
+    this.mermaidPreviewTask?.cancel?.(); this.mermaidPreviewTask = null;
+    this.recoveryTask?.cancel?.(); this.recoveryTask = null;
+    this.autoSaveTask?.cancel?.(); this.autoSaveTask = null;
+    if (this.image?.rel) {
+      fs.unlink(`${normalizedAppHome()}/${this.image.rel}`).catch(() => {});
+      this.image = null;
+    }
+    this.hibernated = true;
+    this.kind = "loading";
+  }
+
+  wake(cx) {
+    this.wakeTask = null;
+    if (this.closed || !this.hibernated) return;
+    this.hibernated = false;
+    cx.spawn(async (cx) => {
+      await this.load(cx);
+      if (!this.closed && this.state && this.hibernatedCursor) {
+        const len = this.state.value().length;
+        const start = Math.min(this.hibernatedCursor.start ?? 0, len);
+        const end = Math.min(this.hibernatedCursor.end ?? start, len);
+        this.state.set_selected_range({ start, end });
+        this.hibernatedCursor = null;
+        cx.notify();
+      }
+    });
+  }
+
   // Changed on disk: take it when nothing's unsaved, else ask. Nothing to check
   // while the window is away or the tab is in the background.
   poll(cx) {
-    if (this.closed || !this.state || this.polling || this.saving || paused()) return;
+    if (this.closed || this.polling || this.saving || paused()) return;
     const shown = this.isShown();
     this.wasShown = shown;
-    if (!shown) return;
+    if (!shown) {
+      this.hiddenSince ??= Date.now();
+      if (!this.dirty && !this.banner && !this.hibernated && (this.state || this.image) && Date.now() - this.hiddenSince >= HIBERNATE_MS) {
+        this.hibernate();
+      }
+      return;
+    }
+    this.hiddenSince = null;
+    if (!this.state) return;
     this.polling = true;
     this.lastPolledAt = Date.now();
     cx.spawn(async (cx) => {
@@ -505,6 +563,10 @@ export class EditorPart {
 
   closeFind(cx) {
     this.find = null;
+    for (const k of Object.keys(this.inputs ?? {})) {
+      this.inputs[k]?.release?.();
+      delete this.inputs[k];
+    }
     this.state?.focus();
     cx.notify();
   }
@@ -621,6 +683,8 @@ export class EditorPart {
     this.svgPreviewTask?.cancel();
     this.mermaidPreviewTask?.cancel();
     this.recoveryTask?.cancel();
+    this.wakeTask?.cancel?.();
+    this.wakeTask = null;
     if (this.dirty && this.state && !this.readonly) {
       await fs.mkdir(`${normalizedAppHome()}/${IMAGE_CACHE}/recovery`, { recursive: true }).catch(() => {});
       await fs.writeFile(this.recovery, this.state.value()).catch(() => {});
@@ -628,6 +692,13 @@ export class EditorPart {
     if (this.image?.rel) await fs.unlink(`${normalizedAppHome()}/${this.image.rel}`).catch(() => {});
     this.state?.release?.();
     this.state = null;
+    this.saved = null;
+    this.recoveredHash = null;
+    this.lastSplitText = null;
+    this.lastSplitSegments = null;
+    this.mermaidEntries?.clear?.();
+    this.mermaidShowCode?.clear?.();
+    this.find = null;
     for (const input of Object.values(this.inputs ?? {})) input?.release?.();
     this.inputs = {};
   }
@@ -838,7 +909,18 @@ export class EditorPart {
     this.handleRequest(cx);
     this.takeJump(cx);
     const shown = this.isShown();
-    if (shown && !this.wasShown && this.state && !this.polling && !this.closed && !paused() && Date.now() - this.lastPolledAt >= 2000) {
+    if (!shown) {
+      this.hiddenSince ??= Date.now();
+      this.wasShown = false;
+      return div();
+    }
+    this.hiddenSince = null;
+    if (this.hibernated) {
+      this.wasShown = true;
+      this.wakeTask ??= cx.timer.after(0, (nextCx) => this.wake(nextCx));
+      return div().id(`editor-${this.id}`).size_full().bg(th.background);
+    }
+    if (!this.wasShown && this.state && !this.polling && !this.closed && !paused() && Date.now() - this.lastPolledAt >= 2000) {
       this.poll(cx);
     }
     this.wasShown = shown;
@@ -850,6 +932,10 @@ export class EditorPart {
       .on_click((_e, cx) => {
         this.mode = mode;
         localStorage.setItem(this.kind === "svg" ? SVG_MODE_KEY : "mdMode", mode);
+        if (mode === "edit") {
+          this.lastSplitText = null;
+          this.lastSplitSegments = null;
+        }
         if (this.kind === "svg" && mode !== "edit" && this.state) {
           cx.spawn(async (cx) => { try { await this.writeSvgCache(this.state.value()); cx.notify(); } catch {} });
         } else if ((this.kind === "mermaid" || this.kind === "markdown") && mode !== "edit" && this.state) {

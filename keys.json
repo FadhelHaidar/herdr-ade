@@ -9,8 +9,18 @@
         "id": "sidebar"
       }
     },
-    "ctrl-shift-b": "better-sidebar.toggle-panel",
-    "cmd-shift-b": "better-sidebar.toggle-panel",
+    "ctrl-shift-b": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "panel"
+      }
+    },
+    "cmd-shift-b": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "panel"
+      }
+    },
     "ctrl-shift-g": {
       "command": "layout.toggle",
       "args": {
@@ -23,14 +33,14 @@
         "id": "panel"
       }
     },
-    "cmd-alt-]": "better-sidebar.next-space",
-    "cmd-alt-[": "better-sidebar.prev-space",
-    "ctrl-alt-]": "better-sidebar.next-space",
-    "ctrl-alt-[": "better-sidebar.prev-space",
-    "cmd-]": "better-sidebar.next-agent",
-    "cmd-[": "better-sidebar.prev-agent",
-    "ctrl-]": "better-sidebar.next-agent",
-    "ctrl-[": "better-sidebar.prev-agent",
+    "cmd-alt-]": "my-tabs.next-space",
+    "cmd-alt-[": "my-tabs.prev-space",
+    "ctrl-alt-]": "my-tabs.next-space",
+    "ctrl-alt-[": "my-tabs.prev-space",
+    "cmd-]": "my-tabs.next-agent",
+    "cmd-[": "my-tabs.prev-agent",
+    "ctrl-]": "my-tabs.next-agent",
+    "ctrl-[": "my-tabs.prev-agent",
     "cmd-w": "my-tabs.close-tab",
     "cmd-shift-w": "my-tabs.close-pane",
     "cmd-n": "mod.open:new-worktree",

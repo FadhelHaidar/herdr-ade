@@ -173,7 +173,10 @@ test("the graph section lists commits with their lanes, refs and a way into Hist
   const cell = children(nodeOf, merged.node)[0];
   assert.ok(cell.children.length >= 5, `merged row draws lines, a join and a dot (${cell.children.length})`);
 
-  found.find((entry) => entry.node.id === "scm-graph-bbb222").node.onClick({}, cx);
+  const graphList = found.find((entry) => entry.node.id === "scm-graph").node;
+  const onItemClick = graphList.calls.find(([m]) => m === "on_item_click")?.[1]?.[0];
+  assert.equal(typeof onItemClick, "function", "virtualized scm-graph wires on_item_click");
+  onItemClick("bbb222", cx);
   assert.equal(runCalls[0][0], "tab.new");
   assert.equal(runCalls[0][1].props.commit, "bbb222");
   assert.equal(runCalls[0][1].props.tab, "history");
@@ -693,6 +696,7 @@ test("Scm refresh() vs act() generation guard prevents stale overwrites and hidd
   await flush();
   assert.equal(statusCalls, beforeCalls, "hidden Scm.render() skips refresh on context switch");
   assert.equal(part.needsRefreshOnShow, true);
+  layoutTree = {};
   part.close();
 });
 

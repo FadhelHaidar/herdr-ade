@@ -23,8 +23,8 @@ function location() {
   return { cwd: (pane ? pane.cwd : f?.cwd) || place(space), on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
-const PER_FOLDER = 500, TOTAL = 5000, MAX_SAVED_CONTEXTS = 32, WATCH_DEBOUNCE_MS = 300;
-const LISTING_TTL_MS = 60_000, MAX_LISTING_ROOTS = 16, DRAG_PX = 4;
+const PER_FOLDER = 500, TOTAL = 5000, MAX_SAVED_CONTEXTS = 16, WATCH_DEBOUNCE_MS = 300;
+const LISTING_TTL_MS = 60_000, MAX_LISTING_ROOTS = 2, DRAG_PX = 4;
 const normPath = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 
 // A cheap, order-independent fingerprint of a set or a path->mark map. Two
@@ -123,7 +123,8 @@ export class Files {
     if (name === "deleteSelected" && this.isVisible() && !this.loading && this.root) this.openDeleteDialog();
   }
 
-  init(_props, cx) {
+  init(p, cx) {
+    this.visibilityCheck = p?.isVisible ?? null;
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.capped = new Set(); this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set();
     this.entryRev = 0; this.entrySigs = new Map(); this.markSig = "0:0:0"; this.dirtySig = "0:0:0"; this.ignoredSig = "0:0:0"; this.untrackedSig = "0:0:0"; this.shown = null; this.untrackedDirs = new Set(); this.listingCache = new Map();
@@ -137,19 +138,25 @@ export class Files {
     // watchFolder reloads only the folders its changed paths reach. Without a
     // live watch (WSL and SSH spaces) the timer is the only trigger, so it runs
     // the full pass the old poll did.
-    poll(cx, (cx) => {
+    this.pollTask = poll(cx, (cx) => {
       if (!this.isVisible()) { this.needsRefreshOnShow = true; return; }
       this.refresh(cx, this.watchHandle ? rootScope() : allScope());
     });
   }
 
   isVisible() {
+    if (this.visibilityCheck) return Boolean(this.visibilityCheck());
     const root = layout();
     const panel = find(root, "panel");
     if (!panel) return true;
     if (panel.hidden) return false;
     const stack = find(panel, "panel-body");
     return !stack?.active || stack.active === "files";
+  }
+
+  onHide() {
+    this.stopWatch();
+    this.needsRefreshOnShow = true;
   }
 
   stopWatch() {
@@ -162,6 +169,8 @@ export class Files {
   }
 
   close() {
+    this.pollTask?.cancel?.();
+    this.pollTask = null;
     this.stopWatch();
     this.h?.release?.();
   }
@@ -709,9 +718,19 @@ export class Files {
   }
 
   render(cx) {
+    const asked = shared("herdr-ade.filesRefresh");
     if (!this.isVisible()) {
+      if (this.watchHandle) this.stopWatch();
       if (!this.context || key() !== this.context?.key) this.needsRefreshOnShow = true;
-    } else if (!this.context || key() !== this.context?.key) {
+      if (asked && asked !== this.asked) {
+        this.asked = asked;
+        if (this.context?.gitTop) invalidate(this.context.gitTop, this.on);
+        else if (this.root) invalidate(this.root, this.on);
+        this.needsRefreshOnShow = true;
+      }
+      return div();
+    }
+    if (!this.context || key() !== this.context?.key) {
       this.needsRefreshOnShow = false;
       this.refresh(cx);
     } else if (this.needsRefreshOnShow) {
@@ -721,7 +740,6 @@ export class Files {
       this.detectExternalChanges(cx);
     }
     // File operations (menu, dialogs) ask for a refresh through shared state.
-    const asked = shared("herdr-ade.filesRefresh");
     if (asked && asked !== this.asked) { this.asked = asked; this.invalidateAndRefresh(cx); }
     const th = theme(), dark = Boolean(settings().dark);
     shared("herdr-ade.locale");

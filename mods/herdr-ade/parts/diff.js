@@ -4,17 +4,18 @@
 // lines, comment, collect them, copy them for an agent.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
-import { props, theme, settings, shared, setShared, openOverlay, closeOverlay } from "herdr";
+import { props, theme, settings, shared, setShared, openOverlay, closeOverlay, spaces } from "herdr";
 import { t } from "../lib/i18n.js";
 import { git, here } from "../lib/git.js";
 import { fileDiff, commitFileDiff, unifiedRows, splitRows, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
 import { fileDiff as scmFileDiff, commitPicked } from "../lib/scm.js";
-import { openFile as openEditorFile, adoptDiffTab } from "../lib/editor.js";
-import { readChangesCached, invalidate } from "../lib/repoCache.js";
+import { openFile as openEditorFile, adoptDiffTab, diffTabs } from "../lib/editor.js";
+import { readChangesCached, invalidate, paused } from "../lib/repoCache.js";
 import { isImage, imageVersions, imageSize, fit } from "../lib/images.js";
 import { icon, badge, checkbox } from "../lib/ui.js";
 
 const ROW = 20;
+export const DIFF_HIBERNATE_MS = 2 * 60_000;
 let diffSeq = 0;
 
 export function reviewList(root) {
@@ -49,23 +50,21 @@ export class Diff {
     this.file = null; this.rows = []; this.split = []; this.maxRowWidth = 400; this.note = null; this.images = null; this.sel = null;
     this.ahead = { count: 0, upstream: null };
     this.hadSummary = false;
-    this.summary = InputState.new({ placeholder: t("summaryPlaceholder") });
-    this.summary.on("change", (_e, cx) => {
-      const has = Boolean(this.summary.value().trim());
-      if (has !== this.hadSummary) { this.hadSummary = has; cx.notify(); }
-    });
-    this.summary.on("submit", (_e, cx) => this.doCommit(cx));
-    this.body = TextareaState.new({ placeholder: t("descriptionPlaceholder"), rows: 3 });
-    this.comment = InputState.new({ placeholder: t("commentPlaceholder") });
-    this.comment.on("submit", (_e, cx) => this.addComment(cx));
+    this.summary = null;
+    this.body = null;
+    this.comment = null;
+    if (this.mode !== "tab") this.ensureCommitInputs();
     // Shift-click extends a selection; virtual list clicks carry no modifiers,
     // so the view keeps the keyboard and follows Shift itself.
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.shift = false;
+    this.hibernated = false;
+    this.hiddenSince = null;
+    this.wakeTask = null;
     // A re-target arrives while render() runs, and the host drops any task
     // started from there, so this loop, started in init, applies it instead.
-    this.targetTask = cx.timer.every(80, (cx) => this.applyTarget(cx));
+    this.targetTask = this.mode === "tab" ? cx.timer.every(150, (cx) => this.tickTab(cx)) : null;
     if (this.mode === "tab" && this.space) adoptDiffTab(cx, { space: this.space, root: p.root ?? null, on: this.on });
     const knownBranch = (this.space == null || current.space?.id === this.space) ? current.branch : null;
     cx.spawn(async (cx) => {
@@ -92,12 +91,87 @@ export class Diff {
     });
   }
 
+  ensureCommitInputs() {
+    if (this.summary && this.body) return;
+    this.summary = InputState.new({ placeholder: t("summaryPlaceholder") });
+    this.summary.on("change", (_e, cx) => {
+      const has = Boolean(this.summary.value().trim());
+      if (has !== this.hadSummary) { this.hadSummary = has; cx.notify(); }
+    });
+    this.summary.on("submit", (_e, cx) => this.doCommit(cx));
+    this.body = TextareaState.new({ placeholder: t("descriptionPlaceholder"), rows: 3 });
+  }
+
+  ensureCommentInput() {
+    if (this.comment) return;
+    this.comment = InputState.new({ placeholder: t("commentPlaceholder") });
+    this.comment.on("submit", (_e, cx) => this.addComment(cx));
+  }
+
+  ownTab() {
+    const hit = Object.entries(diffTabs()).find(([, d]) =>
+      (this.space == null || (d.space ?? null) === this.space) &&
+      (this.root == null || d.root === this.root) &&
+      (d.on ?? null) === (this.on ?? null));
+    return hit?.[0] ?? null;
+  }
+
+  isShown() {
+    if (this.mode !== "tab") return true;
+    const allSpaces = spaces();
+    if (!allSpaces.length) return true;
+    const sp = this.space != null ? allSpaces.find((s) => s.id === this.space) : allSpaces.find((s) => s.active);
+    if (sp && !sp.active) return false;
+    const mine = this.ownTab();
+    if (!mine) return true;
+    const tab = (sp?.tabs ?? []).find((t) => t.id === mine) ?? allSpaces.flatMap((s) => s.tabs ?? []).find((t) => t.id === mine);
+    return tab ? Boolean(tab.active) : true;
+  }
+
+  tickTab(cx) {
+    this.applyTarget(cx);
+    if (paused()) return;
+    if (!this.isShown()) {
+      this.hiddenSince ??= Date.now();
+      if (!this.hibernated && !this.busy && Date.now() - this.hiddenSince >= DIFF_HIBERNATE_MS) {
+        this.hibernate();
+      }
+    } else {
+      this.hiddenSince = null;
+    }
+  }
+
+  hibernate() {
+    if (this.hibernated || this.busy || this.mode !== "tab") return;
+    if (this.file?.path && !this.askedFile) this.askedFile = this.file.path;
+    if (this.commit?.hash && !this.pendingCommit) this.pendingCommit = this.commit.hash;
+    this.commit = null;
+    this.showFile(null);
+    this.files = [];
+    this.commits = [];
+    this.commitFiles = [];
+    if (this.comment && !this.comment.value().trim()) {
+      this.comment.release?.();
+      this.comment = null;
+    }
+    this.hibernated = true;
+  }
+
+  wake(cx) {
+    this.wakeTask = null;
+    if (!this.hibernated) return;
+    this.hibernated = false;
+    if (this.root) cx.spawn(async (cx) => { await this.reload(cx); });
+  }
+
   close() {
-    this.summary?.release?.();
-    this.body?.release?.();
-    this.comment?.release?.();
-    this.handle?.release?.();
-    this.targetTask?.cancel?.();
+    this.summary?.release?.(); this.summary = null;
+    this.body?.release?.(); this.body = null;
+    this.comment?.release?.(); this.comment = null;
+    this.handle?.release?.(); this.handle = null;
+    this.targetTask?.cancel?.(); this.targetTask = null;
+    this.wakeTask?.cancel?.(); this.wakeTask = null;
+    this.rows = []; this.split = []; this.files = []; this.commits = []; this.commitFiles = [];
   }
 
   applyTarget(cx) {
@@ -218,7 +292,7 @@ export class Diff {
       this.images = images.before || images.after ? images : null;
       if (d.lines) {
         this.rows = unifiedRows(d.lines).map((r, idx) => ({ ...r, idx }));
-        this.split = splitRows(this.rows);
+        this.split = this.view === "split" ? splitRows(this.rows) : [];
         // A tab reads no numstat (its list is hidden): count what the diff shows.
         if (!commit && this.mode === "tab") {
           f.add = this.rows.filter((r) => r.kind === "+").length;
@@ -253,6 +327,11 @@ export class Diff {
 
   setView(view) {
     this.view = view; localStorage.setItem("view", view); this.sel = null;
+    if (view === "split") {
+      if (this.rows.length && !this.split.length) this.split = splitRows(this.rows);
+    } else {
+      this.split = [];
+    }
   }
 
   // Git changes from the dialog, then a reload; errors show in the footer.
@@ -272,6 +351,7 @@ export class Diff {
   }
 
   doCommit(cx) {
+    if (!this.summary || !this.body) return;
     const summary = this.summary.value().trim(), picked = this.files.filter((f) => !this.excluded.has(f.path));
     if (!summary || !picked.length) return;
     const body = this.body.value().trim(), unticked = this.files.filter((f) => this.excluded.has(f.path));
@@ -304,8 +384,9 @@ export class Diff {
     // click starts over.
     const single = this.sel && this.sel.a === this.sel.b;
     this.sel = this.sel && (this.shift || (single && row.idx !== this.sel.a)) ? { a: this.sel.a, b: row.idx } : { a: row.idx, b: row.idx };
+    this.ensureCommentInput();
     cx.notify();
-    cx.spawn(async () => { this.comment.focus(); });
+    cx.spawn(async () => { this.comment?.focus(); });
   }
 
   selected() {
@@ -322,7 +403,7 @@ export class Diff {
   }
 
   addComment(cx) {
-    const text = this.comment.value().trim(), rows = this.selected();
+    const text = this.comment?.value().trim() ?? "", rows = this.selected();
     if (!text || !rows.length || !this.file) return;
     const list = reviewList(this.root);
     setReviewList(this.root, [...list, { file: this.file.path, range: this.rangeLabel(rows), code: rows.map((r) => `${r.kind === " " ? " " : r.kind}${r.text}`).join("\n"), body: text }]);
@@ -382,7 +463,7 @@ export class Diff {
             .child(v_virtual_list(unifiedId, this.rows.length, ROW, (i) => `u:${i}`, (range) => this.rows.slice(range.start, range.end).map((r) => this.lineRow(r, th, inSel(r)))).on_item_click((key, cx) => this.selectKey(key, cx)).size_full())))
         .when(this.view !== "split", (x) => x.child(Scrollbar.horizontal(xId).absolute().inset_0()))
         .child(Scrollbar.vertical(this.view === "split" ? splitId : unifiedId).viewport_from_layout().absolute().inset_0())))
-      .when(selectedRows.length > 0, (el) => el.child(h_flex().flex_none().p(10).gap(8).items_center().border_t(1).border_color(th.border).bg(th.raised)
+      .when(selectedRows.length > 0 && Boolean(this.comment), (el) => el.child(h_flex().flex_none().p(10).gap(8).items_center().border_t(1).border_color(th.border).bg(th.raised)
         .child(icon("message", 14).text_color(th.muted))
         .child(v_flex().flex_none().max_w(260)
           .child(div().truncate().text_size(12).text_color(th.muted).child(`${this.file.path.split("/").pop()}:${this.rangeLabel(selectedRows)}`))
@@ -421,7 +502,7 @@ export class Diff {
   changesList(th) {
     const picked = this.files.filter((f) => !this.excluded.has(f.path)).length;
     const all = picked === this.files.length ? true : picked === 0 ? false : "some";
-    const ok = Boolean(this.summary.value().trim() && picked && !this.busy);
+    const ok = Boolean(this.summary?.value().trim() && picked && !this.busy);
     const field = (child) => div().w_full().px(10).rounded(6).border_1().border_color(th.input).bg(th.background).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(child);
     const filesId = `dlg-files-${this.uid}`;
     return v_flex().size_full().min_h(0)
@@ -434,8 +515,8 @@ export class Diff {
         .child(Scrollbar.vertical(filesId).absolute().inset_0()))
       .child(v_flex().flex_none().p(10).gap(6).border_t(1).border_color(th.border)
         .child(div().text_size(11).font_semibold().text_color(th.dim).child(t("commitSection").toUpperCase()))
-        .child(field(Input.new(this.summary).h(30).text_size(12).text_color(th.foreground)))
-        .child(field(Textarea.new(this.body).py(6).text_size(12).text_color(th.foreground)))
+        .when(Boolean(this.summary), (el) => el.child(field(Input.new(this.summary).h(30).text_size(12).text_color(th.foreground))))
+        .when(Boolean(this.body), (el) => el.child(field(Textarea.new(this.body).py(6).text_size(12).text_color(th.foreground))))
         .child(h_flex().gap(8).items_center()
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(this.files.length ? t("includedCount", { included: picked, total: this.files.length }) : ""))
           .when(this.ahead.count > 0, (el) => el.child(div().id("dlg-push").h(30).px(12).flex().items_center().gap(5).rounded(6).border_1().border_color(th.input).cursor_pointer()
@@ -458,18 +539,39 @@ export class Diff {
           .child(Scrollbar.vertical(cfId).absolute().inset_0()));
     }
     const commitsId = `dlg-commits-${this.uid}`;
+    if (!this.commits.length) {
+      return div().size_full().min_h(0).relative()
+        .child(div().id(commitsId).absolute().inset_0().py(4)
+          .child(div().p(10).text_size(12).text_color(th.dim).child(t("noCommits"))));
+    }
     return div().size_full().min_h(0).relative()
-      .child(v_flex().id(commitsId).absolute().inset_0().py(4).overflow_y_scroll()
-        .children(this.commits.map((c) => v_flex().id(`c-${this.uid}-${c.hash}`).mx(4).px(8).py(6).gap(2).rounded(4).cursor_pointer().hover((s) => s.bg(th.hover))
-          .on_click((_e, cx) => this.pickCommit(c, cx))
-          .child(div().truncate().text_color(th.foreground).child(c.subject))
-          .child(h_flex().gap(6).text_size(11).text_color(th.dim).child(div().font_family("JetBrains Mono").child(c.short)).child(div().truncate().child(`${c.author} · ${c.when}`)))))
-        .when(!this.commits.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(t("noCommits")))))
-      .child(Scrollbar.vertical(commitsId).absolute().inset_0());
+      .child(v_virtual_list(
+        commitsId,
+        this.commits.length,
+        46,
+        (i) => this.commits[i].hash,
+        (range) => this.commits.slice(range.start, range.end).map((c) =>
+          v_flex().id(`c-${this.uid}-${c.hash}`).h(46).mx(4).px(8).py(6).gap(2).rounded(4).cursor_pointer().hover((s) => s.bg(th.hover))
+            .child(div().truncate().text_color(th.foreground).child(c.subject))
+            .child(h_flex().gap(6).text_size(11).text_color(th.dim).child(div().font_family("JetBrains Mono").child(c.short)).child(div().truncate().child(`${c.author} · ${c.when}`)))),
+      ).on_item_click((hash, cx) => {
+        const c = this.commits.find((x) => x.hash === hash);
+        if (c) this.pickCommit(c, cx);
+      }).absolute().inset_0())
+      .child(Scrollbar.vertical(commitsId).viewport_from_layout().absolute().inset_0());
   }
 
   render(cx) {
     const th = theme();
+    if (this.mode === "tab" && !this.isShown()) {
+      this.hiddenSince ??= Date.now();
+      return div();
+    }
+    this.hiddenSince = null;
+    if (this.hibernated) {
+      this.wakeTask ??= cx.timer.after(0, (nextCx) => this.wake(nextCx));
+      return div().id(`diff-dialog-${this.uid}`).size_full().bg(th.background);
+    }
     shared("herdr-ade.locale"); shared("herdr-ade.review");
     const inTab = this.mode === "tab";
     const showList = !inTab || this.tab === "history";

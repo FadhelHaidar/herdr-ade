@@ -12,8 +12,10 @@ const MODES = [
 ];
 
 export class DrawerTabs {
-  init() {
+  init(p = {}) {
     this.fallback = "scm";
+    this.getActive = p?.activeTab ?? null;
+    this.onSelect = p?.onSelect ?? null;
   }
 
   // The panel squeezes to 220 px in the layout; below ~250 there is no room for
@@ -24,11 +26,16 @@ export class DrawerTabs {
   }
 
   active() {
+    if (this.getActive) return this.getActive();
     return find(layout(), "panel-body")?.active ?? this.fallback;
   }
 
-  select(child) {
+  select(child, cx) {
     this.fallback = child;
+    if (this.onSelect) {
+      this.onSelect(child, cx);
+      return;
+    }
     run("layout.show", { id: "panel" });
     run("layout.select", { stack: "panel-body", child });
   }
@@ -44,7 +51,7 @@ export class DrawerTabs {
           .border_b(2).border_color(on ? th.foreground : "#00000000")
           .text_color(on ? th.foreground : th.dim)
           .hover((s) => s.text_color(th.foreground))
-          .on_click((_e, cx) => { this.select(id); cx.notify(); })
+          .on_click((_e, cx) => { this.select(id, cx); cx.notify(); })
           .child(icon(glyph, 12).flex_none())
           .when(!narrow, (el) => el.child(div().truncate().text_size(11.5).child(t(label))))
           .tooltip(t(label));

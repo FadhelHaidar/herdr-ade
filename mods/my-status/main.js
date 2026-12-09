@@ -1,9 +1,23 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, theme, run, window, keys, props } from "herdr";
+import { spaces, theme, run, window, keys, props, nextCommand, checking } from "herdr";
+import { PortsController } from "./ports.js";
 
 export default class WorkspaceStatus extends View {
-  init() {}
+  init(_props, cx) {
+    this.part = props()?.part ?? null;
+    if (!this.part) {
+      this.ports = new PortsController();
+      this.ports.init(cx);
+      if (cx.spawn && !checking()) cx.spawn(async (cx) => {
+        for (;;) if ((await nextCommand()) === "open-ports") this.ports.toggle(cx);
+      });
+    }
+  }
+
+  close() {
+    this.ports?.close?.();
+  }
 
   // The palette key as actually bound, not a hardcoded one; without a
   // binding the hint stays useful ("commands") instead of lying.
@@ -27,19 +41,31 @@ export default class WorkspaceStatus extends View {
     return this.cachedHint;
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const space = spaces().find(s => s.active);
     const label = (icon, text) => h_flex().min_w(0).gap(6).items_center()
       .child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none())
       .child(div().min_w(0).truncate().child(text));
-    // part "machine": the machine only (right end); "commands": branch and palette hint
-    const part = props()?.part;
-    return h_flex().size_full().min_w(0).px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
-      .when(part !== "commands", el => el.child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer")))
-      .when(part !== "machine", el => el
+    // part "machine": the machine only (right end); "commands": branch and palette hint;
+    // null/omitted: full consolidated status bar (commands + live-ports button + machine).
+    const part = this.part ?? props()?.part;
+    if (part === "commands" || part === "machine") {
+      return h_flex().size_full().min_w(0).px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+        .when(part !== "commands", el => el.child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer")))
+        .when(part !== "machine", el => el
+          .child(div().flex_1())
+          .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
+          .child(div().id("palette").flex_none().cursor_pointer().text_color(t.dim).on_click(() => run("app.palette")).child(this.hint())));
+    }
+    this.ports?.syncPrograms(cx);
+    return h_flex().size_full().min_w(0).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+      .child(h_flex().flex_1().min_w(0).h_full().px(14).gap(16).items_center()
         .child(div().flex_1())
         .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
-        .child(div().id("palette").flex_none().cursor_pointer().text_color(t.dim).on_click(() => run("app.palette")).child(this.hint())));
+        .child(div().id("palette").flex_none().cursor_pointer().text_color(t.dim).on_click(() => run("app.palette")).child(this.hint())))
+      .when(Boolean(this.ports), el => el.child(this.ports.renderButton(t)))
+      .child(h_flex().w(120).flex_none().h_full().px(14).gap(16).items_center()
+        .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer")));
   }
 }

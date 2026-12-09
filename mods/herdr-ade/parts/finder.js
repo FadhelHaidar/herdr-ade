@@ -2,7 +2,7 @@
 // checkout's files (tracked and untracked, not ignored), fuzzy-ranked; Enter
 // opens one in its own tab.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { props, theme, settings, exec, closeOverlay } from "herdr";
 import { t } from "../lib/i18n.js";
 import { READ, repoOf } from "../lib/git.js";
@@ -12,7 +12,7 @@ import { localWindows, powershell } from "../lib/powershell.js";
 import { icon } from "../lib/ui.js";
 
 const LIMIT = 200;
-const FILE_CACHE_MAX = 8;
+const FILE_CACHE_MAX = 2;
 const FILE_CACHE_TTL_MS = 30_000;
 const fileCache = new Map();
 
@@ -74,7 +74,7 @@ export class Finder {
       this.root = hit.root;
       this.files = hit.files;
     }
-    this.scroll = ScrollHandle.new();
+    this.scroll = VirtualListScrollHandle.new();
     this.input = InputState.new({ placeholder: t("findPlaceholder") });
     this.input.on("change", (_e, cx) => { this.at = 0; cx.notify(); });
     this.input.on("submit", (_e, cx) => this.pick(this.shown()[this.at], cx));
@@ -160,24 +160,32 @@ export class Finder {
     const th = theme(), dark = Boolean(settings().dark);
     if (this.busy) return div();
     const rows = this.shown();
+    const list = rows.length
+      ? v_virtual_list(
+          "finder-list",
+          rows.length,
+          30,
+          (i) => rows[i],
+          (range) => rows.slice(range.start, range.end).map((f, offset) => {
+            const i = range.start + offset;
+            const at = f.lastIndexOf("/"), name = f.slice(at + 1), dir = at > 0 ? f.slice(0, at) : "";
+            return h_flex().id(`fd-${i}`).h(30).flex_none().px(8).gap(8).items_center().rounded(5).cursor_pointer()
+              .bg(i === this.at ? th.selected : th.popover).hover((s) => s.bg(th.hover))
+              .child(image(fileIcon(f, false, false, dark)).size(15).flex_none())
+              .child(div().flex_none().max_w(260).truncate().child(name))
+              .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(th.dim).child(dir));
+          }),
+        ).track_scroll(this.scroll).on_item_click((file, cx) => this.pick(file, cx)).absolute().inset_0()
+      : div().id("finder-list").absolute().inset_0().overflow_y_scroll().p(6)
+          .when(this.files === null, (el) => el.child(div().p(10).text_color(th.dim).child("…")))
+          .when(this.files !== null && !rows.length, (el) => el.child(div().p(10).text_color(th.dim).child(this.error ?? t("noMatches"))));
     return v_flex().id("finder").size_full().min_h(0).bg(th.popover).text_color(th.foreground).text_size(13)
       .on_key_down((e, cx) => this.key(e, cx))
       .child(h_flex().h(44).flex_none().px(14).gap(8).items_center().border_b(1).border_color(th.border)
         .child(icon("search", 15).text_color(th.dim))
         .child(div().flex_1().child(Input.new(this.input).h(32).text_size(14).text_color(th.foreground))))
       .child(div().flex_1().min_w(0).min_h(0).relative()
-        .child(v_flex().id("finder-list").absolute().inset_0().p(6).gap(1).overflow_y_scroll().track_scroll(this.scroll)
-          .children(rows.map((f, i) => {
-            const at = f.lastIndexOf("/"), name = f.slice(at + 1), dir = at > 0 ? f.slice(0, at) : "";
-            return h_flex().id(`fd-${i}`).h(30).flex_none().px(8).gap(8).items_center().rounded(5).cursor_pointer()
-              .bg(i === this.at ? th.selected : th.popover).hover((s) => s.bg(th.hover))
-              .on_click((_e, cx) => this.pick(f, cx))
-              .child(image(fileIcon(f, false, false, dark)).size(15).flex_none())
-              .child(div().flex_none().max_w(260).truncate().child(name))
-              .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(th.dim).child(dir));
-          }))
-          .when(this.files === null, (el) => el.child(div().p(10).text_color(th.dim).child("…")))
-          .when(this.files !== null && !rows.length, (el) => el.child(div().p(10).text_color(th.dim).child(this.error ?? t("noMatches")))))
-        .child(Scrollbar.vertical("finder-list").absolute().inset_0()));
+        .child(list)
+        .child(Scrollbar.vertical("finder-list").viewport_from_layout().absolute().inset_0()));
   }
 }

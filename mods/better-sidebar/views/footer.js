@@ -10,7 +10,7 @@ import { kidStatus } from "./agents.js";
 export class Footer {
   init() {}
 
-  render() {
+  render(sharedAgentView = null) {
     const t = theme();
     const collapsed = (findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
     const row = (id, icon, label, dim, action) => h_flex().id(id).h(28).px(8).gap(9).items_center().rounded(8)
@@ -21,13 +21,13 @@ export class Footer {
       .child(h_flex().items_center()
         .child(row("settings", "settings", "Settings", false, () => run("app.settings")).flex_1().min_w(0)
           .when(Boolean(updates().app.ready), (el) => el.child(div().size(6).rounded_full().bg(t.accent))))
-        .when(inlineAgents() && !collapsed, (el) => el.child(this.summary(t))))
+        .when(inlineAgents() && !collapsed, (el) => el.child(this.summary(t, sharedAgentView))))
       .child(row("machine", "plus", "Add machine", true, () => run("mod.open", { name: "machine-add" })));
   }
 
   // "6 agents · 3 need you" while agents show in spaces; the orange part goes to the first.
-  summary(t) {
-    const view = readAgents();
+  summary(t, sharedAgentView = null) {
+    const view = sharedAgentView ?? readAgents();
     const { count, blocked } = tally(view, allSpaceIds());
     if (!count) return div();
     return h_flex().flex_none().gap(4).items_center().pr(4).text_size(11.5).text_color(t.dim)

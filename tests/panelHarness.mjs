@@ -39,10 +39,25 @@ export const h_flex = () => div();
 export const Input = { new: () => div() };
 export const Textarea = { new: () => div() };
 export const Popover = { new: () => div() };
-export const HoverCard = { new: () => div() };
+export const HoverCard = { new: (id) => {
+  const el = div();
+  el.__node.tag = "hover_card";
+  if (id !== undefined) el.__node.id = id;
+  const p = new Proxy({}, {
+    get(_t, prop) {
+      if (prop === "then") return undefined;
+      if (prop === "__node") return el.__node;
+      if (prop === "trigger" || prop === "content") return (child) => { if (child) el.__node.children.push(child); el.__node.calls.push([String(prop), [child]]); return p; };
+      const fn = el[prop];
+      return (...args) => { fn(...args); return p; };
+    },
+  });
+  return p;
+} };
 const scrollbar = (kind, id) => { const el = div(); el.__node.tag = "scrollbar"; el.__node.id = kind + ":" + id; return el; };
 export const Scrollbar = { new: (id) => scrollbar("both", id), vertical: (id) => scrollbar("vertical", id), horizontal: (id) => scrollbar("horizontal", id) };
 export const ScrollHandle = { new: () => ({ scroll_to: () => null, scroll_to_item: () => null, offset: () => 0, release() {} }) };
+export const VirtualListScrollHandle = { new: () => ({ scroll_to_item: () => null, scroll_to_bottom: () => null, offset: () => 0, release() {} }) };
 export const EditorState = { new: (options = {}) => {
   let text = options.value ?? "", sel = { start: 0, end: 0 };
   return {
@@ -54,7 +69,18 @@ export const EditorState = { new: (options = {}) => {
     focus() {}, blur() {}, set_soft_wrap() {}, release() {},
   };
 } };
-export const v_virtual_list = () => div();
+export const v_virtual_list = (id, itemCount, _sizes, getKey, render) => {
+  const el = div();
+  el.__node.tag = "v_virtual_list";
+  el.__node.id = id;
+  el.__node.itemCount = itemCount;
+  el.__node.getKey = getKey;
+  if (typeof render === "function" && itemCount > 0) {
+    const items = render({ start: 0, end: itemCount }, { notify() { throw new Error("cx.notify() is not allowed inside v_virtual_list"); } }) ?? [];
+    for (const item of items) el.__node.children.push(item);
+  }
+  return el;
+};
 export const Editor = { new: () => div() };
 export const TextView = { markdown: () => div() };
 export const InputState = { new: (options) => state(options) };
@@ -105,6 +131,7 @@ export const checking = call("checking", () => false);
 export const notify = call("notify", () => "toast");
 export const keys = call("keys", () => ({}));
 export const machines = call("machines", () => []);
+export const updates = call("updates", () => ({ app: { ready: null }, notes: [], core: { version: null } }));
 export const nextCommand = call("nextCommand", () => new Promise(() => {}));
 export const localStorage = { getItem: () => null, setItem: () => null, removeItem: () => null };
 `;

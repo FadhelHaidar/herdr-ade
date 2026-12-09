@@ -4,29 +4,34 @@ Two halves make one window:
 the **Orca shell** (13 mods adapted from `VladTemp27/herdr-orca`) draws the frame,
 and the single **`herdr-ade`** mod fills it with the IDE (right panel, editor, diffs, finder, file menus, link handler, command host).
 
-## The Shell: 13 Orca Mods
+## The Shell: Orca & Consolidated Chrome
 
-Only six of the thirteen mods are drawn by the layout.
-The remaining mods are never mounted as a layout block.
-`layouts/herdr-ade.json` names one of them, `my-menu`, only as its `terminal_menu`.
-A different mod opens them as an overlay or a popup.
-Thus an edit to one of them shows nothing until you open it.
+Only **6** mod blocks are mounted at rest by `layouts/herdr-ade.json` (down from 14), keeping QuickJS VM overhead near plain Herdr while preserving every feature:
+- `brand` → stock `workspace-chrome`
+- `spaces` → `better-sidebar` (space list + inline agents + embedded footer)
+- `tabs` → `my-tabs` (pill tab bar + compact Actions control + right-panel toggle & OS window controls)
+- `drawer` → `herdr-ade` (`part: "drawer"`, combining `drawerTabs` and lazy-mounted active `files`/`scm`/`search`)
+- `status` → `my-status` (branch/palette commands + compact live-ports button/scanner + machine status)
+- `ade-host` → `herdr-ade` (`part: "host"`, 0 px global command host)
 
-**Drawn by the layout** (`better-sidebar` shows three times, once per `props.view`):
+All popups, context menus, and dialogs (`my-menu`, `my-new-menu`, `my-worktree`, `new-project`, `new-worktree`, `open-vscode`, `project-settings`, `t3-actions` menu/editor, `live-ports` popup, and `better-sidebar` hover card/groups/note) stay separate and open only on demand.
+Thus an edit to an on-demand mod shows nothing until you open it.
+
+**Drawn by the layout:**
 
 | Mod | Block | Function |
 |---|---|---|
-| `better-sidebar` | `spaces`, `sidebar-footer`, `panel-toggle` | Shows machines, folders, projects, worktrees, inline agents under their space, hover cards, notes, footer, and the right-panel toggle in the tab row |
-| `my-tabs` | `tabs` | Shows pill tab bar, window controls, dirty dots, unsaved-close confirmation, worktree-space close, and a sidebar toggle while the sidebar is hidden |
+| `better-sidebar` | `spaces` | Shows machines, folders, projects, worktrees, inline agents under their space, embedded footer, hover cards, and notes |
+| `my-tabs` | `tabs` | Shows pill tab bar, window controls, dirty dots, unsaved-close confirmation, worktree-space close, compact run-actions button, right-panel toggle, and a sidebar toggle while the sidebar is hidden |
 | `my-pane` | pane `header` | Shows pane frames and headers: program icon, agent name, header actions |
-| `t3-actions` | `actions` (108 px) | Shows run button and its menu |
-| `my-status` | `status-commands`, `status` | Shows status bar: focused folder, branch, palette hint |
-| `live-ports` | `live-ports` (64 px) | Shows port button and the popup list it opens |
+| `my-status` | `status` | Shows status bar: focused folder, branch, palette hint, and compact live-ports button |
 
-**Opened on demand, never in the layout:**
+**Opened on demand, never mounted in the layout:**
 
 | Mod | Opened By | As |
 |---|---|---|
+| `t3-actions` | Actions button in `my-tabs` | popup menu & action editor dialog |
+| `live-ports` | Ports button in `my-status` | popup port list |
 | `my-menu` | `better-sidebar` space context menu | popup |
 | `my-new-menu` | the `+` in `my-tabs` | popup |
 | `my-worktree` | `my-menu`, and `my-tabs` when it closes a linked worktree space | dialog |
@@ -81,7 +86,7 @@ The layout selects one part with `props.part`.
 export const PARTS = { host: Host, diff: Diff, review: Review, editor: EditorPart,
                        fileMenu: FileMenu, filePrompt: FilePrompt, fileDelete: FileDelete,
                        unsaved: Unsaved, finder: Finder, files: Files, scm: Scm,
-                       search: Search, drawerTabs: DrawerTabs }
+                       search: Search, drawerTabs: DrawerTabs, drawer: Drawer }
 ```
 
 | Part | Function |
@@ -95,6 +100,7 @@ export const PARTS = { host: Host, diff: Diff, review: Review, editor: EditorPar
 | `review` | Shows the diff-and-comment dialog, sends notes with `hc send` |
 | `finder` | Shows quick file finder |
 | `fileMenu`, `filePrompt`, `fileDelete`, `unsaved` | Show file CRUD menus and the unsaved-close prompt |
+| `drawer` | Combines `drawerTabs` and lazy-mounted active `files` / `scm` / `search` in one VM |
 | `drawerTabs` | Shows the right panel mode bar |
 
 `link.js` is the terminal `Ctrl+Click` handler (`kind: "file"`, pattern `.+`, from `mod.json`).
@@ -123,14 +129,14 @@ Libraries (`lib/`) that are not a UI:
 
 ```
 body
-├─ sidebar (268 px, divider 1 px, hover: accent) → brand 46 px, spaces, agents, footer 69 px
+├─ sidebar (268 px, divider 1 px, hover: accent) → brand 46 px, spaces (with embedded 69 px footer)
 └─ work
-   ├─ tabs-row (42 px) → tabs, actions 108 px, panel-toggle 36 px
+   ├─ tabs-row (42 px) → tabs (with embedded actions + panel-toggle + window buttons)
    └─ work-body (divider 1 px, hover: accent)
       ├─ main-frame → main (flush pane: no padding, no radius, no border, border-coloured focus ring)
       └─ panel (368 px, resizable: false; min 220 when a narrow window squeezes it, flush to the window edge)
-         → drawer-header 42 px, stack panel-body { files, scm, search }
-status-row (28 px) → status-commands, live-ports 64 px, status 120 px
+         → drawer (part "drawer": drawer-header 42 px + active files/scm/search)
+status-row (28 px) → status (my-status: commands + live-ports button + machine)
 ade-host (0 px)    → part "host", always mounted
 ```
 

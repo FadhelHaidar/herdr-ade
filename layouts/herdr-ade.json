@@ -64,19 +64,6 @@
                   }
                 }
               ]
-            },
-            {
-              "id": "sidebar-footer",
-              "type": "block",
-              "size": {
-                "px": 69
-              },
-              "content": {
-                "mod": "better-sidebar",
-                "props": {
-                  "view": "footer"
-                }
-              }
             }
           ]
         },
@@ -99,37 +86,6 @@
                   "window_drag": true,
                   "content": {
                     "mod": "my-tabs"
-                  }
-                },
-                {
-                  "id": "actions",
-                  "type": "block",
-                  "size": {
-                    "px": 108
-                  },
-                  "window_drag": true,
-                  "background": "chrome",
-                  "content": {
-                    "mod": "t3-actions",
-                    "props": {
-                      "block": "actions"
-                    }
-                  }
-                },
-                {
-                  "id": "panel-toggle",
-                  "type": "block",
-                  "size": {
-                    "px": 36
-                  },
-                  "window_drag": true,
-                  "content": {
-                    "mod": "better-sidebar",
-                    "props": {
-                      "view": "panel-toggle",
-                      "target": "panel",
-                      "block": "panel-toggle"
-                    }
                   }
                 }
               ]
@@ -186,54 +142,14 @@
                   "background": "chrome",
                   "children": [
                     {
-                      "id": "drawer-header",
+                      "id": "drawer",
                       "type": "block",
-                      "size": {
-                        "px": 42
-                      },
                       "content": {
                         "mod": "herdr-ade",
                         "props": {
-                          "part": "drawerTabs"
+                          "part": "drawer"
                         }
                       }
-                    },
-                    {
-                      "id": "panel-body",
-                      "type": "stack",
-                      "active": "scm",
-                      "children": [
-                        {
-                          "id": "files",
-                          "type": "block",
-                          "content": {
-                            "mod": "herdr-ade",
-                            "props": {
-                              "part": "files"
-                            }
-                          }
-                        },
-                        {
-                          "id": "scm",
-                          "type": "block",
-                          "content": {
-                            "mod": "herdr-ade",
-                            "props": {
-                              "part": "scm"
-                            }
-                          }
-                        },
-                        {
-                          "id": "search",
-                          "type": "block",
-                          "content": {
-                            "mod": "herdr-ade",
-                            "props": {
-                              "part": "search"
-                            }
-                          }
-                        }
-                      ]
                     }
                   ]
                 }
@@ -252,39 +168,10 @@
       "resizable": false,
       "children": [
         {
-          "id": "status-commands",
-          "type": "block",
-          "size": {
-            "weight": 1
-          },
-          "content": {
-            "mod": "my-status",
-            "props": {
-              "part": "commands"
-            }
-          }
-        },
-        {
-          "id": "live-ports",
-          "type": "block",
-          "size": {
-            "px": 64
-          },
-          "content": {
-            "mod": "live-ports"
-          }
-        },
-        {
           "id": "status",
           "type": "block",
-          "size": {
-            "px": 120
-          },
           "content": {
-            "mod": "my-status",
-            "props": {
-              "part": "machine"
-            }
+            "mod": "my-status"
           }
         }
       ]

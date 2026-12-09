@@ -81,6 +81,38 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(cached.read_text(), "unsaved work")
         self.assertEqual([p.read_bytes() for p in self.dev.glob("keys.json.bak-*")], [original])
 
+    def test_migrates_legacy_better_sidebar_bindings_preserving_custom_overrides(self):
+        self.dev.mkdir(parents=True)
+        keys = self.dev / "keys.json"
+        old = {
+            "layout:herdr-ade": {
+                "ctrl-shift-b": "my-custom.panel-toggle",
+                "cmd-shift-b": "better-sidebar.toggle-panel",
+                "ctrl-alt-]": "better-sidebar.next-space",
+                "ctrl-alt-[": "better-sidebar.prev-space",
+                "ctrl-]": "better-sidebar.next-agent",
+                "ctrl-[": "better-sidebar.prev-agent",
+            }
+        }
+        original = json.dumps(old).encode("utf-8")
+        keys.write_bytes(original)
+        run = self.sync("--dev")
+        self.assertIn("migrated", run.stdout)
+        deployed = keys.read_bytes()
+        merged = json.loads(deployed)
+        ade = merged["layout:herdr-ade"]
+        self.assertEqual(ade["ctrl-shift-b"], "my-custom.panel-toggle")
+        self.assertEqual(ade["cmd-shift-b"], {"command": "layout.toggle", "args": {"id": "panel"}})
+        self.assertEqual(ade["ctrl-alt-]"], "my-tabs.next-space")
+        self.assertEqual(ade["ctrl-alt-["], "my-tabs.prev-space")
+        self.assertEqual(ade["ctrl-]"], "my-tabs.next-agent")
+        self.assertEqual(ade["ctrl-["], "my-tabs.prev-agent")
+        self.assertEqual([p.read_bytes() for p in self.dev.glob("keys.json.bak-*")], [original])
+        # Second sync is idempotent and creates no extra backup.
+        self.sync("--dev")
+        self.assertEqual(keys.read_bytes(), deployed)
+        self.assertEqual(len(list(self.dev.glob("keys.json.bak-*"))), 1)
+
     def test_dev_refuses_primary_and_default_ignores_herdr_app_home(self):
         self.primary.mkdir(parents=True)
         run = self.sync("--dev", home=self.primary, succeed=False)
