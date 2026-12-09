@@ -51,7 +51,7 @@ column root (titlebar: none, background: canvas)
 
 One layout file, `layouts/herdr-ade.json`, a `column` root with `titlebar: none`, `background: canvas`, and `terminal_menu: my-menu` (the right-click menu for panes).
 
-Thirteen shell mods from `VladTemp27/herdr-orca` (Apache-2.0) draw the frame. Six are in the layout: `better-sidebar` (blocks `spaces`, `sidebar-footer`, `panel-toggle`, each with a `props.view`), `my-tabs` (`tabs`), `my-pane` (each pane's `header` block), `t3-actions` (`actions`), `my-status` (`status-commands`, `status`), `live-ports` (`live-ports`). Seven open on demand as popups and dialogs: `my-menu`, `my-new-menu`, `my-worktree`, `new-worktree`, `new-project`, `open-vscode`, `project-settings`.
+Thirteen shell mods from `VladTemp27/herdr-orca` (Apache-2.0) draw the frame. Six are in the layout: `better-sidebar` (blocks `spaces`, `sidebar-footer`, `panel-toggle`, each with a `props.view`), `my-tabs` (`tabs`), `my-pane` (each pane's `header` block), `t3-actions` (`actions`), `my-status` (`status-commands`, `status`), `live-ports` (`live-ports`). Seven open on demand as popups and dialogs: `my-menu`, `my-new-menu`, `my-worktree`, `new-worktree`, `new-project`, `open-vscode`, `project-settings`. An eighth, `open-zed`, is `open-vscode` for Zed.
 
 `mods/herdr-ade/` is one multi-part ES module for the IDE, selected by `props.part`: `host` (0 px command dispatcher), `files`, `scm`, `search`, `editor`, `diff`, `review`, `finder`, `fileMenu`, `filePrompt`, `fileDelete`, `unsaved`, `drawerTabs`. Its `link.js` is the terminal Ctrl+Click handler. The IDE parts come from 2code at `3be336e1205`; `NOTICE` and `mods/herdr-ade/NOTICE` name both upstreams.
 

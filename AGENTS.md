@@ -10,7 +10,8 @@ Two things about the mod set that bite:
 
 - Only 6 of the 13 shell mods are drawn by the layout; the other 7
   (`my-menu`, `my-new-menu`, `my-worktree`, `new-project`, `new-worktree`,
-  `open-vscode`, `project-settings`) open as overlays or popups. A change there
+  `open-vscode`, `project-settings`) open as overlays or popups, and so does
+  `open-zed`, a copy of `open-vscode` for Zed. A change there
   shows up only when you trigger it — see the tables in
   [`docs/architecture.md`](docs/architecture.md).
 - The shell mods load their icons from **`mods/workspace-chrome/`**, which is a

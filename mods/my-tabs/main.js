@@ -215,7 +215,7 @@ export default class Tabs extends View {
         .tooltip("Show sidebar")))
       .child(div().flex_1().min_w(0).h_full().relative()
         .child(h_flex().id("tab-scroll").absolute().inset_0().items_center().gap(3).overflow_x_scroll().children(shown.map(item))))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })))
+      .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 574 })))
       .child(div().w(7).flex_none())
       .child(h_flex().flex_none().pr(8).items_center().child(renderActionsControl(this, t, stop)))
       .child(renderPanelToggle(root, t, w, stop));

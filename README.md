@@ -24,7 +24,7 @@ To build, test, or change a mod, read **[`docs/`](docs/index.md)**.
 
 `sync.sh` copies these files:
 
-- `mods/` (the 13 Orca shell mods and `herdr-ade`)
+- `mods/` (the 13 Orca shell mods, `open-zed` and `herdr-ade`)
 - `themes/herdr-ade-*.json` and `layouts/herdr-ade.json`
 - The `layout:herdr-ade` / `mod:herdr-ade` bindings in `keys.json`
 
@@ -56,6 +56,10 @@ Thus the global commands (`newTerminal`, `find`, `diff`, `search`, `focusSidebar
 
 A project's sidebar icon is the GitHub owner's avatar once it downloads, else a raster logo in the repository (`logo.png`, `public/favicon.png`; not an SVG, which can be a template glyph and draw nothing), else a coloured tile with the project's initial.
 A space menu closes the hover card and the live-ports popup, so neither is left underneath the Project settings dialog.
+
+The `+` menu opens the focused folder in VS Code or in Zed.
+A row reads *not installed* while this computer has neither that editor's CLI nor its URL scheme.
+A folder on another machine opens through that editor's own remote support, so the window is here and the files stay there.
 
 ## Keys
 

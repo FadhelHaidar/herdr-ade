@@ -14,7 +14,7 @@ Only **6** mod blocks are mounted at rest by `layouts/herdr-ade.json` (down from
 - `status` → `my-status` (branch/palette commands + compact live-ports button/scanner + machine status)
 - `ade-host` → `herdr-ade` (`part: "host"`, 0 px global command host)
 
-All popups, context menus, and dialogs (`my-menu`, `my-new-menu`, `my-worktree`, `new-project`, `new-worktree`, `open-vscode`, `project-settings`, `t3-actions` menu/editor, `live-ports` popup, and `better-sidebar` hover card/groups/note) stay separate and open only on demand.
+All popups, context menus, and dialogs (`my-menu`, `my-new-menu`, `my-worktree`, `new-project`, `new-worktree`, `open-vscode`, `open-zed`, `project-settings`, `t3-actions` menu/editor, `live-ports` popup, and `better-sidebar` hover card/groups/note) stay separate and open only on demand.
 Thus an edit to an on-demand mod shows nothing until you open it.
 
 **Drawn by the layout:**
@@ -38,6 +38,7 @@ Thus an edit to an on-demand mod shows nothing until you open it.
 | `new-worktree` | `better-sidebar` new-worktree button, `my-menu` | dialog |
 | `new-project` | `my-new-menu` | `run("mod.open", …)` |
 | `open-vscode` | `my-new-menu` | `run("mod.open", …)` |
+| `open-zed` | `my-new-menu` | `run("mod.open", …)` |
 | `project-settings` | `my-menu` → "Project settings…" | dialog |
 
 They share state through `shared()`, never through imports.

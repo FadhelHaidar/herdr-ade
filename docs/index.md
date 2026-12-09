@@ -120,6 +120,7 @@ themes/herdr-ade-*.json    dark and light
 keys.json                  the source bindings sync.sh merges into an app home
 mods/herdr-ade/            the IDE mod: main.js, parts/, lib/, icons/, .d.ts
 mods/<13 orca mods>/       the shell, adapted from VladTemp27/herdr-orca
+mods/open-zed/            opens a folder in Zed; open-vscode's shape
 scripts/sync.sh            deploy to a detached or primary app home
 tests/                     node --test suites + the panel harness, Python sync tests
 plans/                     planning notes and per-commit reviews (historical)

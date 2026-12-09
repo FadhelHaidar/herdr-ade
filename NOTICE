@@ -19,6 +19,11 @@ Included Orca shell mods (Apache-2.0):
   mods/my-worktree, mods/live-ports, mods/new-project, mods/new-worktree,
   mods/project-settings, mods/open-vscode: adapted from VladTemp27/herdr-orca
   and Herdr Desktop's shipped mods (https://github.com/herdrdev/herdr-app).
+- mods/open-zed: this project's own mod, shaped after mods/open-vscode above.
+  Its zed.svg is the Zed logo from zed-industries/zed
+  (assets/icons/logo_96.svg, https://github.com/zed-industries/zed), AGPL-3.0
+  or later, Copyright Zed Industries, Inc. It is a trademark, used here only to
+  name the application the mod opens.
 
 See mods/herdr-ade/NOTICE for attribution of the herdr-ade mod and file icons.
 

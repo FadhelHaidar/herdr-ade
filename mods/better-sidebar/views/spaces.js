@@ -1182,7 +1182,7 @@ export class Spaces {
                 id: `machine-add-${m ?? "local"}`,
                 icon: "plus",
                 label: `New space on ${m ?? "this computer"}`,
-                iconSize: 13,
+                iconSize: 14,
                 muted: true,
                 onClick: () => this.newSpace(m),
               }).size(22),

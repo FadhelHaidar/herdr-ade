@@ -1,6 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar } from "gpui-base";
-import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared, checking } from "herdr";
+import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared, exec, checking } from "herdr";
+import { EDITORS, editorsFrom, probeScript } from "./editors.js";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
@@ -27,9 +28,22 @@ export default class NewMenu extends View {
     const machine = spaces().find(s => s.active)?.machine;
     const where = machine ?? "";
     this.agents = shared(KNOWN)?.[where] ?? [];
+    // Unknown until the probe answers: a failed probe leaves both rows usable, and the editor's own dialog reports the error.
+    this.editors = {};
     this.handle = cx.focus_handle();
     this.handle.focus();
     if (checking()) return;
+    cx.spawn(async cx => {
+      try {
+        const windows = window()?.platform === "windows";
+        const r = windows
+          ? await exec("powershell", ["-NoProfile", "-Command", probeScript(true)])
+          : await exec("sh", ["-c", probeScript(false)]);
+        if (r.code === 0) this.editors = editorsFrom(r.stdout);
+      }
+      catch { /* keep the rows as they are */ }
+      cx.notify();
+    });
     cx.spawn(async cx => {
       try {
         const next = await knownAgents({ on: machine });
@@ -67,7 +81,10 @@ export default class NewMenu extends View {
         run("tab.new", { name: agent.name, space: space?.id, argv: agent.run });
       })
       .child(this.row(t, "terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new", allKeys)))
-      .child(this.row(t, "vscode", svg("mods/open-vscode/vscode.svg").size(14), "Open in VS Code", () => run("mod.open", { name: "open-vscode" }), shortcut("mod.open:open-vscode", allKeys), Boolean(space)))
+      .children(EDITORS.map(e => {
+        const missing = this.editors[e.id] === false;
+        return this.row(t, e.id, (e.tint ? svg(e.icon) : image(e.icon)).size(14), e.name, () => run("mod.open", { name: e.mod }), missing ? "not installed" : shortcut(`mod.open:${e.mod}`, allKeys), Boolean(space) && !missing);
+      }))
       .child(div().flex_none().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
       .child(div().h(listH).flex_none().min_w(0).relative()
         .child(v_flex().id("new-menu-agents").absolute().inset_0().overflow_y_scroll()
