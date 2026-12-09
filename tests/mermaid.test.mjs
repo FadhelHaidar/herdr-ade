@@ -8,7 +8,7 @@ import { test } from "node:test";
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 
 const { loadPanel, context, walk } = await import("./panelHarness.mjs");
-const { splitMarkdownMermaid, detectDiagramType, renderMermaidSvg } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/lib/mermaid.js"));
+const { splitMarkdownMermaid, splitMarkdownBlocks, detectDiagramType, renderMermaidSvg } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/lib/mermaid.js"));
 
 const THEME = {
   background: "#16181d", raised: "#20242c", border: "#383e4a", foreground: "#e6edf3",
@@ -62,6 +62,50 @@ test("splitMarkdownMermaid splits multiple diagrams, ~~~ fences, and ignores nes
   assert.ok(segs[2].text.includes('"Ignore" : 1'), "nested ```mermaid inside ````markdown stays markdown");
   assert.equal(segs[3].kind, "mermaid");
   assert.match(segs[3].source, /"Keep" : 5/);
+});
+
+test("splitMarkdownBlocks splits fenced code blocks out of the markdown text", () => {
+  // A backtick fence, a tilde fence, a ````markdown block that nests a
+  // ```mermaid, and an unclosed fence at the end of the document.
+  const doc = [
+    "# Title",
+    "",
+    "```js",
+    "const a = 1;",
+    "```",
+    "",
+    "````markdown",
+    "Example:",
+    "```mermaid",
+    "pie",
+    "```",
+    "````",
+    "",
+    "~~~mermaid",
+    "pie",
+    '  "A" : 1',
+    "~~~",
+    "",
+    "tail",
+    "",
+    "```python",
+    "unclosed = 1",
+  ].join("\n");
+  const segs = splitMarkdownBlocks(doc);
+  assert.deepEqual(segs.map((s) => s.kind), ["markdown", "code", "code", "mermaid", "markdown", "code"]);
+  assert.equal(segs[1].lang, "js");
+  assert.equal(segs[1].source, "const a = 1;");
+  assert.equal(segs[2].lang, "markdown");
+  assert.match(segs[2].source, /^Example:\n```mermaid\npie\n```$/, "a nested ```mermaid inside ````markdown stays code");
+  assert.equal(segs[3].source, 'pie\n  "A" : 1', "Mermaid fences keep splitting into diagrams");
+  assert.equal(segs[5].lang, "python");
+  assert.equal(segs[5].source, "unclosed = 1", "an unclosed fence runs to the end of the document");
+
+  // A document without fences is one markdown segment, byte for byte.
+  assert.deepEqual(splitMarkdownBlocks("plain *text* only"), [{ kind: "markdown", text: "plain *text* only" }]);
+  assert.deepEqual(splitMarkdownBlocks(""), [{ kind: "markdown", text: "" }]);
+  // splitMarkdownMermaid still leaves code fences inside the markdown text.
+  assert.deepEqual(splitMarkdownMermaid("```js\nconst a = 1;\n```"), [{ kind: "markdown", text: "```js\nconst a = 1;\n```" }]);
 });
 
 test("detectDiagramType handles leading comments and init directives", () => {
@@ -182,6 +226,10 @@ test("EditorPart renders inline Mermaid cards in markdown and standalone .mmd fi
     "```",
     "",
     "Trailing paragraph.",
+    "",
+    "```js",
+    "const wide = computeSomethingFromManyArguments(alpha, beta, gamma, delta, epsilon, zeta, eta);",
+    "```",
   ].join("\n");
   const mmdContent = "pie\n  \"A\" : 1\n  \"B\" : 3\n";
 
@@ -205,9 +253,27 @@ test("EditorPart renders inline Mermaid cards in markdown and standalone .mmd fi
   const imgNode = mdNodes.find((x) => x.node.tag === "image" && x.node.calls.some(([m]) => m === "w"))?.node;
   assert.ok(imgNode, "mermaid card draws the cached SVG with explicit dimensions");
 
-  // Verify the cached SVG file was written under data/herdr-ade-cache/mermaid/.
+  // The diagram is never shrunk; a wide one scrolls sideways inside its card.
   const [entry] = [...mdPart.mermaidEntries.values()];
   assert.equal(entry.status, "ready");
+  assert.equal(mdPart.mermaidDiagramSize({ width: 1400, height: 600 }).w, 1400, "diagram keeps its natural width");
+  assert.equal(imgNode.calls.find(([m]) => m === "w")[1][0], entry.width, "card draws the diagram at natural size");
+  const diagramArea = mdNodes.find((x) => x.node.id === `mmd-img-${mdPart.id}-1`)?.node;
+  assert.ok(diagramArea, "diagram body is its own scroll area");
+  assert.ok(diagramArea.calls.some(([m]) => m === "overflow_x_scroll"), "diagram body scrolls sideways");
+  assert.ok(mdNodes.some((x) => x.node.tag === "scrollbar" && x.node.id === `horizontal:mmd-img-${mdPart.id}-1`),
+    "diagram body pairs a horizontal scrollbar");
+
+  // A fenced code block gets the same treatment.
+  const codeArea = mdNodes.find((x) => x.node.id === `md-code-${mdPart.id}-3`)?.node;
+  assert.ok(codeArea, "a fenced code block becomes its own scroll area");
+  assert.ok(codeArea.calls.some(([m]) => m === "overflow_x_scroll"), "code block scrolls sideways");
+  assert.ok(mdNodes.some((x) => x.node.tag === "scrollbar" && x.node.id === `horizontal:md-code-${mdPart.id}-3`),
+    "code block pairs a horizontal scrollbar");
+  assert.ok(mdNodes.some((x) => x.node.calls.some(([m, args]) => m === "min_w" && args[0] > 700)),
+    "a long code line widens the block past the panel");
+
+  // Verify the cached SVG file was written under data/herdr-ade-cache/mermaid/.
   const svgOnDisk = await readFile(join(home, entry.rel), "utf8");
   assert.ok(svgOnDisk.startsWith("<svg") && svgOnDisk.includes("Alpha"));
 

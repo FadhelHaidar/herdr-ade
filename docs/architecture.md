@@ -95,7 +95,7 @@ export const PARTS = { host: Host, diff: Diff, review: Review, editor: EditorPar
 | `files` | Shows the file tree |
 | `scm` | Shows Source Control rows, commit graph, commit box, sync row, and the dismissible action error strip |
 | `search` | Shows project search field and grouped hits |
-| `editor` | Shows a code/Markdown/SVG/image tab |
+| `editor` | Shows a code/Markdown/SVG/image tab; in the preview, wide Mermaid diagrams and fenced code blocks scroll sideways |
 | `diff` | Shows the reusable main-panel Diff tab (Unified/Split, History, review) |
 | `review` | Shows the diff-and-comment dialog, sends notes with `hc send` |
 | `finder` | Shows quick file finder |

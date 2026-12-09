@@ -13,7 +13,7 @@ import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit, editorTabs } from "../lib/editor.js";
 import { IMAGE_CACHE, normalizedAppHome, cacheImage, ensureDrawable, pruneImageCache, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
-import { splitMarkdownMermaid, detectDiagramType, renderMermaidSvg, renderWithMmdc } from "../lib/mermaid.js";
+import { splitMarkdownBlocks, detectDiagramType, renderMermaidSvg, renderWithMmdc } from "../lib/mermaid.js";
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused, poll } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
@@ -46,6 +46,26 @@ function fenceMarkdown(source, lang = "mermaid") {
   for (const m of s.matchAll(/`+/g)) maxTicks = Math.max(maxTicks, m[0].length);
   const fence = "`".repeat(maxTicks + 1);
   return `${fence}${lang}\n${s}\n${fence}`;
+}
+
+// Wide characters take two monospace columns; this is the width a code block may
+// need before its scroll area starts scrolling, so it errs generous on purpose.
+const WIDE_CHAR = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+const CODE_CH = 8;
+
+function codeColumns(line) {
+  let cols = 0;
+  for (const ch of String(line ?? "")) {
+    if (ch === "\t") cols += 4 - (cols % 4);
+    else cols += WIDE_CHAR.test(ch) ? 2 : 1;
+  }
+  return cols;
+}
+
+function codeBlockWidth(source) {
+  let max = 0;
+  for (const line of String(source ?? "").split("\n")) max = Math.max(max, codeColumns(line));
+  return max ? Math.round(max * CODE_CH) + 24 : 0;
 }
 
 const fileExistsOnDisk = (abs) =>
@@ -129,7 +149,6 @@ export class EditorPart {
     this.imgBg = localStorage.getItem(IMG_BG_KEY) ?? "canvas"; // canvas | dark | light
     this.zoom = null; // null = Fit, else multiplier
     this.viewSize = null;
-    this.mdViewWidth = null;
     this.imgGen = 0;
     this.svgPreviewTask = null;
     this.mermaidPreviewTask = null;
@@ -223,7 +242,7 @@ export class EditorPart {
 
   markdownSegments(text) {
     if (this.lastSplitText === text && this.lastSplitSegments) return this.lastSplitSegments;
-    const segs = splitMarkdownMermaid(text);
+    const segs = splitMarkdownBlocks(text);
     this.lastSplitText = text;
     this.lastSplitSegments = segs;
     return segs;
@@ -801,11 +820,18 @@ export class EditorPart {
   }
 
   mermaidDiagramSize(entry) {
-    const availW = Math.max(240, Math.floor((this.mdViewWidth ?? 680) - 64));
-    if (!entry?.width || !entry?.height) return { w: 480, h: 320 };
-    if (entry.width <= availW) return { w: entry.width, h: entry.height };
-    const scale = Math.max(0.72, Math.min(1, availW / entry.width));
-    return { w: Math.max(1, Math.round(entry.width * scale)), h: Math.max(1, Math.round(entry.height * scale)) };
+    // Drawn at its natural size: a wide diagram scrolls sideways in its card
+    // instead of shrinking to unreadable labels.
+    return { w: Math.max(1, Math.round(entry?.width || 480)), h: Math.max(1, Math.round(entry?.height || 320)) };
+  }
+
+  // A fenced block whose longest line outgrows the panel scrolls sideways; min_w
+  // only bites then, so short blocks stay flush with the prose around them.
+  codeBody(id, lang, source) {
+    return div().relative().w_full().min_w(0)
+      .child(div().id(id).overflow_x_scroll().p(12)
+        .child(TextView.markdown(`${id}-src`, fenceMarkdown(source, lang ?? "")).w_full().min_w(codeBlockWidth(source)).selectable()))
+      .child(Scrollbar.horizontal(id).mode("always").absolute().inset_0());
   }
 
   mermaidCard(seg, index, toggleKey, th, cx) {
@@ -813,6 +839,7 @@ export class EditorPart {
     const canDraw = entry.status === "ready";
     const showCode = this.mermaidShowCode.has(toggleKey) || !canDraw;
     const dims = canDraw ? this.mermaidDiagramSize(entry) : null;
+    const imgId = `mmd-img-${this.id}-${index}`;
     const typeLabel = entry.type && entry.type !== "unknown" ? `Mermaid · ${entry.type}` : "Mermaid";
     return v_flex().id(`mmd-card-${this.id}-${index}`).w_full().min_w(0).rounded(6).border_1().border_color(th.border).bg(th.background)
       .child(h_flex().h(28).px(10).gap(8).items_center().bg(th.raised).border_b(1).border_color(th.border)
@@ -826,10 +853,11 @@ export class EditorPart {
             cx.notify();
           })
           .child(showCode ? t("mermaidDiagram") : t("mermaidSource")))))
-      .when(!showCode && Boolean(dims), (el) => el.child(div().w_full().min_w(0).overflow_x_scroll().p(12).flex().justify_center()
-        .child(image(entry.rel).w(dims.w).h(dims.h).flex_none())))
-      .when(showCode, (el) => el.child(div().w_full().min_w(0).p(12)
-        .child(TextView.markdown(`mmd-src-${this.id}-${index}`, fenceMarkdown(seg.source)).w_full().selectable())));
+      .when(!showCode && Boolean(dims), (el) => el.child(div().relative().w_full().min_w(0)
+        .child(div().id(imgId).overflow_x_scroll().p(12)
+          .child(image(entry.rel).w(dims.w).h(dims.h).flex_none()))
+        .child(Scrollbar.horizontal(imgId).mode("always").absolute().inset_0())))
+      .when(showCode, (el) => el.child(this.codeBody(`mmd-src-${this.id}-${index}`, "mermaid", seg.source)));
   }
 
   mermaidCanvas(th, cx) {
@@ -837,12 +865,8 @@ export class EditorPart {
     const entry = this.mermaidEntry(source, th, cx);
     const dims = entry.status === "ready" ? this.mermaidDiagramSize(entry) : null;
     return div().flex_1().min_w(0).min_h(0).relative().bg(th.background)
-      .on_size_change((size, cx) => {
-        const w = Math.round(size.width);
-        if (w > 0 && Math.abs((this.mdViewWidth ?? 0) - w) > 8) { this.mdViewWidth = w; cx.notify(); }
-      })
       .child(v_flex().id(`mmd-${this.id}`).absolute().inset_0().overflow_scroll().p(20)
-        .when(entry.status === "ready" && Boolean(dims), (el) => el.child(div().flex().justify_center()
+        .when(entry.status === "ready" && Boolean(dims), (el) => el.child(div().flex()
           .child(image(entry.rel).w(dims.w).h(dims.h).flex_none())))
         .when(entry.status !== "ready", (el) => el.child(v_flex().gap(10)
           .when(entry.status === "unsupported", (x) => x.child(div().text_size(12).text_color(th.dim).child(t("mermaidUnsupported"))))
@@ -857,26 +881,23 @@ export class EditorPart {
     const preview = () => {
       const value = this.state.value();
       const segs = this.markdownSegments(value);
-      const hasMermaid = segs.some((s) => s.kind === "mermaid");
+      const hasBlocks = segs.some((s) => s.kind !== "markdown");
       const seenHashes = new Map();
       return div().flex_1().min_w(0).min_h(0).relative()
-        .on_size_change((size, cx) => {
-          const w = Math.round(size.width);
-          if (w > 0 && Math.abs((this.mdViewWidth ?? 0) - w) > 8) { this.mdViewWidth = w; cx.notify(); }
-        })
         .child(v_flex().id(`md-${this.id}`).absolute().inset_0().overflow_y_scroll()
-          .child(!hasMermaid
+          .child(!hasBlocks
             ? div().w_full().min_w(0).overflow_x_hidden().flex_none().p(20)
               .child(TextView.markdown(`mdv-${this.id}`, value).w_full().selectable().on_link_click((url, cx) => cx.open_url(url)))
             : v_flex().w_full().min_w(0).overflow_x_hidden().flex_none().p(20).gap(12)
               .children(segs.map((seg, i) => {
-                if (seg.kind !== "mermaid") {
-                  return TextView.markdown(`mdv-${this.id}-${i}`, seg.text).w_full().selectable().on_link_click((url, cx) => cx.open_url(url));
+                if (seg.kind === "code") return this.codeBody(`md-code-${this.id}-${i}`, seg.lang, seg.source);
+                if (seg.kind === "mermaid") {
+                  const h = hash(seg.source);
+                  const occ = seenHashes.get(h) ?? 0;
+                  seenHashes.set(h, occ + 1);
+                  return this.mermaidCard(seg, i, `${occ}:${h}`, th, cx);
                 }
-                const h = hash(seg.source);
-                const occ = seenHashes.get(h) ?? 0;
-                seenHashes.set(h, occ + 1);
-                return this.mermaidCard(seg, i, `${occ}:${h}`, th, cx);
+                return TextView.markdown(`mdv-${this.id}-${i}`, seg.text).w_full().selectable().on_link_click((url, cx) => cx.open_url(url));
               }))))
         .child(Scrollbar.vertical(`md-${this.id}`).absolute().inset_0());
     };

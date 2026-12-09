@@ -110,6 +110,60 @@ export function splitMarkdownMermaid(markdown) {
   return out;
 }
 
+/**
+ * Like `splitMarkdownMermaid`, but every top-level fenced block that is not a
+ * Mermaid diagram becomes its own `{ kind: "code", lang, source }` segment
+ * instead of staying inside the Markdown text, so the preview can put a
+ * horizontal scroll area around it. Fences keep the same char/length nesting
+ * rules: a ```mermaid inside a ````markdown block is code, not a diagram.
+ */
+export function splitMarkdownBlocks(markdown) {
+  return splitMarkdownMermaid(markdown)
+    .flatMap((seg) => (seg.kind === "markdown" ? splitMarkdownCode(seg.text) : [seg]));
+}
+
+function splitMarkdownCode(text) {
+  const lines = text.split(/\r?\n/);
+  const out = [];
+  let mdBuf = [];
+  let fence = null; // { ch, len, lang, buf }
+
+  const flushMd = () => {
+    if (!mdBuf.length) return;
+    const joined = mdBuf.join("\n");
+    mdBuf = [];
+    if (joined.trim()) out.push({ kind: "markdown", text: joined });
+  };
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    if (!fence) {
+      const open = /^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$/.exec(line);
+      if (open) {
+        const ch = open[1][0], len = open[1].length, info = open[2].trim();
+        // A backtick fence whose info string holds a backtick is inline code, not a fence.
+        if (ch !== "`" || !info.includes("`")) {
+          flushMd();
+          fence = { ch, len, lang: (info.split(/\s+/)[0] ?? "").toLowerCase(), buf: [] };
+          continue;
+        }
+      }
+      mdBuf.push(line);
+    } else {
+      const close = new RegExp(`^ {0,3}${fence.ch}{${fence.len},}[ \\t]*$`).test(line);
+      if (close) {
+        out.push({ kind: "code", lang: fence.lang, source: fence.buf.join("\n") });
+        fence = null;
+      } else {
+        fence.buf.push(line);
+      }
+    }
+  }
+  if (fence) out.push({ kind: "code", lang: fence.lang, source: fence.buf.join("\n") });
+  flushMd();
+  return out.length ? out : [{ kind: "markdown", text }];
+}
+
 function stripLeadingComments(source) {
   let s = String(source ?? "").replace(/^\uFEFF/, "");
   for (;;) {

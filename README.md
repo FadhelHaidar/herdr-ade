@@ -89,6 +89,7 @@ The full window is the image at the top of this page.
 
 Tabs can show writable files from any machine in the space.
 Supported types: text, Markdown, SVG, and images.
+In the Markdown preview, a Mermaid diagram or a fenced code block wider than the panel scrolls sideways with a horizontal bar; prose keeps wrapping.
 Soft wrap and auto-save are toolbar switches.
 The editor stores them in `localStorage`.
 Auto-save is **off** at install.
