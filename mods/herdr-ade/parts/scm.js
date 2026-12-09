@@ -650,7 +650,8 @@ export class Scm {
 
   // The layout fixes the panel at 368 px, but a narrow window squeezes it to
   // 220, and the layout's own size is the only width a part can see, so this is
-  // read fresh.
+  // read fresh. The commit box reads it too: its three buttons split onto two
+  // rows instead of letting the last one clip.
   narrow() {
     const px = find(layout(), "panel")?.size?.px;
     return Number.isFinite(px) && px < NARROW_ROW_PX;
@@ -857,17 +858,26 @@ export class Scm {
         .when(!rows.length, (el) => el.child(empty)))
       .child(Scrollbar.vertical("scm-list").absolute().inset_0());
 
+    const amend = chip("scm-amend", th, t("amend"), (_e, cx) => { this.amend = !this.amend; cx.notify(); }, { active: this.amend });
+    const commitPush = chip("scm-commit-push", th, t("commitAndPush"), enabled ? (_e, cx) => this.commit(cx, true) : null, { disabled: !enabled });
+    const commit = chip("scm-commit", th, this.busy ? t("committing") : t("commit"), enabled ? (_e, cx) => this.commit(cx) : null, { primary: true, disabled: !enabled });
+    // Three buttons need about 216 px and the narrow box leaves 200: stack
+    // Commit & Push under Amend/Commit rather than clip the row's right edge.
+    // w_full is the width statement because the box is a column (flex_1 here
+    // would grow height); the field wrappers below are the same construct.
+    const commitRow = narrow
+      ? v_flex().gap(6)
+        .child(h_flex().gap(6).items_center().child(amend).child(div().flex_1()).child(commit))
+        .child(commitPush.w_full())
+      : h_flex().gap(6).items_center().child(amend).child(div().flex_1()).child(commitPush).child(commit);
+
     const commitBox = v_flex().flex_none().p(10).gap(6).border_t(1).border_color(th.border)
       .child(h_flex().items_center().gap(6)
         .child(div().flex_1().text_size(11).font_semibold().text_color(th.dim).child(t("commitSection").toUpperCase()))
         .child(div().text_size(11).text_color(staged ? th.foreground : th.dim).child(staged ? String(staged) : t("noStaged"))))
       .child(this.field("scm-summary", this.focus === "summary", Input.new(this.summaryState).h(28).text_size(12).text_color(th.foreground)))
       .child(this.field("scm-body", this.focus === "body", Textarea.new(this.bodyState).py(6).text_size(12).text_color(th.foreground)))
-      .child(h_flex().gap(6).items_center()
-        .child(chip("scm-amend", th, t("amend"), (_e, cx) => { this.amend = !this.amend; cx.notify(); }, { active: this.amend }))
-        .child(div().flex_1())
-        .child(chip("scm-commit-push", th, t("commitAndPush"), enabled ? (_e, cx) => this.commit(cx, true) : null, { disabled: !enabled }))
-        .child(chip("scm-commit", th, this.busy ? t("committing") : t("commit"), enabled ? (_e, cx) => this.commit(cx) : null, { primary: true, disabled: !enabled })));
+      .child(commitRow);
 
     return v_flex().id("scm").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
       .on_size_change((size) => { this.panelHeight = size.height; })

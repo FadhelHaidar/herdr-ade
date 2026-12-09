@@ -143,6 +143,36 @@ test("a squeezed panel gives the file name the width and the row actions wait fo
   layoutTree = {};
 });
 
+test("the commit box splits its buttons at 220 instead of clipping the last one", () => {
+  const { part, cx } = panel();
+  part.root = "/repo";
+  part.on = null;
+  part.hasHead = true;
+  // A fresh walk per width: every render builds new nodes.
+  const nodesAt = (px) => {
+    layoutTree = { id: "root", children: [{ id: "panel", size: { px } }] };
+    return walk(nodeOf, part.render(cx)).map((entry) => entry.node);
+  };
+  const rowOf = (nodes, id) => nodes.find((n) => children(nodeOf, n).some((c) => c.id === id));
+  const chipOf = (nodes, id) => nodes.find((n) => n.id === id);
+  const wide = nodesAt(368);
+
+  assert.equal(rowOf(wide, "scm-amend"), rowOf(wide, "scm-commit"));
+  assert.equal(rowOf(wide, "scm-commit"), rowOf(wide, "scm-commit-push"), "all three share a row at 368");
+  assert.ok(!chipOf(wide, "scm-commit-push").calls.some(([name]) => name === "w_full"),
+    "nothing stretches when the row fits");
+
+  const squeezed = nodesAt(220);
+  assert.equal(rowOf(squeezed, "scm-amend"), rowOf(squeezed, "scm-commit"), "Amend and Commit keep the first line");
+  assert.notEqual(rowOf(squeezed, "scm-commit"), rowOf(squeezed, "scm-commit-push"), "Commit & Push drops to its own line");
+  assert.ok(chipOf(squeezed, "scm-commit-push").calls.some(([name]) => name === "w_full"),
+    "the second line is full width, not a chip at the edge");
+  for (const id of ["scm-amend", "scm-commit-push", "scm-commit"]) {
+    assert.equal(squeezed.filter((n) => n.id === id).length, 1, `${id} appears once`);
+  }
+  layoutTree = {};
+});
+
 // The shape `assignLanes` hands the panel: a branch that is merged at its second commit.
 const commits = [
   {
