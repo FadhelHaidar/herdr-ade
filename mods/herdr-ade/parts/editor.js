@@ -11,14 +11,13 @@ import { theme, settings, shared, setShared, focused, spaces, panes, run, checki
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit, editorTabs } from "../lib/editor.js";
+import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit, editorTabs, LANG, commentLang, toggleComments } from "../lib/editor.js";
 import { IMAGE_CACHE, normalizedAppHome, cacheImage, ensureDrawable, pruneImageCache, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
 import { splitMarkdownBlocks, detectDiagramType, renderMermaidSvg, renderWithMmdc } from "../lib/mermaid.js";
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused, poll } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
 
-const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", htm: "html", svg: "html", xml: "html", zsh: "bash", sh: "bash", yml: "yaml", py: "python", rb: "ruby", rs: "rust", md: "markdown", mdx: "markdown", mmd: "markdown", mermaid: "markdown" };
 const MARKDOWN = /\.(md|mdx|markdown)$/i;
 const MERMAID_FILE = /\.(mmd|mermaid)$/i;
 const isMermaidFile = (path) => MERMAID_FILE.test(path);
@@ -105,13 +104,14 @@ function toggleButton(id, th, name, on, onClick, label) {
 }
 
 export class EditorPart {
-  static COMMANDS = ["save", "findInFile", "gotoLine", "toggleWrap", "toggleAutoSave", "splitRight"];
+  static COMMANDS = ["save", "findInFile", "gotoLine", "toggleComment", "toggleWrap", "toggleAutoSave", "splitRight"];
 
   command(name, cx) {
     if (!this.front()) return;
     if (name === "save") return this.save(cx);
     if (name === "findInFile") this.openFind("find", cx);
     else if (name === "gotoLine") this.openFind("line", cx);
+    else if (name === "toggleComment") this.toggleComment(cx);
     else if (name === "toggleWrap") this.toggleWrap(cx);
     else if (name === "toggleAutoSave") this.toggleAutoSave(cx);
     else if (name === "splitRight") this.splitRight();
@@ -139,6 +139,7 @@ export class EditorPart {
 
   init(p, cx) {
     this.path = p.path; this.on = p.on ?? null; this.root = p.root ?? null; this.space = p.space ?? null;
+    this.paneId = p.pane ?? null;
     this.isSplit = p.split === true;
     this.closed = false;
     this.key = fileKey(this.path, this.on);
@@ -620,6 +621,24 @@ export class EditorPart {
     this.state.set_selected_range({ start: offset, end: offset });
     this.state.focus();
     this.find = null;
+    cx.notify();
+  }
+
+  toggleComment(cx) {
+    if (!this.state || this.readonly) return;
+    // Two copies of one file side by side: only the one with the keyboard acts,
+    // as in VS Code. A lone pane has no second copy to compare with, so the
+    // common case does not depend on the focused flag being right.
+    const mine = this.paneId ? panes().find((p) => p.pane === this.paneId) : null;
+    if (mine && !mine.focused && panes().some((p) => p.tab === mine.tab && p.mod === "herdr-ade" && p.pane !== this.paneId)) return;
+    const text = this.state.value(), sel = this.state.selected_range() ?? { start: 0, end: 0 };
+    const out = toggleComments(text, sel.start ?? 0, sel.end ?? sel.start ?? 0, commentLang(this.path));
+    if (!out) return;
+    this.state.set_selected_range({ start: out.start, end: out.end }); // replace() rewrites the selection
+    this.state.replace(out.text);
+    this.state.set_selected_range(out.select);
+    this.changed(cx); // in case replace() did not report the change; dirty/auto-save/recovery need it
+    this.state.focus();
     cx.notify();
   }
 

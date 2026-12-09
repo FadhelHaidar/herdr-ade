@@ -67,6 +67,7 @@ A folder on another machine opens through that editor's own remote support, so t
 |---|---|
 | `Ctrl+S` | Save the file (on any machine; a stale file causes a conflict, not data loss) |
 | `Ctrl+F` / `Ctrl+G` | Find in the file (Enter for next, `Shift+Enter` for previous) / go to `line[:column]` |
+| `Ctrl+/` | Comment or uncomment the lines the selection touches (one line at the caret) |
 | `Ctrl+Shift+O` | Open the current file beside its terminal |
 | `Ctrl+Shift+K` | Find a file |
 | `Ctrl+Shift+F` | Search the project |
@@ -212,7 +213,7 @@ It is the only write path in the code.
 ## Limits
 
 - **No LSP.** The Herdr editor highlights and folds code, but it gives no completion or go-to-definition.
-  Available functions: find in file, go to line, soft wrap, auto-save and terminal-link jump.
+  Available functions: find in file, go to line, toggle comment, soft wrap, auto-save and terminal-link jump.
 - **One scan per checkout.** `git status` and `--numstat` run each 2.5 s while an agent works, each 10 s when no agent works, and never when the window is away.
   A CLI branch switch, a finished terminal command, a window refocus or a local file change scans at once instead of waiting for the next tick.
   Explorer, Source Control and Diff views all read that one scan.

@@ -8,6 +8,51 @@ import { spaces, panes, focused, run, shared, setShared } from "herdr";
 export const fileKey = (path, on) => `${on ?? ""}:${path}`;
 export const baseName = (path) => path.split(/[\\/]/).pop() || path;
 
+// The language id a file gets, from its extension: EditorState colours it with
+// this, and the comment tables below key off the same value, so the two cannot
+// name different languages.
+export const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", json5: "json", svelte: "html", vue: "html", htm: "html", svg: "html", xml: "html", zsh: "bash", sh: "bash", yml: "yaml", py: "python", rb: "ruby", rs: "rust", md: "markdown", mdx: "markdown", mmd: "markdown", mermaid: "markdown" };
+
+// One marker per line, inserted after the indentation. null means the language
+// has no line comment, so nothing is inserted.
+export const LINE_COMMENT = {
+  js: "//", c: "//", cc: "//", h: "//", cpp: "//", hpp: "//", cs: "//", java: "//", go: "//", rust: "//",
+  swift: "//", kt: "//", kts: "//", scala: "//", php: "//", dart: "//", zig: "//", v: "//", proto: "//",
+  graphql: "//", gql: "//", sol: "//",
+  python: "#", ruby: "#", bash: "#", yaml: "#", perl: "#", r: "#", julia: "#", ini: "#",
+  lua: "--", sql: "--", haskell: "--", ada: "--",
+  lisp: ";", clojure: ";", scheme: ";",
+  json: null,
+};
+
+// Languages commented by wrapping the block once, because they have no line
+// marker at all.
+export const BLOCK_COMMENT = {
+  html: ["<!--", "-->"], markdown: ["<!--", "-->"], css: ["/*", "*/"], scss: ["/*", "*/"], less: ["/*", "*/"],
+};
+
+// Files whose kind is in the name instead of an extension. They all take "#",
+// which is bash's marker in the table above.
+const NAMED_COMMENT = {
+  dockerfile: "bash", containerfile: "bash", makefile: "bash", gnumakefile: "bash",
+  ".gitignore": "bash", ".gitattributes": "bash", ".dockerignore": "bash", ".npmrc": "bash",
+  ".bashrc": "bash", ".zshrc": "bash", ".profile": "bash", ".bash_profile": "bash",
+  ".editorconfig": "ini",
+};
+
+// The comment language of a file, read from its name first: `.env`, `Dockerfile`
+// and `Makefile` have no extension to split off, and `.env.local`'s last segment
+// is "local".
+export function commentLang(path) {
+  const base = baseName(String(path ?? "")).toLowerCase();
+  if (base === ".env" || base.startsWith(".env.")) return "bash";
+  const named = NAMED_COMMENT[base];
+  if (named) return named;
+  const dot = base.lastIndexOf(".");
+  const ext = dot > 0 ? base.slice(dot + 1) : "";
+  return LANG[ext] ?? ext;
+}
+
 export function editorTabs() {
   const v = shared("herdr-ade.editors");
   return v && typeof v === "object" ? v : {};
@@ -146,6 +191,86 @@ export function findMatches(text, query, limit = 2000) {
     out.push({ start: i, end: i + want.length });
   }
   return out;
+}
+
+const newlines = (s) => { let n = 0; for (let i = s.indexOf("\n"); i !== -1; i = s.indexOf("\n", i + 1)) n++; return n; };
+const indentOf = (line) => { let i = 0; while (i < line.length && (line[i] === " " || line[i] === "\t")) i++; return i; };
+const blankLine = (line) => line.trim() === "";
+
+// A line with its leading marker and one following space removed, or null.
+function unmark(line, token) {
+  const i = indentOf(line);
+  if (!line.startsWith(token, i)) return null;
+  let j = i + token.length;
+  if (line[j] === " ") j++;
+  return line.slice(0, i) + line.slice(j);
+}
+
+// Toggles comments over every line the range `start`..`end` touches. `kind` is a
+// file extension, or the language `commentLang()` resolved from a path; it decides
+// between a per-line marker and a block wrapper. Returns the range to hand to
+// replace(), the text to put there, and the selection to keep afterwards; null
+// when there is nothing to do (no marker for the language, or the text came back
+// unchanged). A range that ends at the start of a line leaves that line out, as
+// VS Code does.
+export function toggleComments(text, start, end, kind) {
+  if (typeof text !== "string") return null;
+  const name = String(kind ?? "").toLowerCase();
+  const lang = LANG[name] ?? name;
+  const token = LINE_COMMENT[lang], pair = BLOCK_COMMENT[lang];
+  if (!token && !pair) return null;
+  let a = Number.isInteger(start) ? start : 0, b = Number.isInteger(end) ? end : a;
+  if (a > b) [a, b] = [b, a];
+  a = Math.max(0, Math.min(a, text.length)); b = Math.max(0, Math.min(b, text.length));
+
+  const blockStart = text.lastIndexOf("\n", Math.max(0, a - 1)) + 1;
+  const last = b > a && b > 0 && text[b - 1] === "\n" ? b - 1 : b;
+  const at = text.indexOf("\n", last);
+  const blockEnd = at === -1 ? text.length : at;
+  const block = text.slice(blockStart, blockEnd);
+  // Splitting on "\n" keeps each "\r" at the end of its line, so CRLF text
+  // comes back byte-identical.
+  const lines = block.split("\n");
+
+  let next;
+  if (pair) {
+    const [open, close] = pair;
+    const o = block.indexOf(open), c = block.lastIndexOf(close);
+    if (o !== -1 && c > o) {
+      let inner = block.slice(o + open.length, c);
+      if (inner.startsWith(" ")) inner = inner.slice(1);
+      if (inner.endsWith(" ")) inner = inner.slice(0, -1);
+      next = block.slice(0, o) + inner + block.slice(c + close.length);
+    } else next = `${open} ${block} ${close}`;
+  } else {
+    const marked = lines.every((line) => blankLine(line) || unmark(line, token) !== null);
+    next = lines.map((line) => {
+      if (blankLine(line)) return line;
+      if (marked) return unmark(line, token);
+      const i = indentOf(line);
+      return line.slice(0, i) + token + " " + line.slice(i);
+    }).join("\n");
+  }
+  if (next === block) return null;
+
+  // A caret stays a caret: same line, same place in that line's text, so a
+  // marker inserted before it moves it along instead of pulling it left.
+  const caret = a === b;
+  let select = { start: blockStart, end: blockStart + next.length };
+  if (caret) {
+    const before = lines, after = next.split("\n");
+    const line = Math.min(newlines(text.slice(blockStart, a)), after.length - 1);
+    const oldLine = before[line] ?? "", newLine = after[line] ?? "";
+    const starts = before.slice(0, line).reduce((n, l) => n + l.length + 1, 0);
+    const column = a - blockStart - starts;
+    const shift = column >= indentOf(oldLine) ? newLine.length - oldLine.length : 0;
+    const width = newLine.endsWith("\r") ? newLine.length - 1 : newLine.length;
+    let offset = blockStart;
+    for (let i = 0; i < line; i++) offset += after[i].length + 1;
+    offset += Math.max(0, Math.min(column + shift, width));
+    select = { start: offset, end: offset };
+  }
+  return { start: blockStart, end: blockEnd, text: next, select };
 }
 
 function spaceFor(id, on) {

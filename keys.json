@@ -63,6 +63,8 @@
     "ctrl-f": "herdr-ade.findInFile",
     "cmd-g": "herdr-ade.gotoLine",
     "ctrl-g": "herdr-ade.gotoLine",
+    "cmd-/": "herdr-ade.toggleComment",
+    "ctrl-/": "herdr-ade.toggleComment",
     "ctrl-shift-o": "herdr-ade.splitRight",
     "cmd-shift-o": "herdr-ade.splitRight"
   }

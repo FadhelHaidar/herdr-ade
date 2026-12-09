@@ -16,7 +16,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
   openEditor, openFile, adoptEditorTab, jumpPosition, lineColumnOffset, fileKey, findMatches,
-  offsetPosition, openInSplit,
+  offsetPosition, openInSplit, toggleComments, commentLang, LANG, LINE_COMMENT, BLOCK_COMMENT,
 } = await import("../mods/herdr-ade/lib/editor.js");
 const { fileLinkTarget, parseRawFileLink } = await import("../mods/herdr-ade/lib/fileLink.js");
 const { fileExists } = await import("../mods/herdr-ade/lib/fileops.js");
@@ -374,4 +374,90 @@ test("a split asks Herdr for a mod pane beside the focused one", () => {
     props: { part: "editor", path: "/repo/a.ts", on: "wsl", root: "/repo", split: true, space: "s1", line: 7, column: 3 },
   });
   assert.equal(openInSplit({ path: "" }), null);
+});
+
+// ---- toggle comment (Ctrl+/) -------------------------------------------------
+
+const applyToggle = (text, start, end, ext) => {
+  const out = toggleComments(text, start, end, ext);
+  if (!out) return null;
+  return { ...out, text: text.slice(0, out.start) + out.text + text.slice(out.end) };
+};
+
+test("a caret comments its own line and stays a caret", () => {
+  const text = "const a = 1;\n  const b = 2;\n";
+  const out = applyToggle(text, 3, 3, "ts");
+  assert.equal(out.text, "// const a = 1;\n  const b = 2;\n");
+  assert.deepEqual(out.select, { start: 6, end: 6 });
+  // and back again
+  const back = applyToggle(out.text, out.select.start, out.select.end, "ts");
+  assert.equal(back.text, text);
+});
+
+test("a selected block gets one marker per line, after the indentation", () => {
+  const text = "function f() {\n  a();\n  b();\n}\n";
+  const out = applyToggle(text, 1, text.indexOf("}\n"), "js");
+  assert.equal(out.text, "// function f() {\n  // a();\n  // b();\n}\n");
+  assert.deepEqual(out.select, { start: 0, end: out.text.indexOf("\n}") });
+  assert.equal(applyToggle(out.text, out.select.start, out.select.end, "js").text, text);
+});
+
+test("a selection ending at a line start leaves that line alone", () => {
+  const text = "a\nb\nc\n";
+  // offsets 0..2 cover "a\n": the selection ends where "b" begins
+  assert.equal(applyToggle(text, 0, 2, "js").text, "// a\nb\nc\n");
+});
+
+test("blank lines inside the block stay blank", () => {
+  const text = "a\n\nb\n";
+  assert.equal(applyToggle(text, 0, 4, "js").text, "// a\n\n// b\n");
+});
+
+test("each language family gets its own marker", () => {
+  assert.equal(applyToggle("x = 1\n", 0, 0, "py").text, "# x = 1\n");
+  assert.equal(applyToggle("local x = 1\n", 0, 0, "lua").text, "-- local x = 1\n");
+  assert.equal(applyToggle("x\n", 0, 0, "ini").text, "# x\n");
+  // block-only languages wrap once, and unwrap the way they wrapped
+  const md = applyToggle("hello\n", 0, 0, "md");
+  assert.equal(md.text, "<!-- hello -->\n");
+  assert.equal(applyToggle(md.text, md.start, md.end, "md").text, "hello\n");
+  assert.equal(applyToggle("a {}\n", 0, 0, "css").text, "/* a {} */\n");
+});
+
+test("CRLF text keeps every carriage return", () => {
+  const text = "a\r\nb\r\nc\r\n";
+  // 0..4 covers "a\r\nb"; the \r belongs to its own line
+  const out = applyToggle(text, 0, 4, "js");
+  assert.equal(out.text, "// a\r\n// b\r\nc\r\n");
+  assert.equal(applyToggle(out.text, out.select.start, out.select.end, "js").text, text);
+});
+
+test("languages with no marker and no-op edits change nothing", () => {
+  assert.equal(toggleComments('{"a": 1}\n', 0, 0, "json"), null);
+  assert.equal(toggleComments("x\n", 0, 0, "xyz"), null);
+  assert.equal(toggleComments("", 0, 0, "js"), null);
+  assert.equal(toggleComments(null, 0, 0, "js"), null);
+});
+
+test("dotfiles and extensionless files still find a marker", () => {
+  // the bug that made Ctrl+/ do nothing in .env: "env" is not an extension
+  assert.equal(commentLang("/repo/.env"), "bash");
+  assert.equal(commentLang("/repo/.env.local"), "bash");
+  assert.equal(commentLang("/repo/Dockerfile"), "bash");
+  assert.equal(commentLang("/repo/Makefile"), "bash");
+  assert.equal(commentLang("/repo/.gitignore"), "bash");
+  assert.equal(commentLang("/repo/.editorconfig"), "ini");
+  assert.equal(commentLang("/repo/a.ts"), "js");
+  assert.equal(commentLang("/repo/a.md"), "markdown");
+  assert.equal(commentLang("/repo/a.xyz"), "xyz");
+  assert.equal(commentLang("/repo/a"), "");
+  assert.equal(applyToggle("A=1\nB=2\n", 0, 5, commentLang("/repo/.env")).text, "# A=1\n# B=2\n");
+});
+
+test("every language the editor colours has a comment decision", () => {
+  const noComment = new Set(["json"]);
+  for (const lang of new Set(Object.values(LANG))) {
+    const known = LINE_COMMENT[lang] !== undefined || Boolean(BLOCK_COMMENT[lang]) || noComment.has(lang);
+    assert.ok(known, `no comment table entry for ${lang}`);
+  }
 });
