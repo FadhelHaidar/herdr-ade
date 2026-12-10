@@ -388,20 +388,22 @@ test("my-tabs drag-to-reorder survives capture-phase on_window_mouse_up", async 
   const winMouseUp = callOf(winUpNode.node, "on_window_mouse_up", "left");
 
   // Drag tab 1 onto tab 2 with capture-phase on_window_mouse_up firing first.
+  // The press selects at once (like a shortcut); the release then reorders.
   callOf(tab1.node, "on_mouse_down", "left")({ click_count: 1 }, makeCx());
   winMouseUp({}, makeCx());
   callOf(tab2.node, "on_mouse_up", "left")({}, makeCx());
   flushTimers();
-  assert.deepEqual(runs, [["tab.move", { id: "t1", index: 2 }]]);
+  assert.deepEqual(runs, [["tab.select", { id: "t1" }], ["tab.move", { id: "t1", index: 2 }]]);
   assert.equal(view.pressed, null);
 
-  // Release outside tabs clears pressed state on next tick.
+  // Release outside tabs clears pressed state on next tick. The press still
+  // selects at once; only the reorder is skipped when nothing is dragged onto.
   runs.length = 0;
   callOf(tab1.node, "on_mouse_down", "left")({ click_count: 1 }, makeCx());
   winMouseUp({}, makeCx());
   flushTimers();
   assert.equal(view.pressed, null);
-  assert.deepEqual(runs, []);
+  assert.deepEqual(runs, [["tab.select", { id: "t1" }]]);
 });
 
 test("better-sidebar renders Orca-style unified bordered hover/active cards for spaces and agents", async () => {

@@ -58,3 +58,41 @@ test("a squeezed panel keeps the icons and drops the labels", () => {
   assert.equal(labels(250), 2, "the label still fits at the threshold");
   assert.equal(labels(220), 1, "icons only when squeezed to the layout minimum");
 });
+
+test("a mouse press switches the mode at once; the click does not repeat it", () => {
+  runCalls = [];
+  layoutTree = {
+    id: "root",
+    children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }],
+  };
+  const cx = context();
+  const tabs = new DrawerTabs();
+  tabs.init({}, cx);
+  const found = walk(nodeOf, tabs.render(cx));
+  const node = found.find((entry) => entry.node.id === "drawer-tab-files").node;
+  const down = node.calls.find(([prop, args]) => prop === "on_mouse_down" && args[0] === "left")[1][1];
+  down({}, cx);
+  assert.deepEqual(runCalls, [
+    ["layout.show", { id: "panel" }],
+    ["layout.select", { stack: "panel-body", child: "files" }],
+  ], "press switches immediately, like a shortcut");
+  node.onClick({}, cx);
+  assert.equal(runCalls.length, 2, "the follow-up click must not select a second time");
+});
+
+test("keyboard activation still switches, with no press before it", () => {
+  runCalls = [];
+  layoutTree = {
+    id: "root",
+    children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }],
+  };
+  const cx = context();
+  const tabs = new DrawerTabs();
+  tabs.init({}, cx);
+  const found = walk(nodeOf, tabs.render(cx));
+  found.find((entry) => entry.node.id === "drawer-tab-search").node.onClick({}, cx);
+  assert.deepEqual(runCalls, [
+    ["layout.show", { id: "panel" }],
+    ["layout.select", { stack: "panel-body", child: "search" }],
+  ]);
+});

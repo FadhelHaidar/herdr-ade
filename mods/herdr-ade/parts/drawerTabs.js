@@ -16,6 +16,9 @@ export class DrawerTabs {
     this.fallback = "scm";
     this.getActive = p?.activeTab ?? null;
     this.onSelect = p?.onSelect ?? null;
+    // The mouse-down select below fires first; the click handler replays it
+    // for keyboard activation, so a press that already selected skips it.
+    this.lastPointerSelect = null;
   }
 
   // The panel squeezes to 220 px in the layout; below ~250 there is no room for
@@ -51,7 +54,21 @@ export class DrawerTabs {
           .border_b(2).border_color(on ? th.foreground : "#00000000")
           .text_color(on ? th.foreground : th.dim)
           .hover((s) => s.text_color(th.foreground))
-          .on_click((_e, cx) => { this.select(id, cx); cx.notify(); })
+          // Switch on press, like keyboard shortcuts do: on_click waits for
+          // the release, which adds a whole press duration of lag.
+          .on_mouse_down("left", (_e, cx) => {
+            this.select(id, cx);
+            this.lastPointerSelect = { id, at: Date.now() };
+            cx.notify();
+          })
+          .on_click((_e, cx) => {
+            const recent = this.lastPointerSelect;
+            // A mouse press already selected above; this replays it for
+            // keyboard activation, which counts as a click with no press.
+            if (recent && recent.id === id && Date.now() - recent.at < 750) return;
+            this.select(id, cx);
+            cx.notify();
+          })
           .child(icon(glyph, 12).flex_none())
           .when(!narrow, (el) => el.child(div().truncate().text_size(11.5).child(t(label))))
           .tooltip(t(label));

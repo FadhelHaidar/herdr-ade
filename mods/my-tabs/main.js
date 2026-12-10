@@ -167,6 +167,11 @@ export default class Tabs extends View {
           this.pressReleaseTask = null;
           this.pressToken = {};
           this.pressed = c.id;
+          // Switch on press, like keyboard shortcuts do: waiting for the
+          // release adds a whole press duration of lag to every click.
+          // Unconditional (even for the active tab) so a press still
+          // focuses the tab, exactly as the old mouse-up select did.
+          run("tab.select", { id: c.id });
           if (e.click_count === 2) run("tab.rename", { id: c.id });
         })
         .on_mouse_up("left", (_e, cx) => {
@@ -174,7 +179,9 @@ export default class Tabs extends View {
           const fromId = this.pressed;
           this.clearPress();
           if (fromId && fromId !== c.id && shown.some(x => x.id === fromId)) run("tab.move", { id: fromId, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
-          else run("tab.select", { id: c.id });
+          // Same-tab releases already selected on press; only a release
+          // with no recorded press (press began outside the tab) selects.
+          else if (!fromId) run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "my-menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(isDiff, el => el.child(svg("mods/herdr-ade/icons/git-compare.svg").size(14).text_color(t.muted)))
