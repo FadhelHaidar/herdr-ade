@@ -195,7 +195,7 @@ export class SpaceAgents {
       .hover((s) => s.bg(withAlpha(t.foreground, "17")))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(idle ? t.muted : t.foreground).child(this.name(a)))
+      .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(idle ? t.muted : t.foreground).child(this.name(a)))
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
       .when(Boolean(when), (el) => el.child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(this.now - when))))
       .child(statusMark(t, this.shownStatus(a, subs)));

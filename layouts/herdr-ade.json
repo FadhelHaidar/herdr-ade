@@ -45,7 +45,10 @@
               },
               "window_drag": true,
               "content": {
-                "mod": "workspace-chrome"
+                "mod": "herdr-ade",
+                "props": {
+                  "part": "brand"
+                }
               }
             },
             {

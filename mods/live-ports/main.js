@@ -112,8 +112,8 @@ export default class LivePorts extends View {
     const count = groupsOf(d).reduce((n, g) => n + g.ports.length, 0);
     this.viewport = globalThis.window?.viewport_size?.();
     return h_flex().size_full().justify_end().px(8).items_center().bg(t.chrome).border_t(1).border_color(t.border)
-      .child(h_flex().id("ports-button").h(20).px(7).gap(5).items_center().rounded(5)
-        .text_size(11.8).text_color(count ? t.foreground : t.muted)
+      .child(h_flex().id("ports-button").h(20).px(7).gap(5).items_center().rounded(6)
+        .text_size(12).text_color(count ? t.foreground : t.muted)
         .cursor_pointer().hover((s) => s.bg(t.hover))
         .tooltip(`${count} workspace · ${d.external.length} external ports`)
         .on_mouse_move((e) => { this.anchor = e.bounds; })
@@ -205,7 +205,7 @@ export default class LivePorts extends View {
   }
 
   portRow(p, t) {
-    const action = (id, name, tip, onClick) => div().id(id).size(22).flex().items_center().justify_center().rounded(5)
+    const action = (id, name, tip, onClick) => div().id(id).size(22).flex().items_center().justify_center().rounded(6)
       .text_color(t.muted).cursor_pointer().tooltip(tip).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
       .child(icon(name, 13));

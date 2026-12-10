@@ -51,7 +51,7 @@ export default class WorkspaceStatus extends View {
     // null/omitted: full consolidated status bar (commands + live-ports button + machine).
     const part = this.part ?? props()?.part;
     if (part === "commands" || part === "machine") {
-      return h_flex().size_full().min_w(0).px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+      return h_flex().size_full().min_w(0).px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(12).text_color(t.muted)
         .when(part !== "commands", el => el.child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer")))
         .when(part !== "machine", el => el
           .child(div().flex_1())
@@ -59,7 +59,7 @@ export default class WorkspaceStatus extends View {
           .child(div().id("palette").flex_none().cursor_pointer().text_color(t.dim).on_click(() => run("app.palette")).child(this.hint())));
     }
     this.ports?.syncPrograms(cx);
-    return h_flex().size_full().min_w(0).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+    return h_flex().size_full().min_w(0).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(12).text_color(t.muted)
       .child(h_flex().flex_1().min_w(0).h_full().px(14).gap(16).items_center()
         .child(div().flex_1())
         .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))

@@ -32,7 +32,7 @@ The app writes its own `AGENTS.md` guide and the `.d.ts` files into the home on 
 
 It does **not** make a Herdr home.
 The target must already be a home where Herdr ran,
-because the layout mounts the stock `workspace-chrome` mod (brand block plus 10 icon files that the shell mods load) and Herdr, not this script, puts that data there.
+because the shell mods load 10 icon files from the stock `workspace-chrome` mod and the brand strip opens Herdr's `picker`, and Herdr, not this script, puts that data there.
 
 Nothing else is copied.
 Recovery data is not copied and the target is **not** pruned:

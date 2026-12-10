@@ -10,23 +10,17 @@ An Agent Development Environment for Herdr: the spaces sidebar and pill tab bar 
 column root (titlebar: none, background: canvas)
 ├─ row body (divider 1 px, hover: accent)
 │  ├─ column sidebar (268 px, background: chrome)
-│  │  ├─ block brand (46 px, draggable) — Herdr logo, search and sidebar buttons
-│  │  ├─ block spaces (weight 1) — machines, folders, spaces, agents, footer
-│  │  └─ block sidebar-footer (69 px) — Settings row, agent count, Add machine
+│  │  ├─ block brand (46 px, draggable) — herdr-ade `brand`: logo, picker, hide-sidebar toggle
+│  │  └─ block spaces (weight 1) — machines, folders, spaces, agents, embedded footer
 │  └─ column work
 │     ├─ row tabs-row (42 px, background: chrome)
-│     │  ├─ block tabs — pill tab bar, +, window controls, sidebar toggle
-│     │  ├─ block actions (108 px) — run button and its menu
-│     │  └─ block panel-toggle (36 px) — shows or hides the right panel
+│     │  └─ block tabs — pill tab bar, +, Actions control, right-panel toggle, window controls
 │     └─ row work-body (divider 1 px, hover: accent)
 │        ├─ column main-frame → block main
 │        └─ column panel (368 px fixed, min 220 in a narrow window)
-│           ├─ block drawer-header (42 px) → stack panel-body
-│           │  └─ blocks files | scm | search
+│           └─ block drawer → tabs + active files | scm | search
 └─ row status-row (28 px)
-   ├─ block status-commands (weight 1) — folder, branch, Ctrl+Shift+P hint
-   ├─ block live-ports (64 px) — plug icon and workspace port count
-   └─ block status (120 px) — machine name
+   └─ block status — commands, live-ports button, machine
 └─ block ade-host (0 px) — always mounted, never seen
 ```
 
@@ -51,19 +45,19 @@ column root (titlebar: none, background: canvas)
 
 One layout file, `layouts/herdr-ade.json`, a `column` root with `titlebar: none`, `background: canvas`, and `terminal_menu: my-menu` (the right-click menu for panes).
 
-Thirteen shell mods from `VladTemp27/herdr-orca` (Apache-2.0) draw the frame. Six are in the layout: `better-sidebar` (blocks `spaces`, `sidebar-footer`, `panel-toggle`, each with a `props.view`), `my-tabs` (`tabs`), `my-pane` (each pane's `header` block), `t3-actions` (`actions`), `my-status` (`status-commands`, `status`), `live-ports` (`live-ports`). Seven open on demand as popups and dialogs: `my-menu`, `my-new-menu`, `my-worktree`, `new-worktree`, `new-project`, `open-vscode`, `project-settings`. An eighth, `open-zed`, is `open-vscode` for Zed.
+Thirteen shell mods from `VladTemp27/herdr-orca` (Apache-2.0) draw the frame. Six blocks are in the layout: `better-sidebar` (`spaces`, with the footer and the group/note/card popups behind `props.view`), `my-tabs` (`tabs`, which also carries the right-panel toggle, the Actions control and the window buttons), `my-pane` (each pane's `header` block), `my-status` (`status`, with its live-ports button), and `herdr-ade` twice (`brand`, `drawer`); plus its 0 px `host`. Seven open on demand as popups and dialogs: `my-menu`, `my-new-menu`, `my-worktree`, `new-worktree`, `new-project`, `open-vscode`, `project-settings`. An eighth, `open-zed`, is `open-vscode` for Zed. `t3-actions` and `live-ports` open from the tab bar and the status bar.
 
-`mods/herdr-ade/` is one multi-part ES module for the IDE, selected by `props.part`: `host` (0 px command dispatcher), `files`, `scm`, `search`, `editor`, `diff`, `review`, `finder`, `fileMenu`, `filePrompt`, `fileDelete`, `unsaved`, `drawerTabs`. Its `link.js` is the terminal Ctrl+Click handler. The IDE parts come from 2code at `3be336e1205`; `NOTICE` and `mods/herdr-ade/NOTICE` name both upstreams.
+`mods/herdr-ade/` is one multi-part ES module for the IDE, selected by `props.part`: `host` (0 px command dispatcher), `files`, `scm`, `search`, `editor`, `diff`, `review`, `finder`, `brand`, `fileMenu`, `filePrompt`, `fileDelete`, `unsaved`, `drawerTabs`. Its `link.js` is the terminal Ctrl+Click handler. The IDE parts come from 2code at `3be336e1205`; `NOTICE` and `mods/herdr-ade/NOTICE` name both upstreams.
 
 - **Herdr API it uses:** `openOverlay`, `closeOverlay`, `run`, `nextCommand`, `shared` / `setShared`, `cx.spawn`, `cx.timer.every`, `watchFolder`, `exec`, `panes`, `spaces`, `machines`, `window`, `settings`, `notify`, `FocusHandle`, `InputState`, `EditorState`, `TextView`. Mods never import each other; state crosses on `shared()` keys, such as `herdr-ade.command`, `herdr-ade.editors`, `live-ports`, `better-sidebar.space-order`.
-- **Herdr's own mods it calls by name** (they come from Herdr, not this repo): `workspace-chrome` for the 46 px brand block and ten `mods/workspace-chrome/*.svg` icons, `confirm` for destructive dialogs, `machine-add` for "Add machine".
+- **Herdr's own mods it calls by name** (they come from Herdr, not this repo): ten `mods/workspace-chrome/*.svg` icons, `picker` for the brand strip's search button, `confirm` for destructive dialogs, `machine-add` for "Add machine".
 - **Programs:** `git` (`status`, `diff --numstat`, `log` for the graph, commit/branch/sync), `rg` with `git grep` as the fallback, `hc send` for review notes, `sh` (POSIX, positional argv, base64 for bytes) for every remote read and write, PowerShell for local Windows operations.
 - **Art:** Lucide icons (ISC) in `mods/herdr-ade/icons/`, Material Icon Theme (MIT) file-type icons in `icons/files/`, Herdr's own chrome glyphs; two themes, `themes/herdr-ade-dark.json` and `herdr-ade-light.json`, applied with `app.theme`.
 
 ## Watch out
 
 - **Only six of the thirteen shell mods are drawn.** Editing `my-menu`, `new-worktree` or `open-vscode` shows nothing until you actually open it. That is the first thing a fresh build gets wrong.
-- **`mods/workspace-chrome/` is not in this repo.** It is a Herdr-shipped mod, called by path. A build that copies only these folders has no brand block and no chevrons until Herdr's own first-run install has run.
+- **`mods/workspace-chrome/` is not in this repo.** It is a Herdr-shipped mod, called by path. A build that copies only these folders has no chevrons until Herdr's own first-run install has run. The 46 px brand block is ours (`herdr-ade`, `part: "brand"`).
 - **No DOM, no `setTimeout`, no cross-mod import.** Use `cx.timer.*`, `cx.spawn`, and `shared()` / `setShared()`. Timer loops that read `nextCommand()` need the `if (cx.spawn && !checking())` guard, or `herdr-app check` reports a stranded task.
 - **QuickJS `buffer` and `crypto` are stubs.** `Buffer.from(x, "utf8").toString("base64")` returns `""`, and `createHash().update()` ignores byte arrays. Every UTF-8 and base64 conversion lives in `mods/herdr-ade/lib/remoteFs.js`.
 - **A hidden part gets no `nextCommand()`.** The 0 px `ade-host` is always mounted for that reason, and panel commands go through `shared("herdr-ade.command")` with `{ name, nonce }`.

@@ -15,6 +15,7 @@ import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, fe
 import { here, repoOf } from "../lib/git.js";
 import { openFile, openDiffTab } from "../lib/editor.js";
 import { icon, badge, find } from "../lib/ui.js";
+import { iconSize, radius, space, type } from "../lib/tokens.js";
 
 // The folder on its machine, like the top bar's key: a space object's own
 // timestamps change constantly, so JSON.stringify(here()) never settles.
@@ -61,21 +62,21 @@ const store = (key, value) => {
 
 // A small square button for a row or a group header.
 function glyph(id, th, name, label, onClick) {
-  return div().id(id).size(20).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer()
+  return div().id(id).size(20).flex_none().flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer()
     .text_color(th.dim).hover((s) => s.bg(th.raised).text_color(th.foreground)).tooltip(label)
     .on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx); })
-    .child(icon(name, 12));
+    .child(icon(name, iconSize.inline));
 }
 
 // A text chip: the sync row and the commit row.
 function chip(id, th, label, onClick, { primary = false, active = false, disabled = false } = {}) {
-  const el = div().id(id).h(24).px(9).flex_none().flex().items_center().justify_center().rounded(5).text_size(11.5)
+  const el = div().id(id).h(24).px(space.lg).flex_none().flex().items_center().justify_center().rounded(radius.control).text_size(type.body)
     .border_1().border_color(primary ? th.solid : th.input)
     .bg(primary ? (disabled ? th.raised : th.solid) : active ? th.raised : th.background)
     .text_color(primary ? (disabled ? th.dim : th.solid_foreground) : disabled ? th.dim : th.foreground)
     .child(label);
   if (disabled || !onClick) return el;
-  return el.cursor_pointer().hover((s) => s.opacity(0.85)).on_click(onClick);
+  return el.cursor_pointer().hover((s) => s.opacity(0.85)).transition("opacity", 120).on_click(onClick);
 }
 
 export class Scm {
@@ -659,8 +660,8 @@ export class Scm {
 
   groupHeader(group, th) {
     const staged = group.section === "staged";
-    return h_flex().h(26).flex_none().px(10).gap(6).items_center()
-      .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(th.dim)
+    return h_flex().h(26).flex_none().px(space.md).gap(space.sm).items_center()
+      .child(div().flex_1().min_w(0).truncate().text_size(type.meta).font_semibold().text_color(th.dim)
         .child(`${group.title} · ${group.entries.length}`))
       .when(group.section !== "conflict", (el) => el.child(glyph(`scm-all-${group.section}`, th, staged ? "undo" : "plus",
         staged ? t("unstageAllFiles") : t("stageAllFiles"),
@@ -672,14 +673,14 @@ export class Scm {
     const rowKey = `${section}:${entry.path}`, arming = this.confirm === rowKey, hovered = this.hoverRow === rowKey;
     const actions = !narrow || hovered || arming;
     const status = section === "conflict" ? "!" : section === "worktree" && entry.status === "?" ? "U" : entry.status;
-    const discard = h_flex().id(`scm-discard-${rowKey}`).h(20).px(arming ? 5 : 0).flex_none().items_center().justify_center().rounded(4)
+    const discard = h_flex().id(`scm-discard-${rowKey}`).h(20).px(arming ? 5 : 0).flex_none().items_center().justify_center().rounded(radius.tiny)
       .when(hovered || arming, (el) => el.cursor_pointer().text_color(arming ? th.ansi1 : th.dim)
         .when(arming, (x) => x.bg(th.ansi1 + "14"))
         .hover((s) => s.text_color(th.ansi1)).tooltip(t("discardChanges"))
         .on_click((e, cx) => { cx.stop_propagation(); this.discardEntry(entry, cx); }))
-      .when(arming, (el) => el.text_size(11).child(t("discardConfirm")))
-      .when(!arming, (el) => el.child(icon("undo", 12)));
-    const row = h_flex().id(`scm-row-${rowKey}`).h(28).flex_none().mx(4).px(6).gap(6).items_center().rounded(4).cursor_pointer()
+      .when(arming, (el) => el.text_size(type.meta).child(t("discardConfirm")))
+      .when(!arming, (el) => el.child(icon("undo", iconSize.inline)));
+    const row = h_flex().id(`scm-row-${rowKey}`).h(28).flex_none().mx(space.sm).px(space.md).gap(space.sm).items_center().rounded(radius.control).cursor_pointer()
       .hover((s) => s.bg(th.hover))
       .on_click(() => this.openMainDiff(entry, section))
       .on_hover((h, cx) => {
@@ -688,11 +689,11 @@ export class Scm {
         else if (this.hoverRow === rowKey) { this.hoverRow = null; if (this.confirm === rowKey) this.confirm = null; }
         if (this.hoverRow !== prevHover || this.confirm !== prevConfirm) cx.notify();
       })
-      .child(image(fileIcon(entry.path, false, false, dark)).size(14).flex_none())
+      .child(image(fileIcon(entry.path, false, false, dark)).size(16).flex_none())
       .child(narrow
         ? div().flex_1().min_w(0).truncate().text_color(th.foreground).child(name)
         : div().flex_none().max_w(150).truncate().text_color(th.foreground).child(name))
-      .when(!narrow, (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(entry.from ? `← ${entry.from}` : dir)));
+      .when(!narrow, (el) => el.child(div().flex_1().min_w(0).truncate().text_size(type.meta).text_color(th.dim).child(entry.from ? `← ${entry.from}` : dir)));
     if (actions) {
       row.child(glyph(`scm-open-${rowKey}`, th, "file", t("open"), (_e, cx) => this.openPath(entry, cx)));
       row.child(glyph(`scm-diff-${rowKey}`, th, "maximize", t("viewDiffRow"), () => this.openDiff(entry)));
@@ -716,10 +717,10 @@ export class Scm {
   // An unborn branch and a scan that failed both look empty from here; the
   // repo, branch and machine, and git's own words, say which one it is.
   emptyGraph(th) {
-    return div().p(10).gap(2)
-      .child(div().text_size(12).text_color(th.dim).child(t("noCommits")))
-      .child(div().text_size(11).text_color(th.dim).child(`${this.branch ?? "?"} · ${this.root ?? "?"} · ${this.on ?? "local"}`))
-      .when(Boolean(this.graphError), (row) => row.child(div().text_size(11).text_color(th.ansi1).child(this.graphError)));
+    return div().p(space.xl).gap(space.xs)
+      .child(div().text_size(type.body).text_color(th.dim).child(t("noCommits")))
+      .child(div().text_size(type.meta).text_color(th.dim).child(`${this.branch ?? "?"} · ${this.root ?? "?"} · ${this.on ?? "local"}`))
+      .when(Boolean(this.graphError), (row) => row.child(div().text_size(type.meta).text_color(th.ansi1).child(this.graphError)));
   }
 
   graphSection(th, colors = laneColors(th)) {
@@ -727,14 +728,14 @@ export class Scm {
     const shown = `${info.count}${info.more ? "+" : ""}`;
     // The count is only honest while the rows are: a collapsed section skips the
     // ref refreshes, and `↑3` under a sync row reading `↑0` is worse than nothing.
-    const header = h_flex().id("scm-graph-header").h(26).flex_none().px(10).gap(6).items_center().cursor_pointer()
+    const header = h_flex().id("scm-graph-header").h(26).flex_none().px(space.md).gap(space.sm).items_center().cursor_pointer()
       .hover((s) => s.bg(th.hover))
       .on_click((_e, cx) => this.toggleGraph(cx))
-      .child(icon(this.graphOpen ? "chevron-down" : "chevron-right", 12).text_color(th.dim))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(th.dim)
+      .child(icon(this.graphOpen ? "chevron-down" : "chevron-right", iconSize.inline).text_color(th.dim))
+      .child(div().flex_1().min_w(0).truncate().text_size(type.meta).font_semibold().text_color(th.dim)
         .child(this.commits.length ? `${t("graph").toUpperCase()} · ${this.commits.length}` : t("graph").toUpperCase()))
       .when(this.graphOpen && !this.graphNeedsRefresh && info.count > 0, (el) => el
-        .child(div().id("scm-graph-unpushed").flex_none().text_size(10.5).text_color(th.ansi3)
+        .child(div().id("scm-graph-unpushed").flex_none().text_size(type.meta).text_color(th.ansi3)
           .tooltip(t("unpushedCount", { count: shown })).child(`↑${shown}`)))
       .child(glyph("scm-graph-history", th, "clock", t("history"), () => this.openHistory()));
     if (!this.graphOpen) return v_flex().flex_none().child(header);
@@ -778,29 +779,29 @@ export class Scm {
     const color = colors[commit.lane % colors.length];
     const dot = div().absolute().left(3 + commit.lane * LANE_W - 3).top(GRAPH_ROW / 2 - 4).size(8).rounded(4);
     cell.child(unpushed ? dot.bg(th.background).border_1().border_color(color) : dot.bg(color));
-    return h_flex().id(`scm-graph-${commit.short}`).h(GRAPH_ROW).flex_none().mx(4).px(4).gap(6).items_center().rounded(4).cursor_pointer()
+    return h_flex().id(`scm-graph-${commit.short}`).h(GRAPH_ROW).flex_none().mx(space.sm).px(space.sm).gap(space.sm).items_center().rounded(radius.control).cursor_pointer()
       .hover((s) => s.bg(th.hover))
       .child(cell)
       .child(div().flex_1().min_w(0).truncate().text_color(th.foreground).child(commit.subject))
-      .when(Boolean(label), (el) => el.child(div().flex_none().max_w(96).truncate().h(15).px(5).flex().items_center().rounded(3).text_size(10)
+      .when(Boolean(label), (el) => el.child(div().flex_none().max_w(96).truncate().h(15).px(5).flex().items_center().rounded(radius.tiny).text_size(type.meta)
         .bg((label.kind === "tag" ? th.ansi3 : th.ansi5) + "22")
         .text_color(label.kind === "tag" ? th.ansi3 : th.ansi5)
         .child(label.name)))
-      .child(div().flex_none().max_w(88).truncate().text_size(10.5).text_color(th.dim).child(commit.author));
+      .child(div().flex_none().max_w(88).truncate().text_size(type.meta).text_color(th.dim).child(commit.author));
   }
 
   // The action's error, at the foot of the panel. Git hints run to 20 lines, so
   // the text scrolls under a cap and its clear button stays reachable.
   noteRow(th) {
-    return h_flex().flex_none().gap(8).px(12).py(6).items_start().border_t(1).border_color(th.border)
+    return h_flex().flex_none().gap(space.lg).px(space.xl).py(space.md).items_start().border_t(1).border_color(th.border)
       .child(div().id("scm-note").flex_1().min_w(0).max_h(NOTE_MAX_H).overflow_y_scroll()
-        .text_size(11).text_color(th.ansi1).child(this.note))
+        .text_size(type.meta).text_color(th.ansi1).child(this.note))
       .child(glyph("scm-note-clear", th, "x", t("clearMessage"), (_e, cx) => { this.note = null; cx.notify(); }));
   }
 
   field(id, focused, child) {
     const th = theme();
-    return div().id(id).w_full().px(10).rounded(6).border_1().border_color(focused ? th.accent : th.input).bg(th.background).cursor_text()
+    return div().id(id).w_full().px(space.md).rounded(radius.control).border_1().border_color(focused ? th.accent : th.input).bg(th.background).cursor_text()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(child);
   }
 
@@ -835,23 +836,23 @@ export class Scm {
     const rowOpts = { narrow, dark };
     const rows = groups.flatMap((group) => [this.groupHeader(group, th), ...group.entries.map((entry) => this.entryRow(entry, group.section, th, rowOpts))]);
 
-    const header = h_flex().h(36).flex_none().px(10).gap(8).items_center().border_b(1).border_color(th.border)
-      .child(icon("git-commit", 14).text_color(th.muted))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(th.muted).child(t("sourceControl")))
+    const header = h_flex().h(36).flex_none().px(space.md).gap(space.lg).items_center().border_b(1).border_color(th.border)
+      .child(icon("git-commit", iconSize.inline).text_color(th.muted))
+      .child(div().flex_1().min_w(0).truncate().text_size(type.body).text_color(th.muted).child(t("sourceControl")))
       .when(Boolean(this.stats.add || this.stats.del), (el) => el
-        .child(div().text_size(11).text_color(th.ansi2).child(`+${this.stats.add}`))
-        .child(div().text_size(11).text_color(th.ansi1).child(`-${this.stats.del}`)))
-      .child(div().text_size(11).text_color(th.dim).child(`${staged}/${staged + working}`))
+        .child(div().text_size(type.meta).text_color(th.ansi2).child(`+${this.stats.add}`))
+        .child(div().text_size(type.meta).text_color(th.ansi1).child(`-${this.stats.del}`)))
+      .child(div().text_size(type.meta).text_color(th.dim).child(`${staged}/${staged + working}`))
       .child(glyph("scm-open-diff", th, "maximize", t("viewDiffRow"), () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", tab: "changes" } })));
 
-    const syncRow = h_flex().h(30).flex_none().px(10).gap(6).items_center().border_b(1).border_color(th.border)
-      .child(icon("git-branch", 12).text_color(th.dim))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(th.muted).child(since))
+    const syncRow = h_flex().h(30).flex_none().px(space.md).gap(space.sm).items_center().border_b(1).border_color(th.border)
+      .child(icon("git-branch", iconSize.inline).text_color(th.dim))
+      .child(div().flex_1().min_w(0).truncate().text_size(type.body).text_color(th.muted).child(since))
       .child(chip("scm-fetch", th, t("fetch"), (_e, cx) => this.syncAction("fetch", cx), { disabled: !this.root || this.busy }))
       .child(chip("scm-pull", th, t("pull"), (_e, cx) => this.syncAction("pull", cx), { disabled: !this.root || this.busy }))
       .child(chip("scm-push", th, t("push"), (_e, cx) => this.syncAction("push", cx), { disabled: !this.root || this.busy }));
 
-    const empty = div().p(10).text_size(12).text_color(th.dim)
+    const empty = div().p(space.xl).text_size(type.body).text_color(th.dim)
       .child(this.error ?? (!this.root ? (this.loading ? t("changesLoading") : t("noFolder")) : t("noChanges")));
     const list = div().flex_1().min_h(0).relative()
       .child(v_flex().id("scm-list").absolute().inset_0().overflow_y_scroll().py(2).children(rows)
@@ -871,22 +872,22 @@ export class Scm {
         .child(commitPush.w_full())
       : h_flex().gap(6).items_center().child(amend).child(div().flex_1()).child(commitPush).child(commit);
 
-    const commitBox = v_flex().flex_none().p(10).gap(6).border_t(1).border_color(th.border)
-      .child(h_flex().items_center().gap(6)
-        .child(div().flex_1().text_size(11).font_semibold().text_color(th.dim).child(t("commitSection").toUpperCase()))
-        .child(div().text_size(11).text_color(staged ? th.foreground : th.dim).child(staged ? String(staged) : t("noStaged"))))
-      .child(this.field("scm-summary", this.focus === "summary", Input.new(this.summaryState).h(28).text_size(12).text_color(th.foreground)))
-      .child(this.field("scm-body", this.focus === "body", Textarea.new(this.bodyState).py(6).text_size(12).text_color(th.foreground)))
+    const commitBox = v_flex().flex_none().p(space.lg).gap(space.md).border_t(1).border_color(th.border)
+      .child(h_flex().items_center().gap(space.md)
+        .child(div().flex_1().text_size(type.meta).font_semibold().text_color(th.dim).child(t("commitSection").toUpperCase()))
+        .child(div().text_size(type.meta).text_color(staged ? th.foreground : th.dim).child(staged ? String(staged) : t("noStaged"))))
+      .child(this.field("scm-summary", this.focus === "summary", Input.new(this.summaryState).h(28).text_size(type.body).text_color(th.foreground)))
+      .child(this.field("scm-body", this.focus === "body", Textarea.new(this.bodyState).py(space.md).text_size(type.body).text_color(th.foreground)))
       .child(commitRow);
 
-    return v_flex().id("scm").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
+    return v_flex().id("scm").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(type.body)
       .on_size_change((size) => { this.panelHeight = size.height; })
       .on_window_mouse_move((e, cx) => this.dragTo(e, cx))
       .on_window_mouse_up("left", (_e, cx) => this.endDrag(cx))
       .child(header)
       .child(syncRow)
       .child(list)
-      .when(this.limited, (el) => el.child(div().px(12).py(4).text_size(11).text_color(th.dim).child(t("changesLimited"))))
+      .when(this.limited, (el) => el.child(div().px(space.xl).py(space.sm).text_size(type.meta).text_color(th.dim).child(t("changesLimited"))))
       .child(this.graphSection(th, colors))
       .child(commitBox)
       .when(Boolean(this.note), (el) => el.child(this.noteRow(th)));

@@ -100,7 +100,7 @@ function menu(view) {
     .on_click(() => { done(); picks[at](); })
     .child(i).child(div().flex_1().min_w(0).truncate().child(label));
   const listH = Math.min(352, list.length * 32);
-  return v_flex().id("actions-menu").w_full().min_h(0).p(6).bg(t.popover).text_size(13)
+  return v_flex().id("actions-menu").w_full().min_h(0).p(6).bg(t.popover).text_size(12)
     .track_focus(view.keys).on_key_down((e, cx) => {
       if (e.key === "down") view.at = (view.at + 1) % picks.length;
       else if (e.key === "up") view.at = (view.at + picks.length - 1) % picks.length;

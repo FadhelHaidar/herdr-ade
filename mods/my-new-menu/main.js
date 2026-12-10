@@ -59,7 +59,7 @@ export default class NewMenu extends View {
     this.handle?.release?.();
   }
   row(t, id, icon, name, action, hint = "", enabled = true) {
-    return h_flex().id(id).h(31).px(9).gap(10).rounded(7).items_center().flex_none()
+    return h_flex().id(id).h(31).px(9).gap(10).rounded(8).items_center().flex_none()
       .text_color(enabled ? t.foreground : t.dim).when(enabled, el => el.hover(s => s.bg(t.selected)))
       .on_click(() => { if (enabled) { closeOverlay(props()?.overlay); action(); } })
       .child(icon).child(div().flex_1().min_w(0).truncate().child(name)).child(div().flex_none().text_size(11).text_color(t.dim).child(hint));
@@ -71,7 +71,7 @@ export default class NewMenu extends View {
     const installed = this.agents.filter(a => a.installed);
     const choices = [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
     const listH = Math.min(280, Math.max(36, choices.length * 31));
-    return v_flex().w_full().min_h(0).bg(t.popover).p(5).text_size(12.8)
+    return v_flex().w_full().min_h(0).bg(t.popover).p(5).text_size(12)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;

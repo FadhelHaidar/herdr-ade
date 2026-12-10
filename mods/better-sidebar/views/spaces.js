@@ -872,7 +872,7 @@ export class Spaces {
       const tint = groupTint(t, group.color);
       const ids = mine.flatMap((r) => this.rowIds(r));
       // The header and its projects share one block, tinted with the folder's color.
-      out.push(this.own(v_flex().id(`group-block-${tag}`).flex_none().mt(4).rounded(9)
+      out.push(this.own(v_flex().id(`group-block-${tag}`).flex_none().mt(4).rounded(8)
         .when(Boolean(tint), (el) => el.bg(tint).pb(folded ? 0 : 4))
         .child(this.groupHeader(group, m, ids, folded, shown, t))
         .when(!folded, (el) => el.child(mine.length
@@ -900,7 +900,7 @@ export class Spaces {
       .pr(4)
       .gap(7)
       .items_center()
-      .rounded(7)
+      .rounded(8)
       .cursor_pointer()
       .when(target, (el) => el.bg(t.accent + "33").border_1().border_color(t.accent))
       .when(!target, (el) => el.hover((s) => s.bg(t.hover)))
@@ -1005,7 +1005,7 @@ export class Spaces {
       .my(3)
       .px(10)
       .py(6)
-      .rounded(7)
+      .rounded(8)
       .border_1()
       .border_dashed()
       .border_color(t.ansi1 + "88")
@@ -1100,7 +1100,7 @@ export class Spaces {
       .px(8)
       .gap(7)
       .items_center()
-      .rounded(7)
+      .rounded(8)
       .text_size(TEXT.small)
       .text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -1144,7 +1144,7 @@ export class Spaces {
       .pr(4)
       .gap(7)
       .items_center()
-      .rounded(7)
+      .rounded(8)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_mouse_move((_e, cx) => this.dragOver({ machine: true, m }, m, cx))
@@ -1174,7 +1174,7 @@ export class Spaces {
               .items_center()
               .justify_center()
               .tooltip(connected ? "Connected" : (machine?.state ?? "asleep").replace(/_/g, " "))
-              .child(div().size(6).rounded(3).bg(connected ? t.ansi2 : t.dim)),
+              .child(div().size(6).rounded(4).bg(connected ? t.ansi2 : t.dim)),
           )
           .when(connected, (el) =>
             el.child(
@@ -1606,19 +1606,19 @@ export class Spaces {
     // A project's chosen emoji or letter tile wins over the automatic image.
     const own = projectOf(w, g)?.icon;
     if (own?.kind === "emoji" && own.emoji)
-      return h_flex().size(18).flex_none().rounded(5).bg((AVATAR_COLORS[own.color] ?? t.raised) + "33").items_center().justify_center()
+      return h_flex().size(18).flex_none().rounded(6).bg((AVATAR_COLORS[own.color] ?? t.raised) + "33").items_center().justify_center()
         .text_size(11).child(own.emoji);
     if (own?.kind === "letter")
-      return h_flex().size(18).flex_none().rounded(5).bg(AVATAR_COLORS[own.color] ?? t.accent).items_center().justify_center()
+      return h_flex().size(18).flex_none().rounded(6).bg(AVATAR_COLORS[own.color] ?? t.accent).items_center().justify_center()
         .text_size(TEXT.avatar).font_bold().text_color("#ffffff").child([...shownName(w, g)][0]?.toUpperCase() ?? "?");
     const icon = g?.repo && (pickedIcon(w.machine, repoRoot(g)) ?? this.repoIcons[g.repo]);
-    if (icon) return image(icon).size(18).flex_none().rounded(5);
+    if (icon) return image(icon).size(18).flex_none().rounded(6);
     const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (AVATAR_COLORS[color] ?? t[color]);
     return h_flex()
       .size(18)
       .flex_none()
-      .rounded(5)
+      .rounded(6)
       .bg(fill)
       .items_center()
       .justify_center()

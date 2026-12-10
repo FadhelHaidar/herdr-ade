@@ -22,7 +22,8 @@ and an unbalanced brace in a JSON layout.
 | `graph.test.mjs` | Tests the graph's log parsing, refs, `assignLanes`, and the local-only set behind the empty dots against real checkouts: merges, a lane cap, a windowed history, a remote-tracking ref, a detached HEAD |
 | `repoCache.test.mjs` | Tests one `git status` per checkout, one scan at a time, faster while an agent works, none while the window is away |
 | `search.test.mjs` | Tests `rg --vimgrep` and `git grep` output, grouping, and which tool answers when `rg` is absent or refuses |
-| `panelHarness.mjs` + `filesPanel` / `scmPanel` / `searchPanel` / `drawerTabs` | Tests the panel element trees, headless |
+| `panelHarness.mjs` + `filesPanel` / `scmPanel` / `searchPanel` / `drawerTabs` / `brand` | Tests the panel element trees, headless |
+| `tokens.test.mjs` | Tests that every `text_size` in `mods/herdr-ade` is a `lib/tokens.js` step, and that a numeric radius only rounds a dot or a hairline |
 | `mainDispatch.test.mjs` | Tests a key or palette entry for a hidden panel: `main.js` shows its tab and transfers the command |
 | `editor-link.test.mjs` | Tests `./path/to/file:12:3` parsing: diagnostics kept, remote paths kept, URLs and bare names rejected |
 | `images.test.mjs` | Tests base64 over `exec`, decode, cache write, and the metadata path for an image that is too large |

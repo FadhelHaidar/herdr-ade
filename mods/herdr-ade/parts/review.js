@@ -6,6 +6,7 @@ import { v_flex, h_flex, Scrollbar } from "gpui-base";
 import { props, theme, shared, closeOverlay, agents } from "herdr";
 import { t } from "../lib/i18n.js";
 import { button, icon, dot } from "../lib/ui.js";
+import { iconSize, radius, space, type } from "../lib/tokens.js";
 import { pickAgent } from "../lib/agents.js";
 import { sendToAgent } from "../lib/scm.js";
 import { reviewList, setReviewList } from "./diff.js";
@@ -66,19 +67,19 @@ export class Review {
     // Which chip looks chosen is a render-time read; the choice itself changes
     // only in `send` or on a click, never as a side effect of drawing.
     const chosen = pickAgent(list, this.target);
-    return h_flex().px(18).py(8).gap(6).items_center().border_t(1).border_color(th.border)
-      .child(div().flex_none().text_size(11).text_color(th.dim).child(t("reviewAgent")))
+    return h_flex().px(space.xxl).py(space.lg).gap(space.md).items_center().border_t(1).border_color(th.border)
+      .child(div().flex_none().text_size(type.meta).text_color(th.dim).child(t("reviewAgent")))
       .children(list.filter((agent) => agent.address).map((agent) => {
         const on = agent.address === chosen;
         const chipId = `review-agent-${String(agent.address).replace(/[^A-Za-z0-9_-]/g, "_")}`;
-        return h_flex().id(chipId).h(22).flex_none().px(8).gap(5).items_center().rounded(5).cursor_pointer()
+        return h_flex().id(chipId).h(22).flex_none().px(space.lg).gap(space.sm).items_center().rounded(radius.tiny).cursor_pointer()
           .border_1().border_color(on ? th.solid : th.input).bg(on ? th.raised : th.background)
           .hover((s) => s.bg(th.hover)).tooltip(agent.address)
           .on_click((_e, cx) => { this.target = agent.address; cx.notify(); })
           .when(Boolean(dot(agent.status, th)), (el) => el.child(dot(agent.status, th)))
-          .child(div().flex_none().text_size(11.5).text_color(on ? th.foreground : th.muted).child(`${agent.tab_name} · ${agent.app ?? agent.program?.name ?? ""}`));
+          .child(div().flex_none().text_size(type.body).text_color(on ? th.foreground : th.muted).child(`${agent.tab_name} · ${agent.app ?? agent.program?.name ?? ""}`));
       }))
-      .when(!list.some((agent) => agent.address), (el) => el.child(div().text_size(11.5).text_color(th.dim).child(t("noAgent"))));
+      .when(!list.some((agent) => agent.address), (el) => el.child(div().text_size(type.body).text_color(th.dim).child(t("noAgent"))));
   }
 
   copy(cx, clear) {
@@ -95,29 +96,29 @@ export class Review {
     const th = theme();
     shared("herdr-ade.review"); shared("herdr-ade.locale");
     const list = reviewList(this.root), running = agents();
-    return v_flex().size_full().bg(th.popover).text_color(th.foreground).text_size(13)
-      .child(h_flex().px(18).pt(16).pb(10).gap(8).items_center().border_b(1).border_color(th.border)
-        .child(icon("message", 15).text_color(th.muted))
-        .child(div().flex_1().text_size(15).font_semibold().child(t("reviewTitle", { count: list.length }))))
+    return v_flex().size_full().bg(th.popover).text_color(th.foreground).text_size(type.body)
+      .child(h_flex().px(space.xxl).pt(space.xxl).pb(space.md).gap(space.lg).items_center().border_b(1).border_color(th.border)
+        .child(icon("message", iconSize.header).text_color(th.muted))
+        .child(div().flex_1().text_size(type.title).font_semibold().child(t("reviewTitle", { count: list.length }))))
       .child(div().flex_1().min_w(0).min_h(0).relative()
-        .child(v_flex().id("review-list").absolute().inset_0().p(14).gap(10).overflow_y_scroll()
-          .children(list.map((c, i) => v_flex().id(`rc-${i}`).flex_none().p(10).gap(6).rounded(8).border_1().border_color(th.border)
-            .child(h_flex().gap(8).items_center()
-              .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().child(`${c.file}:${c.range}`))
-              .child(div().id(`rc-del-${i}`).size(22).flex().items_center().justify_center().rounded(5).cursor_pointer().text_color(th.dim)
+        .child(v_flex().id("review-list").absolute().inset_0().p(space.xl).gap(space.lg).overflow_y_scroll()
+          .children(list.map((c, i) => v_flex().id(`rc-${i}`).flex_none().p(space.md).gap(space.md).rounded(radius.container).border_1().border_color(th.border)
+            .child(h_flex().gap(space.lg).items_center()
+              .child(div().flex_1().min_w(0).truncate().text_size(type.body).font_semibold().child(`${c.file}:${c.range}`))
+              .child(div().id(`rc-del-${i}`).size(22).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer().text_color(th.dim)
                 .hover((s) => s.bg(th.hover).text_color(th.ansi1))
                 .on_click((_e, cx) => { setReviewList(this.root, list.filter((_x, j) => j !== i)); cx.notify(); })
-                .child(icon("x", 12))))
-            .child(div().p(8).rounded(6).bg(th.raised).font_family("JetBrains Mono").text_size(11.5).text_color(th.muted)
+                .child(icon("x", iconSize.inline))))
+            .child(div().p(space.lg).rounded(radius.control).bg(th.raised).font_family("JetBrains Mono").text_size(type.meta).text_color(th.muted)
               .children(block(c.code).split("\n").slice(0, 12).map((l) => div().truncate().child(l || " "))))
             .child(div().child(c.body))))
           .when(!list.length, (el) => el.child(div().text_color(th.dim).child(t("reviewEmpty")))))
         .child(Scrollbar.vertical("review-list").absolute().inset_0()))
       .child(this.agentRow(th, running))
-      .child(h_flex().px(18).py(12).gap(8).items_center().border_t(1).border_color(th.border)
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(this.error ? th.ansi1 : th.dim).child(this.error ?? (this.copied ? t("copied") : "")))
+      .child(h_flex().px(space.xxl).py(space.xl).gap(space.lg).items_center().border_t(1).border_color(th.border)
+        .child(div().flex_1().min_w(0).truncate().text_size(type.body).text_color(this.error ? th.ansi1 : th.dim).child(this.error ?? (this.copied ? t("copied") : "")))
         .child(button("close", th, t("close"), () => closeOverlay(props().overlay)))
-        .child(button("copy", th, h_flex().gap(6).items_center().child(icon("copy", 13)).child(t("copyForAgent")), (_e, cx) => this.copy(cx, false), { disabled: !list.length }))
+        .child(button("copy", th, h_flex().gap(space.sm).items_center().child(icon("copy", iconSize.inline)).child(t("copyForAgent")), (_e, cx) => this.copy(cx, false), { disabled: !list.length }))
         .child(button("send", th, this.busy ? t("sending") : t("sendToAgent"), (_e, cx) => this.send(cx), { primary: true, disabled: !list.length || !pickAgent(running, this.target) || this.busy })));
   }
 }

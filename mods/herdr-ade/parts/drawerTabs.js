@@ -4,6 +4,7 @@ import { h_flex } from "gpui-base";
 import { layout, run, shared, theme } from "herdr";
 import { t } from "../lib/i18n.js";
 import { find, icon } from "../lib/ui.js";
+import { iconSize, radius, space, type } from "../lib/tokens.js";
 
 const MODES = [
   ["files", "folder", "files"],
@@ -47,13 +48,13 @@ export class DrawerTabs {
     const th = theme();
     shared("herdr-ade.locale");
     const current = this.active(), narrow = this.narrow();
-    return h_flex().id("drawer-tabs").size_full().px(4).gap(2).items_stretch().bg(th.chrome)
+    return h_flex().id("drawer-tabs").size_full().px(space.xs).gap(space.xs).items_stretch().bg(th.chrome)
       .children(MODES.map(([id, glyph, label]) => {
         const on = current === id;
-        return h_flex().id(`drawer-tab-${id}`).flex_1().min_w(0).px(6).py(10).gap(5).items_center().justify_center().cursor_pointer()
-          .border_b(2).border_color(on ? th.foreground : "#00000000")
+        return h_flex().id(`drawer-tab-${id}`).flex_1().min_w(0).px(space.md).py(space.lg).gap(space.sm).items_center().justify_center().cursor_pointer()
+          .rounded_t(radius.control).border_b(2).border_color(on ? th.accent : "#00000000")
           .text_color(on ? th.foreground : th.dim)
-          .hover((s) => s.text_color(th.foreground))
+          .hover((s) => s.bg(th.hover).text_color(th.foreground))
           // Switch on press, like keyboard shortcuts do: on_click waits for
           // the release, which adds a whole press duration of lag.
           .on_mouse_down("left", (_e, cx) => {
@@ -69,8 +70,8 @@ export class DrawerTabs {
             this.select(id, cx);
             cx.notify();
           })
-          .child(icon(glyph, 12).flex_none())
-          .when(!narrow, (el) => el.child(div().truncate().text_size(11.5).child(t(label))))
+          .child(icon(glyph, iconSize.inline).flex_none())
+          .when(!narrow, (el) => el.child(div().truncate().text_size(type.body).child(t(label))))
           .tooltip(t(label));
       }));
   }

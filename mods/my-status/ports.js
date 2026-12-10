@@ -1,6 +1,6 @@
 // Live ports button and adaptive scanner hosted inside the consolidated status bar;
 // opens the standalone `live-ports` popup overlay on click.
-import { div, svg } from "gpui-kit";
+import { svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, machines, shared, setShared, settings, window, openOverlay, closeOverlay, checking } from "herdr";
 import { scanPorts, SHARED_KEY } from "./ports-scan.js";
@@ -134,8 +134,8 @@ export class PortsController {
     const count = groupsOf(d).reduce((n, g) => n + g.ports.length, 0);
     this.viewport = globalThis.window?.viewport_size?.();
     return h_flex().w(64).flex_none().h_full().justify_end().px(8).items_center()
-      .child(h_flex().id("ports-button").h(20).px(7).gap(5).items_center().rounded(5)
-        .text_size(11.8).text_color(count ? t.foreground : t.muted)
+      .child(h_flex().id("ports-button").h(20).px(7).gap(5).items_center().rounded(6)
+        .text_size(12).text_color(count ? t.foreground : t.muted)
         .cursor_pointer().hover((s) => s.bg(t.hover))
         .tooltip(`${count} workspace · ${d.external.length} external ports`)
         .on_mouse_move((e) => { this.anchor = e.bounds; })

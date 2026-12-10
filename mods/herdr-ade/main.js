@@ -19,6 +19,7 @@ import { Scm } from "./parts/scm.js";
 import { Search } from "./parts/search.js";
 import { DrawerTabs } from "./parts/drawerTabs.js";
 import { Drawer } from "./parts/drawer.js";
+import { Brand } from "./parts/brand.js";
 
 // Invisible 0px host block kept mounted so global herdr-ade commands (Find,
 // Diff, Search), locale detection, and tab pruning keep working even
@@ -77,6 +78,7 @@ class Host {
 
 export const PARTS = {
   host: Host,
+  brand: Brand,
   diff: Diff,
   review: Review,
   editor: EditorPart,

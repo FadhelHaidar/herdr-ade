@@ -161,7 +161,7 @@ export default class Menu extends View {
       .min_h(0)
       .p(5)
       .bg(t.popover)
-      .text_size(12.8)
+      .text_size(12)
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
@@ -179,7 +179,7 @@ export default class Menu extends View {
             .h(31)
             .px(8)
             .gap(9)
-            .rounded(7)
+            .rounded(8)
             .items_center()
             .justify_between()
             .text_color(t.foreground)

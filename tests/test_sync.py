@@ -33,7 +33,8 @@ class SyncTest(unittest.TestCase):
     def expected_assets(self):
         names = ["layouts/herdr-ade.json", "mods/herdr-ade/main.js",
                  "mods/herdr-ade/NOTICE", "mods/better-sidebar/main.js", "mods/my-tabs/main.js",
-                 "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json"]
+                 "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json",
+                 "themes/herdr-ade-modern-dark.json", "themes/herdr-ade-modern-light.json"]
         if (ROOT / "preview.png").is_file():
             names.append("preview.png")
         return names

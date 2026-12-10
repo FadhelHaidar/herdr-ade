@@ -10,6 +10,7 @@ import { here, repoOf } from "../lib/git.js";
 import { openFile } from "../lib/editor.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { icon, find } from "../lib/ui.js";
+import { iconSize, radius, space, type } from "../lib/tokens.js";
 
 const DEBOUNCE_MS = 250;
 
@@ -119,18 +120,18 @@ export class Search {
   }
 
   fileRow(row, th, dark) {
-    return h_flex().id(row.key).h(26).flex_none().px(10).gap(6).items_center().bg(th.raised + "66")
-      .child(image(fileIcon(row.path, false, false, dark)).size(13).flex_none())
-      .child(div().flex_none().max_w(160).truncate().text_size(12).child(row.name))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(row.dir))
-      .child(div().flex_none().text_size(10.5).text_color(th.dim).child(String(row.count)));
+    return h_flex().id(row.key).h(26).flex_none().px(space.md).gap(space.sm).items_center().bg(th.raised + "66")
+      .child(image(fileIcon(row.path, false, false, dark)).size(16).flex_none())
+      .child(div().flex_none().max_w(160).truncate().text_size(type.body).child(row.name))
+      .child(div().flex_1().min_w(0).truncate().text_size(type.meta).text_color(th.dim).child(row.dir))
+      .child(div().flex_none().text_size(type.meta).text_color(th.dim).child(String(row.count)));
   }
 
   hitRow(hit, index, th, mono = settings().font_family ?? "JetBrains Mono") {
-    return h_flex().id(`sh-${index}`).h(24).flex_none().mx(4).px(6).gap(8).items_center().rounded(4).cursor_pointer()
+    return h_flex().id(`sh-${index}`).h(24).flex_none().mx(space.sm).px(space.md).gap(space.lg).items_center().rounded(radius.control).cursor_pointer()
       .hover((s) => s.bg(th.hover))
-      .child(div().flex_none().w(38).text_right().text_size(11).text_color(th.dim).child(String(hit.line)))
-      .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(11.5).child(hit.text.trim() || " "));
+      .child(div().flex_none().w(38).text_right().text_size(type.meta).text_color(th.dim).child(String(hit.line)))
+      .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(type.body).child(hit.text.trim() || " "));
   }
 
   flatRows() {
@@ -203,14 +204,14 @@ export class Search {
         : this.error ? this.error
           : this.hits ? t("searchResults", { files, count: this.hits })
             : t("noMatches");
-    return v_flex().id("search").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
-      .child(h_flex().h(36).flex_none().px(10).gap(8).items_center().border_b(1).border_color(th.border)
-        .child(icon("search", 13).text_color(th.dim))
-        .child(div().flex_1().min_w(0).child(Input.new(this.input).h(26).text_size(12.5).text_color(th.foreground)))
-        .when(Boolean(this.tool), (el) => el.child(div().flex_none().text_size(10.5).text_color(th.dim).child(this.tool))))
-      .child(h_flex().h(24).flex_none().px(10).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(this.error ? th.ansi1 : th.dim).child(summary))
-        .when(this.limited, (el) => el.child(div().flex_none().text_size(10.5).text_color(th.dim).child(t("searchLimited", { count: this.hits })))))
+    return v_flex().id("search").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(type.body)
+      .child(h_flex().h(36).flex_none().px(space.md).gap(space.lg).items_center().border_b(1).border_color(th.border)
+        .child(icon("search", iconSize.inline).text_color(th.dim))
+        .child(div().flex_1().min_w(0).child(Input.new(this.input).h(26).text_size(type.body).text_color(th.foreground)))
+        .when(Boolean(this.tool), (el) => el.child(div().flex_none().text_size(type.meta).text_color(th.dim).child(this.tool))))
+      .child(h_flex().h(24).flex_none().px(space.md).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(type.meta).text_color(this.error ? th.ansi1 : th.dim).child(summary))
+        .when(this.limited, (el) => el.child(div().flex_none().text_size(type.meta).text_color(th.dim).child(t("searchLimited", { count: this.hits })))))
       .child(div().flex_1().min_h(0).relative()
         .child(list)
         .when(items.length > 0, (el) => el.child(Scrollbar.vertical("search-list").viewport_from_layout().absolute().inset_0())));

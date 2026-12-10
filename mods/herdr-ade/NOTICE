@@ -9,6 +9,12 @@ status badges, selective commits with a description, and translated text.
 Icons in icons/ are from Lucide (https://lucide.dev), ISC license
 (icons/LICENSE-Lucide.txt), as shipped with Herdr's mods.
 
+icons/panel-left.svg is the exception: it mirrors the panel-right glyph the shell
+mods use (mods/better-sidebar/icons/panel-right.svg, Apache-2.0, see ../../NOTICE),
+drawn here so the two panel toggles match. It is not from Lucide. mods/my-tabs/
+panel-left.svg is the same drawing, kept there because a mod may not import from
+another mod's folder.
+
 File icons in icons/files/ and the lookup in lib/fileIcons.js come from
 material-icon-theme (MIT, icons/files/LICENSE-material-icon-theme.txt), by way
 of github.com/LaiqianDS/herdr-mods (carried over from 2code).

@@ -320,7 +320,7 @@ export default class Worktree extends View {
         .h(44)
         .px(10)
         .justify_center()
-        .rounded(7)
+        .rounded(8)
         .cursor_pointer()
         .when(on, (el) => el.bg(t.selected))
         .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
@@ -334,7 +334,7 @@ export default class Worktree extends View {
             .when(Boolean(there), (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child("open")))
             .when(!there && c.at > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(ago(c.at)))),
         )
-        .child(div().truncate().text_size(11.5).text_color(t.dim).child(tilde(c.path, this.userHome ?? "")));
+        .child(div().truncate().text_size(12).text_color(t.dim).child(tilde(c.path, this.userHome ?? "")));
     };
     const count = rows.length === all.length ? `${all.length} checkouts` : `${rows.length}/${all.length} checkouts`;
     return v_flex()
@@ -386,12 +386,12 @@ export default class Worktree extends View {
       .child(icon(path, 14, t.muted))
       .child(div().w(46).flex_none().text_size(12).text_color(t.dim).child(label))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().truncate().text_size(12.5).text_color(t.foreground).child(value))
+        .child(div().truncate().text_size(13).text_color(t.foreground).child(value))
         .when(Boolean(sub), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(sub))))
       .child(tag);
     const warn = (text) => h_flex().gap(10).items_start().px(12).py(9).rounded(8).bg(t.blocked + "1a").border_1().border_color(t.blocked + "55")
       .child(div().pt(1).child(icon("mods/my-worktree/alert.svg", 14, t.blocked)))
-      .child(div().flex_1().text_size(12.5).text_color(t.foreground).child(text));
+      .child(div().flex_1().text_size(13).text_color(t.foreground).child(text));
     const button = (id, label, hint, danger, onClick, enabled = true) => h_flex().id(id).h(34).px(14).gap(8).items_center().rounded(8)
       .text_size(13).font_medium().border_1()
       .bg(danger ? t.blocked : t.raised).border_color(danger ? t.blocked : t.border).text_color(danger ? "#ffffff" : t.foreground)
@@ -400,13 +400,13 @@ export default class Worktree extends View {
       .when(danger && this.busy, (el) => el.child(div().frames(SPIN, 90)))
       .child(label).child(div().text_size(11).opacity(0.7).child(hint));
     const body = r === undefined
-      ? div().text_size(12.5).text_color(t.muted).child("Checking for unsaved work…")
+      ? div().text_size(12).text_color(t.muted).child("Checking for unsaved work…")
       : r === null
-        ? div().text_size(12.5).text_color(t.muted).child(`${this.folder ? tilde(this.folder, this.userHome) : "This folder"} is not in a git repository.`)
+        ? div().text_size(12).text_color(t.muted).child(`${this.folder ? tilde(this.folder, this.userHome) : "This folder"} is not in a git repository.`)
         : !r.linked
-          ? div().text_size(12.5).text_color(t.muted).child("This is the repository's main checkout, not a worktree, so there is nothing to remove.")
+          ? div().text_size(12).text_color(t.muted).child("This is the repository's main checkout, not a worktree, so there is nothing to remove.")
           : v_flex().gap(10)
-            .child(v_flex().rounded(10).border_1().border_color(t.border).bg(t.background)
+            .child(v_flex().rounded(8).border_1().border_color(t.border).bg(t.background)
               .child(line("mods/workspace-chrome/folder.svg", "Folder", r.top.split("/").pop(), shared.length ? pill("Kept", t.done) : pill("Deleted", t.blocked), tilde(r.top.slice(0, r.top.lastIndexOf("/") + 1), this.userHome)))
               .child(div().h(1).bg(t.border))
               .child(line("mods/workspace-chrome/git-branch.svg", "Branch", this.branch || "detached", pill("Kept", t.done)))
@@ -417,7 +417,7 @@ export default class Worktree extends View {
                   div().id("wt-note-keep").cursor_pointer().tooltip(this.keepNote ? "Click to delete it" : "Click to keep it")
                     .on_click((_e, cx) => { this.keepNote = !this.keepNote; cx.notify(); })
                     .child(this.keepNote ? pill("Kept", t.done) : pill("Deleted", t.blocked))))))
-            .when(shared.length > 0, (el) => el.child(div().text_size(12.5).text_color(t.muted)
+            .when(shared.length > 0, (el) => el.child(div().text_size(12).text_color(t.muted)
               .child(`${shared.map((x) => x.name).join(", ")} also ${shared.length === 1 ? "uses" : "use"} this worktree, so it stays. Only this space closes.`)))
             .when(!shared.length && this.dirty, (el) => el.child(warn("Uncommitted changes in this worktree will be lost.")))
             .when(!shared.length && this.unpushed.length > 0, (el) => el.child(warn(`Submodule ${this.unpushed.join(", ")} has commits that aren't pushed anywhere: they will be lost.`)));
@@ -432,7 +432,7 @@ export default class Worktree extends View {
       .bg(t.popover)
       .text_size(13)
       .child(h_flex().flex_none().gap(12).items_center()
-        .child(div().size(40).flex_none().flex().items_center().justify_center().rounded(10).bg(t.blocked + "22")
+        .child(div().size(40).flex_none().flex().items_center().justify_center().rounded(8).bg(t.blocked + "22")
           .child(icon("mods/my-worktree/trash.svg", 18, t.blocked)))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(div().text_size(15).font_semibold().text_color(t.foreground).child(shared.length ? "Close space" : "Remove worktree"))
@@ -440,10 +440,10 @@ export default class Worktree extends View {
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(v_flex().id("wt-remove-body").absolute().inset_0().overflow_y_scroll().gap(10)
           .child(body)
-          .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error))))
+          .when(Boolean(this.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.error))))
         .child(Scrollbar.vertical("wt-remove-body").absolute().inset_0()))
       .child(h_flex().flex_none().gap(8).items_center()
-        .child(div().flex_1().text_size(11.5).text_color(t.dim).child(r?.linked && !shared.length ? "Its space closes too." : ""))
+        .child(div().flex_1().text_size(12).text_color(t.dim).child(r?.linked && !shared.length ? "Its space closes too." : ""))
         .child(button("wt-cancel", "Cancel", "esc", false, () => this.dismiss()))
         .when(Boolean(r?.linked), (el) => el.child(button("wt-remove", shared.length ? "Close space" : this.busy ? "Removing…" : lose ? "Remove anyway" : "Remove", "↵", !shared.length, (cx) => this.go(cx), ready))));
   }

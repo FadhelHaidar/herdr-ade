@@ -165,13 +165,13 @@ export class Groups {
     const renaming = Boolean(readGroups().groups.find((g) => g.id === props().group));
     const button = (id, text, primary, action) => h_flex().id(id).h(30).px(14).items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
-      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
-      .hover((s) => s.opacity(0.88)).on_click(action).child(text);
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(13).font_medium().cursor_pointer()
+      .hover((s) => s.opacity(0.88)).transition("opacity", 120).on_click(action).child(text);
     return v_flex().w_full().p(18).gap(14).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(15).font_semibold().child(renaming ? "Rename folder" : "New folder"))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
-      .child(Input.new(this.input).h(34).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_size(12.8))
+      .child(Input.new(this.input).h(34).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_size(13))
       .child(h_flex().gap(8).justify_end()
         .child(button("group-cancel", "Cancel", false, () => this.dismiss()))
         .child(button("group-save", renaming ? "Save" : "Create", true, () => this.saveName())));
@@ -183,7 +183,7 @@ export class Groups {
       .rounded(RADIUS.row).cursor_pointer().text_size(TEXT.menu).text_color(danger ? t.ansi1 : t.foreground)
       .hover((s) => s.bg(t.hover)).on_click(() => { this.dismiss(); action(); })
       .child(div().w(14).flex_none().flex().items_center().justify_center()
-        .when(Boolean(dot), (el) => el.child(div().size(9).rounded(5).bg(dot)))
+        .when(Boolean(dot), (el) => el.child(div().size(9).rounded(6).bg(dot)))
         .when(!dot && Boolean(icon), (el) => el.child(Icon(icon, 14).text_color(danger ? t.ansi1 : t.muted))))
       .child(div().flex_1().min_w(0).truncate().child(label))
       .when(Boolean(note), (el) => el.child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(note)))
@@ -257,7 +257,7 @@ export class Groups {
       .border_2().border_color(current === color ? t.foreground : "#00000000")
       .when(Boolean(color), (el) => el.bg(t[color]))
       .when(!color, (el) => el.border_1().border_color(current === null ? t.foreground : t.input).flex().items_center()
-        .justify_center().text_size(10).text_color(t.dim).child("∅"))
+        .justify_center().text_size(11).text_color(t.dim).child("∅"))
       .tooltip(color ? "Background" : "No background")
       .on_click((_e, cx) => { setColor(color); cx.notify(); });
     const on = new Set(Object.keys(s.projects).filter((k) => s.projects[k] === group).map((k) => machineOfKey(k, sp))).size;

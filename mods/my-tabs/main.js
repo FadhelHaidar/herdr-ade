@@ -2,7 +2,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand, checking } from "herdr";
 import { renderActionsControl, deleteAction } from "./actions.js";
-import { renderPanelToggle, togglePanel } from "./panel-toggle.js";
+import { renderPanelToggle, togglePanel, panelToggleButton } from "./panel-toggle.js";
 import { stepSpace, stepAgent } from "./space-nav.js";
 
 function find(node, id) {
@@ -70,8 +70,8 @@ function closePane(id, cx, ask = false) {
 }
 
 // Collapsing hides the whole sidebar; this button lives in the tab bar so it stays visible.
-// Herdr's brand button shrinks it to a rail instead (on macOS it then hides itself), so a
-// rail is turned into a hide at the width it had (the brand button saves it in sidebar.width).
+// The brand strip hides the sidebar outright, so a rail only survives from an older saved
+// layout: it is turned into a hide at the width it had (saved in sidebar.width).
 function railToHidden(sidebar) {
   if (!sidebar || sidebar.hidden || (sidebar.size?.px ?? Infinity) >= 160) return;
   const width = shared("sidebar.width");
@@ -150,7 +150,7 @@ export default class Tabs extends View {
       if (!prev || (!prev.agent && p.program?.agent)) programByTab.set(p.tab, p.program);
     }
     const stop = (_e, cx) => cx.stop_propagation();
-    const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+    const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
     const item = (c) => {
       const file = editors[c.id];
@@ -158,9 +158,9 @@ export default class Tabs extends View {
       const unsaved = Boolean(file && dirtyMap[`${file.on ?? ""}:${file.path}`]);
       const program = programByTab.get(c.id);
       const name = c.named ? c.name : program?.name ?? "Terminal";
-      return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
-        .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover))
+      return h_flex().id(`tab-${c.id}`).h(28).px(10).gap(6).rounded(6).items_center().flex_none().text_size(12)
+        .bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
+        .hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", (e, cx) => {
           cx.stop_propagation();
           this.pressReleaseTask?.cancel?.();
@@ -187,11 +187,11 @@ export default class Tabs extends View {
         .when(isDiff, el => el.child(svg("mods/herdr-ade/icons/git-compare.svg").size(14).text_color(t.muted)))
         .when(!isDiff && Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
-        .when(unsaved, el => el.child(div().size(6).rounded(3).bg(t.foreground).flex_none()))
+        .when(unsaved, el => el.child(div().size(6).rounded(4).bg(t.foreground).flex_none()))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).flex_none().rounded(3).bg(t[c.status])))
+        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).flex_none().rounded(4).bg(t[c.status])))
         .child(div().id(`close-${c.id}`).size(16).flex_none().flex().items_center().justify_center().rounded(4)
-          .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .text_color(t.dim).hover(s => s.bg(t.border).text_color(t.foreground))
           .on_mouse_down("left", stop)
           .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); this.clearPress(); })
           .on_click((_e, cx) => { cx.stop_propagation(); closeTab(c.id, cx); })
@@ -218,10 +218,10 @@ export default class Tabs extends View {
         });
       })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
-      .when(Boolean(sidebar?.hidden), el => el.child(button("sidebar-toggle", svg("mods/workspace-chrome/sidebar.svg").size(15), () => run("layout.toggle", { id: "sidebar" }))
-        .tooltip("Show sidebar")))
+      .when(Boolean(sidebar?.hidden), el => el.child(panelToggleButton("sidebar-toggle", t, "mods/my-tabs/panel-left.svg",
+        "Show sidebar", () => run("layout.toggle", { id: "sidebar" }))))
       .child(div().flex_1().min_w(0).h_full().relative()
-        .child(h_flex().id("tab-scroll").absolute().inset_0().items_center().gap(3).overflow_x_scroll().children(shown.map(item))))
+        .child(h_flex().id("tab-scroll").absolute().inset_0().items_center().gap(4).overflow_x_scroll().children(shown.map(item))))
       .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 574 })))
       .child(div().w(7).flex_none())
       .child(h_flex().flex_none().pr(8).items_center().child(renderActionsControl(this, t, stop)))

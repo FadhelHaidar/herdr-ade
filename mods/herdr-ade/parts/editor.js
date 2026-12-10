@@ -7,7 +7,7 @@
 // edit / split / preview, and images.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView, Scrollbar } from "gpui-base";
-import { theme, settings, shared, setShared, focused, spaces, panes, run, checking } from "herdr";
+import { theme, settings, shared, setShared, focused, spaces, panes, run } from "herdr";
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
@@ -17,6 +17,7 @@ import { splitMarkdownBlocks, detectDiagramType, renderMermaidSvg, renderWithMmd
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused, poll } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
+import { iconSize, radius, space, type } from "../lib/tokens.js";
 
 const MARKDOWN = /\.(md|mdx|markdown)$/i;
 const MERMAID_FILE = /\.(mmd|mermaid)$/i;
@@ -97,10 +98,10 @@ function evictPrunedMermaid(pruned) {
 
 // A small icon toggle for the editor's own toolbar.
 function toggleButton(id, th, name, on, onClick, label) {
-  return div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(5).cursor_pointer()
+  return div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer()
     .bg(on ? th.raised : th.background).hover((s) => s.bg(th.hover)).tooltip(label)
     .on_click(onClick)
-    .child(icon(name, 14).text_color(on ? th.foreground : th.dim));
+    .child(icon(name, iconSize.inline).text_color(on ? th.foreground : th.dim));
 }
 
 export class EditorPart {
@@ -744,7 +745,7 @@ export class EditorPart {
   bannerRow(th) {
     const b = this.banner;
     if (!b) return null;
-    const row = (text, actions) => h_flex().px(12).py(8).gap(8).items_center().bg(th.blocked + "22").border_b(1).border_color(th.border).text_size(12.5)
+    const row = (text, actions) => h_flex().px(space.xl).py(space.lg).gap(space.lg).items_center().bg(th.blocked + "22").border_b(1).border_color(th.border).text_size(type.body)
       .child(div().flex_1().min_w(0).child(text)).children(actions);
     if (b.kind === "recover") return row(t("recoverBanner"), [
       button("recover-no", th, t("discard"), (_e, cx) => { this.banner = null; fs.unlink(this.recovery).catch(() => {}); cx.notify(); }),
@@ -765,15 +766,15 @@ export class EditorPart {
 
   findRow(th) {
     const f = this.find, found = this.matches(), count = found.length ? `${f.at >= 0 ? f.at + 1 : 1}/${found.length}` : "0/0";
-    return h_flex().id("find-bar").h(36).flex_none().px(10).gap(6).items_center().bg(th.raised).border_b(1).border_color(th.border)
+    return h_flex().id("find-bar").h(36).flex_none().px(space.md).gap(space.md).items_center().bg(th.raised).border_b(1).border_color(th.border)
       .on_key_down((e, cx) => {
         if (e.key === "escape") { cx.stop_propagation(); this.closeFind(cx); }
         else if (e.key === "enter" && e.modifiers?.shift) { cx.stop_propagation(); this.step(-1, cx); }
       })
-      .child(icon(f.mode === "line" ? "arrow-up" : "search", 13).text_color(th.dim))
-      .child(div().w(240).flex_none().child(Input.new(f.input).h(24).text_size(12.5).text_color(th.foreground)))
+      .child(icon(f.mode === "line" ? "arrow-up" : "search", iconSize.inline).text_color(th.dim))
+      .child(div().w(240).flex_none().child(Input.new(f.input).h(24).text_size(type.body).text_color(th.foreground)))
       .when(f.mode === "find", (el) => el
-        .child(div().flex_none().text_size(11.5).text_color(th.dim).child(count))
+        .child(div().flex_none().text_size(type.meta).text_color(th.dim).child(count))
         .child(button("find-prev", th, "↑", (_e, cx) => this.step(-1, cx), { disabled: !found.length }))
         .child(button("find-next", th, "↓", (_e, cx) => this.step(1, cx), { disabled: !found.length })))
       .child(div().flex_1())
@@ -834,8 +835,8 @@ export class EditorPart {
           .child(div().w(stageW).h(stageH).flex_none().p(pad).flex().items_center().justify_center()
             .when(Boolean(img?.rel), (el) => el.child(image(img.rel).w(dims.w).h(dims.h).flex_none()))))
         .child(Scrollbar.new(`img-scroll-${this.id}`).absolute().inset_0()))
-      .when(Boolean(meta), (el) => el.child(h_flex().h(26).flex_none().px(12).items_center().justify_center().border_t(1).border_color(th.border).bg(th.chrome)
-        .child(div().text_size(11).text_color(th.dim).child(meta))));
+      .when(Boolean(meta), (el) => el.child(h_flex().h(26).flex_none().px(space.xl).items_center().justify_center().border_t(1).border_color(th.border).bg(th.chrome)
+        .child(div().text_size(type.meta).text_color(th.dim).child(meta))));
   }
 
   mermaidDiagramSize(entry) {
@@ -860,12 +861,12 @@ export class EditorPart {
     const dims = canDraw ? this.mermaidDiagramSize(entry) : null;
     const imgId = `mmd-img-${this.id}-${index}`;
     const typeLabel = entry.type && entry.type !== "unknown" ? `Mermaid · ${entry.type}` : "Mermaid";
-    return v_flex().id(`mmd-card-${this.id}-${index}`).w_full().min_w(0).rounded(6).border_1().border_color(th.border).bg(th.background)
-      .child(h_flex().h(28).px(10).gap(8).items_center().bg(th.raised).border_b(1).border_color(th.border)
-        .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(th.muted).child(typeLabel))
-        .when(entry.status === "unsupported", (el) => el.child(div().text_size(11).text_color(th.dim).child(t("mermaidUnsupported"))))
-        .when(canDraw, (el) => el.child(div().id(`mmd-toggle-${this.id}-${index}`).h(20).px(8).flex().items_center().rounded(4).cursor_pointer()
-          .text_size(11).bg(th.background).border_1().border_color(th.border).text_color(th.foreground).hover((s) => s.bg(th.hover))
+    return v_flex().id(`mmd-card-${this.id}-${index}`).w_full().min_w(0).rounded(radius.control).border_1().border_color(th.border).bg(th.background)
+      .child(h_flex().h(28).px(space.md).gap(space.lg).items_center().bg(th.raised).border_b(1).border_color(th.border)
+        .child(div().flex_1().min_w(0).truncate().text_size(type.meta).font_semibold().text_color(th.muted).child(typeLabel))
+        .when(entry.status === "unsupported", (el) => el.child(div().text_size(type.meta).text_color(th.dim).child(t("mermaidUnsupported"))))
+        .when(canDraw, (el) => el.child(div().id(`mmd-toggle-${this.id}-${index}`).h(20).px(space.lg).flex().items_center().rounded(radius.tiny).cursor_pointer()
+          .text_size(type.meta).bg(th.background).border_1().border_color(th.border).text_color(th.foreground).hover((s) => s.bg(th.hover))
           .on_click((_e, cx) => {
             if (this.mermaidShowCode.has(toggleKey)) this.mermaidShowCode.delete(toggleKey);
             else this.mermaidShowCode.add(toggleKey);
@@ -884,11 +885,11 @@ export class EditorPart {
     const entry = this.mermaidEntry(source, th, cx);
     const dims = entry.status === "ready" ? this.mermaidDiagramSize(entry) : null;
     return div().flex_1().min_w(0).min_h(0).relative().bg(th.background)
-      .child(v_flex().id(`mmd-${this.id}`).absolute().inset_0().overflow_scroll().p(20)
+      .child(v_flex().id(`mmd-${this.id}`).absolute().inset_0().overflow_scroll().p(space.xxl)
         .when(entry.status === "ready" && Boolean(dims), (el) => el.child(div().flex()
           .child(image(entry.rel).w(dims.w).h(dims.h).flex_none())))
-        .when(entry.status !== "ready", (el) => el.child(v_flex().gap(10)
-          .when(entry.status === "unsupported", (x) => x.child(div().text_size(12).text_color(th.dim).child(t("mermaidUnsupported"))))
+        .when(entry.status !== "ready", (el) => el.child(v_flex().gap(space.lg)
+          .when(entry.status === "unsupported", (x) => x.child(div().text_size(type.body).text_color(th.dim).child(t("mermaidUnsupported"))))
           .child(TextView.markdown(`mmd-raw-${this.id}`, fenceMarkdown(source)).w_full().selectable()))))
       .child(Scrollbar.new(`mmd-${this.id}`).absolute().inset_0());
   }
@@ -940,7 +941,7 @@ export class EditorPart {
     }
     if (this.kind === "image") return this.imageCanvas(th);
     const note = { loading: t("fileLoading"), binary: t("fileBinary"), missing: t("fileGone"), error: `${t("fileUnreadable")} ${this.error ?? ""}` }[this.kind];
-    return div().flex_1().p(20).text_color(th.dim).child(note ?? "");
+    return div().flex_1().p(space.xxl).text_size(type.body).text_color(th.dim).child(note ?? "");
   }
 
   render(cx) {
@@ -967,7 +968,7 @@ export class EditorPart {
     const rel = this.root && this.path.startsWith(this.root + "/") ? this.path.slice(this.root.length + 1) : this.path;
     const isRich = this.kind === "markdown" || this.kind === "svg" || this.kind === "mermaid";
     const showVisualControls = this.kind === "image" || (this.kind === "svg" && this.mode !== "edit");
-    const seg = (mode, label) => div().id(`m-${mode}`).h(24).px(9).flex().items_center().rounded(5).cursor_pointer().text_size(12)
+    const seg = (mode, label) => div().id(`m-${mode}`).h(24).px(space.lg).flex().items_center().rounded(radius.tiny).cursor_pointer().text_size(type.meta)
       .bg(this.mode === mode ? th.background : th.raised).text_color(this.mode === mode ? th.foreground : th.dim)
       .on_click((_e, cx) => {
         this.mode = mode;
@@ -983,20 +984,20 @@ export class EditorPart {
         }
         cx.notify();
       }).child(label);
-    const bgChip = (id, label) => div().id(`img-bg-${id}`).h(22).px(7).flex().items_center().rounded(4).cursor_pointer().text_size(11)
+    const bgChip = (id, label) => div().id(`img-bg-${id}`).h(22).px(space.md).flex().items_center().rounded(radius.tiny).cursor_pointer().text_size(type.meta)
       .bg(this.imgBg === id ? th.background : th.raised).text_color(this.imgBg === id ? th.foreground : th.dim)
       .on_click((_e, cx) => this.setImgBg(id, cx)).child(label);
-    const zoomBtn = (id, label, tip, onClick) => div().id(id).h(22).px(7).flex().items_center().justify_center().rounded(4).cursor_pointer().text_size(11.5)
+    const zoomBtn = (id, label, tip, onClick) => div().id(id).h(22).px(space.md).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer().text_size(type.meta)
       .bg(th.raised).text_color(th.muted).hover((s) => s.bg(th.hover).text_color(th.foreground)).tooltip(tip)
       .on_click(onClick).child(label);
-    return v_flex().id(`editor-${this.id}`).size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
-      .child(h_flex().h(36).flex_none().px(12).gap(8).items_center().border_b(1).border_color(th.border)
-        .child(image(fileIcon(this.path, false, false, settings().dark)).size(15).flex_none())
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(th.muted).child(rel))
+    return v_flex().id(`editor-${this.id}`).size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(type.body)
+      .child(h_flex().h(36).flex_none().px(space.xl).gap(space.lg).items_center().border_b(1).border_color(th.border)
+        .child(image(fileIcon(this.path, false, false, settings().dark)).size(16).flex_none())
+        .child(div().flex_1().min_w(0).truncate().text_size(type.body).text_color(th.muted).child(rel))
         .when(this.dirty, (el) => el.child(div().size(7).rounded(4).bg(th.foreground).flex_none()))
-        .when(this.readonly && Boolean(this.state), (el) => el.child(div().text_size(11).text_color(th.dim).child(t("readOnly"))))
+        .when(this.readonly && Boolean(this.state), (el) => el.child(div().text_size(type.meta).text_color(th.dim).child(t("readOnly"))))
         .when(showVisualControls, (el) => el
-          .child(h_flex().p(2).gap(2).rounded(6).bg(th.raised)
+          .child(h_flex().p(space.xs).gap(space.xs).rounded(radius.control).bg(th.raised)
             .child(bgChip("canvas", t("bgCanvas")))
             .child(bgChip("dark", t("bgDark")))
             .child(bgChip("light", t("bgLight"))))
@@ -1006,7 +1007,7 @@ export class EditorPart {
             .child(zoomBtn("img-zoom-in", "+", t("zoomIn"), (_e, cx) => this.stepZoom(1, cx)))))
         .when(this.kind === "image", (el) => el
           .child(toggleButton("img-reload", th, "undo", false, (_e, cx) => { cx.spawn(async (cx) => { await this.load(cx); }); }, t("refresh"))))
-        .when(isRich, (el) => el.child(h_flex().p(2).gap(2).rounded(6).bg(th.raised)
+        .when(isRich, (el) => el.child(h_flex().p(space.xs).gap(space.xs).rounded(radius.control).bg(th.raised)
           .child(seg("edit", t("mdEdit"))).child(seg("split", t("mdSplit"))).child(seg("preview", t("mdPreview")))))
         .when(Boolean(this.state) && !this.readonly && !(this.kind === "svg" && this.mode === "preview"), (el) => el
           .child(toggleButton("ed-find", th, "search", Boolean(this.find), (_e, cx) => (this.find ? this.closeFind(cx) : this.openFind("find", cx)), t("findInFile")))

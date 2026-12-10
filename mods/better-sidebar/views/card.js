@@ -55,7 +55,7 @@ export class Card {
       .rounded(RADIUS.row).tooltip(url ? `Open ${url} · PID ${port.pid}` : `PID ${port.pid} on ${port.machine}`)
       .when(Boolean(url), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
         .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(url); }))
-      .child(div().size(6).flex_none().rounded(3).bg(t.working))
+      .child(div().size(6).flex_none().rounded(4).bg(t.working))
       .child(div().w(44).flex_none().font_family(mono).text_size(TEXT.small).font_medium().text_color(t.foreground).child(String(port.port)))
       .child(div().flex_none().text_size(TEXT.small).text_color(t.muted).child(port.name))
       .child(div().flex_1().min_w(0).truncate().text_size(TEXT.caption).text_color(t.dim).child(url || !port.machine ? port.address : `${port.address} on ${port.machine}`));

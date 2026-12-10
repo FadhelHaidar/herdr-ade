@@ -173,8 +173,8 @@ export default class NewProject extends View {
         .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { if (this.busy) return; this.step = "start"; this.error = ""; this.handle.focus(); cx.notify(); })
         .child(icon("chevron-left", 15))))
-      .child(v_flex().gap(3).child(div().text_size(16).font_semibold().text_color(t.foreground).child(title))
-        .child(div().text_size(12.5).text_color(t.muted).child(sub)));
+      .child(v_flex().gap(3).child(div().text_size(15).font_semibold().text_color(t.foreground).child(title))
+        .child(div().text_size(12).text_color(t.muted).child(sub)));
   }
 
   input(t, id, state) {
@@ -189,7 +189,7 @@ export default class NewProject extends View {
     return h_flex().id(id).h(34).px(14).gap(8).flex_none().items_center().rounded(8).text_size(13).font_medium().border_1()
       .bg(solid ? t.foreground : t.raised).border_color(solid ? t.foreground : t.border).text_color(solid ? t.background : t.foreground)
       .when(!enabled, (el) => el.opacity(0.5))
-      .when(enabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => onClick(cx)))
+      .when(enabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).transition("opacity", 120).on_click((_e, cx) => onClick(cx)))
       .child(text);
   }
 
@@ -198,26 +198,26 @@ export default class NewProject extends View {
       .child(this.label(t, "Default location"))
       .child(h_flex().gap(8).child(div().flex_1().min_w(0).child(this.input(t, "np-location", this.location)))
         .child(this.button(t, "np-choose", "Choose folder", (cx) => this.chooseLocation(cx))))
-      .child(div().text_size(11.5).text_color(t.dim).child("Remembered for next time."));
+      .child(div().text_size(12).text_color(t.dim).child("Remembered for next time."));
   }
 
   start(t) {
     const row = (a, i) => {
       const on = i === this.at;
-      return h_flex().id(`np-${a.id}`).px(12).py(10).gap(12).items_center().rounded(9).cursor_pointer().border_1()
+      return h_flex().id(`np-${a.id}`).px(12).py(10).gap(12).items_center().rounded(8).cursor_pointer().border_1()
         .border_color(on ? t.foreground : t.border).bg(on ? t.selected : t.background)
         .hover((s) => s.bg(t.hover)).on_hover((h, cx) => { if (h && this.at !== i) { this.at = i; cx.notify(); } })
         .on_click((_e, cx) => this.go(a.id, cx))
         .child(div().size(32).flex_none().flex().items_center().justify_center().rounded(8).bg(t.raised).text_color(t.foreground).child(icon(a.icon)))
         .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(a.title))
+          .child(div().text_size(13).font_medium().text_color(t.foreground).child(a.title))
           .child(div().truncate().text_size(12).text_color(t.muted).child(a.hint)))
-        .when(on, (el) => el.child(div().px(6).py(1).rounded(5).bg(t.raised).text_size(11).text_color(t.muted).child("↵")));
+        .when(on, (el) => el.child(div().px(6).py(1).rounded(6).bg(t.raised).text_size(11).text_color(t.muted).child("↵")));
     };
     return v_flex().gap(14)
       .child(this.header(t, "Add a project", "Open one you have, or bring a new one in."))
       .child(row(ACTIONS[0], 0))
-      .child(div().text_size(11.5).font_semibold().text_color(t.dim).child("OTHER WAYS TO ADD"))
+      .child(div().text_size(12).font_semibold().text_color(t.dim).child("OTHER WAYS TO ADD"))
       .child(v_flex().gap(8).children(ACTIONS.slice(1).map((a, i) => row(a, i + 1))));
   }
 
@@ -233,11 +233,11 @@ export default class NewProject extends View {
         .when(repos.length > 0, (el) => el.child(v_flex().p(4).gap(1).rounded(8).border_1().border_color(t.border).bg(t.popover)
           .children(repos.map((r) => h_flex().id(`np-repo-${r.repo}`).h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer()
             .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.url.set_value(r.repo); cx.notify(); })
-            .child(icon("git-branch", 13)).child(div().flex_1().truncate().text_size(12.5).child(r.repo))
+            .child(icon("git-branch", 13)).child(div().flex_1().truncate().text_size(12).child(r.repo))
             .when(r.private, (el) => el.child(div().text_size(11).text_color(t.dim).child("private"))))))))
       .child(this.locationField(t))
       .when(Boolean(dest), (el) => el.child(div().text_size(12).text_color(t.muted).child(`Clones into ${dest}, in a new space.`)))
-      .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error)))
+      .when(Boolean(this.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))
       .child(h_flex().justify_end().gap(8)
         .child(this.button(t, "np-cancel", "Cancel", () => this.dismiss()))
         .child(this.button(t, "np-clone", this.busy ? "Cloning…" : "Clone", (cx) => this.clone(cx), { solid: true, enabled: !this.busy })));
@@ -250,7 +250,7 @@ export default class NewProject extends View {
       .child(v_flex().gap(6).child(this.label(t, "Name")).child(this.input(t, "np-name", this.name)))
       .child(this.locationField(t))
       .when(Boolean(name && loc), (el) => el.child(div().text_size(12).text_color(t.muted).child(`Creates ${loc.replace(/\/+$/, "")}/${name}, in a new space.`)))
-      .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error)))
+      .when(Boolean(this.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))
       .child(h_flex().justify_end().gap(8)
         .child(this.button(t, "np-cancel", "Cancel", () => this.dismiss()))
         .child(this.button(t, "np-create", this.busy ? "Creating…" : "Create project", (cx) => this.create(cx), { solid: true, enabled: !this.busy })));

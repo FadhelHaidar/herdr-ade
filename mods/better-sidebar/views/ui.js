@@ -5,17 +5,19 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
 import { theme } from "herdr";
 
-// Plain px: Herdr scales a mod's sizes by zoom itself.
+// Plain px: Herdr scales a mod's sizes by zoom itself. The numbers are
+// herdr-ade's type and radius steps (lib/tokens.js), copied by hand because a
+// mod may not import from another mod's folder.
 export const TEXT = {
-  badge: 10,
-  avatar: 10.5,
+  badge: 11,
+  avatar: 11,
   caption: 11,
-  label: 11.5,
+  label: 12,
   small: 12,
-  menu: 12.8,
+  menu: 13,
   body: 13,
 };
-export const RADIUS = { small: 4, control: 6, row: 7, card: 10 };
+export const RADIUS = { small: 4, control: 6, row: 6, card: 8 };
 export const SIZE = { group: 30, menu: 31, row: 28, icon: 26, iconSmall: 20 };
 
 // Apply a 2-hex-digit alpha channel to any #rgb / #rrggbb / #rrggbbaa color.

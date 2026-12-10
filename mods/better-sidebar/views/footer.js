@@ -17,7 +17,7 @@ export class Footer {
       .text_color(dim ? t.dim : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
       .on_click(action).child(svg(`mods/workspace-chrome/${icon}.svg`).size(14).flex_none())
       .when(!collapsed, (el) => el.child(div().child(label)));
-    return v_flex().id("sidebar-footer").size_full().bg(t.chrome).border_t(1).border_color(t.border).px(8).pt(4).pb(8).text_size(13)
+    return v_flex().id("sidebar-footer").size_full().bg(t.chrome).border_t(1).border_color(t.border).px(8).pt(4).pb(8).text_size(12)
       .child(h_flex().items_center()
         .child(row("settings", "settings", "Settings", false, () => run("app.settings")).flex_1().min_w(0)
           .when(Boolean(updates().app.ready), (el) => el.child(div().size(6).rounded_full().bg(t.accent))))
@@ -30,7 +30,7 @@ export class Footer {
     const view = sharedAgentView ?? readAgents();
     const { count, blocked } = tally(view, allSpaceIds());
     if (!count) return div();
-    return h_flex().flex_none().gap(4).items_center().pr(4).text_size(11.5).text_color(t.dim)
+    return h_flex().flex_none().gap(4).items_center().pr(4).text_size(12).text_color(t.dim)
       .child(`${count} agent${count === 1 ? "" : "s"}`)
       .when(blocked > 0, (el) => el.child(div().id("needs-you").font_semibold().text_color(t.blocked).cursor_pointer()
         .tooltip("Go to the first one").on_click(() => this.goToBlocked(view)).child(`· ${blocked} need${blocked === 1 ? "s" : ""} you`)));

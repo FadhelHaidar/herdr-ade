@@ -89,7 +89,7 @@ export function statusMark(t, status, compact = false) {
       .mr(4)
       .px(6)
       .h(18)
-      .rounded(5)
+      .rounded(6)
       .bg(t.blocked + "26")
       .text_size(TEXT.avatar)
       .font_semibold()

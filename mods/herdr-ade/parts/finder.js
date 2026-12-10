@@ -10,6 +10,7 @@ import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
 import { localWindows, powershell } from "../lib/powershell.js";
 import { icon } from "../lib/ui.js";
+import { iconSize, radius, space, type } from "../lib/tokens.js";
 
 const LIMIT = 200;
 const FILE_CACHE_MAX = 2;
@@ -169,21 +170,21 @@ export class Finder {
           (range) => rows.slice(range.start, range.end).map((f, offset) => {
             const i = range.start + offset;
             const at = f.lastIndexOf("/"), name = f.slice(at + 1), dir = at > 0 ? f.slice(0, at) : "";
-            return h_flex().id(`fd-${i}`).h(30).flex_none().px(8).gap(8).items_center().rounded(5).cursor_pointer()
+            return h_flex().id(`fd-${i}`).h(30).flex_none().px(space.lg).gap(space.lg).items_center().rounded(radius.control).cursor_pointer()
               .bg(i === this.at ? th.selected : th.popover).hover((s) => s.bg(th.hover))
-              .child(image(fileIcon(f, false, false, dark)).size(15).flex_none())
+              .child(image(fileIcon(f, false, false, dark)).size(16).flex_none())
               .child(div().flex_none().max_w(260).truncate().child(name))
-              .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(th.dim).child(dir));
+              .child(div().flex_1().min_w(0).truncate().text_size(type.meta).text_color(th.dim).child(dir));
           }),
         ).track_scroll(this.scroll).on_item_click((file, cx) => this.pick(file, cx)).absolute().inset_0()
-      : div().id("finder-list").absolute().inset_0().overflow_y_scroll().p(6)
-          .when(this.files === null, (el) => el.child(div().p(10).text_color(th.dim).child("…")))
-          .when(this.files !== null && !rows.length, (el) => el.child(div().p(10).text_color(th.dim).child(this.error ?? t("noMatches"))));
-    return v_flex().id("finder").size_full().min_h(0).bg(th.popover).text_color(th.foreground).text_size(13)
+      : div().id("finder-list").absolute().inset_0().overflow_y_scroll().p(space.md)
+          .when(this.files === null, (el) => el.child(div().p(space.xl).text_color(th.dim).child("…")))
+          .when(this.files !== null && !rows.length, (el) => el.child(div().p(space.xl).text_color(th.dim).child(this.error ?? t("noMatches"))));
+    return v_flex().id("finder").size_full().min_h(0).bg(th.popover).text_color(th.foreground).text_size(type.body)
       .on_key_down((e, cx) => this.key(e, cx))
-      .child(h_flex().h(44).flex_none().px(14).gap(8).items_center().border_b(1).border_color(th.border)
-        .child(icon("search", 15).text_color(th.dim))
-        .child(div().flex_1().child(Input.new(this.input).h(32).text_size(14).text_color(th.foreground))))
+      .child(h_flex().h(44).flex_none().px(space.xl).gap(space.lg).items_center().border_b(1).border_color(th.border)
+        .child(icon("search", iconSize.header).text_color(th.dim))
+        .child(div().flex_1().child(Input.new(this.input).h(32).text_size(type.primary).text_color(th.foreground))))
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(list)
         .child(Scrollbar.vertical("finder-list").viewport_from_layout().absolute().inset_0()));

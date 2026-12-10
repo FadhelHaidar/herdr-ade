@@ -13,6 +13,7 @@ import { openFile as openEditorFile, adoptDiffTab, diffTabs } from "../lib/edito
 import { readChangesCached, invalidate, paused } from "../lib/repoCache.js";
 import { isImage, imageVersions, imageSize, fit } from "../lib/images.js";
 import { icon, badge, checkbox } from "../lib/ui.js";
+import { iconSize, radius, space, type } from "../lib/tokens.js";
 
 const ROW = 20;
 export const DIFF_HIBERNATE_MS = 2 * 60_000;
@@ -414,8 +415,8 @@ export class Diff {
   // ---- drawing ----
 
   lineRow(r, th, selected) {
-    if (r.kind === "@" || r.kind === "") return div().w_full().px(10).h(ROW).flex_none().truncate().bg(th.raised).text_color(th.dim).child(r.text);
-    return h_flex().w_full().h(ROW).flex_none().gap(8).cursor_pointer()
+    if (r.kind === "@" || r.kind === "") return div().w_full().px(space.md).h(ROW).flex_none().truncate().bg(th.raised).text_color(th.dim).child(r.text);
+    return h_flex().w_full().h(ROW).flex_none().gap(space.lg).cursor_pointer()
       .when(r.kind === "+", (e) => e.bg(th.ansi2 + "18")).when(r.kind === "-", (e) => e.bg(th.ansi1 + "18"))
       .when(selected, (e) => e.bg(th.selection))
       .child(div().w(36).flex_none().text_right().text_color(th.dim).child(r.old === undefined ? "" : String(r.old)))
@@ -428,7 +429,7 @@ export class Diff {
     if (!r) return div().flex_1().min_w(0).h_full().bg(th.raised + "80");
     const num = side === "left" ? r.old : r.new;
     const mark = side === "left" ? r.kind === "-" : r.kind === "+";
-    return h_flex().flex_1().min_w(0).h_full().gap(8).overflow_hidden().cursor_pointer()
+    return h_flex().flex_1().min_w(0).h_full().gap(space.lg).overflow_hidden().cursor_pointer()
       .when(mark, (e) => e.bg((side === "left" ? th.ansi1 : th.ansi2) + "18"))
       .when(selected, (e) => e.bg(th.selection))
       .child(div().w(36).flex_none().text_right().text_color(th.dim).child(num === undefined ? "" : String(num)))
@@ -436,22 +437,22 @@ export class Diff {
   }
 
   diffBody(th) {
-    if (!this.file) return div().p(16).text_color(th.dim).child(this.tab === "history" && !this.commit ? t("pickCommit") : t("selectFile"));
+    if (!this.file) return div().p(space.xxl).text_color(th.dim).child(this.tab === "history" && !this.commit ? t("pickCommit") : t("selectFile"));
     const lo = this.sel ? Math.min(this.sel.a, this.sel.b) : -1, hi = this.sel ? Math.max(this.sel.a, this.sel.b) : -2;
     const inSel = (r) => r && r.idx >= lo && r.idx <= hi;
     const font = settings().font_family ?? "JetBrains Mono";
     const selectedRows = this.selected();
     const splitId = `diff-split-${this.uid}`, unifiedId = `diff-unified-${this.uid}`, xId = `diff-x-${this.uid}`;
     return v_flex().flex_1().min_w(0).min_h(0)
-      .when(Boolean(this.images), (el) => el.child(h_flex().flex_none().p(12).gap(12).items_start().border_b(1).border_color(th.border)
-        .children([["before", t("before")], ["after", t("after")]].map(([k, label]) => v_flex().flex_1().min_w(0).gap(6)
-          .child(div().text_size(11).text_color(th.dim).child(label))
+      .when(Boolean(this.images), (el) => el.child(h_flex().flex_none().p(space.xl).gap(space.xl).items_start().border_b(1).border_color(th.border)
+        .children([["before", t("before")], ["after", t("after")]].map(([k, label]) => v_flex().flex_1().min_w(0).gap(space.md)
+          .child(div().text_size(type.meta).text_color(th.dim).child(label))
           .child(this.images[k] ? image(this.images[k].rel).w(this.images[k].w).h(this.images[k].h).flex_none() : div().h(60).text_color(th.dim).child("—"))))))
-      .when(Boolean(this.note) && !this.images, (el) => el.child(div().p(16).text_color(th.dim).child(this.note)))
-      .when(!this.note, (el) => el.child(div().flex_1().min_w(0).min_h(0).relative().font_family(font).text_size(12)
+      .when(Boolean(this.note) && !this.images, (el) => el.child(div().p(space.xxl).text_color(th.dim).child(this.note)))
+      .when(!this.note, (el) => el.child(div().flex_1().min_w(0).min_h(0).relative().font_family(font).text_size(type.body)
         .child(this.view === "split"
           ? v_virtual_list(splitId, this.split.length, ROW, (i) => `s:${i}`, (range) => this.split.slice(range.start, range.end).map((x) =>
-            x.hunk ? div().w_full().px(10).h(ROW).flex_none().truncate().bg(th.raised).text_color(th.dim).child(x.hunk.text)
+            x.hunk ? div().w_full().px(space.md).h(ROW).flex_none().truncate().bg(th.raised).text_color(th.dim).child(x.hunk.text)
               : h_flex().w_full().h(ROW).flex_none().child(this.splitCell(x.left, "left", th, inSel(x.left))).child(div().w(1).h_full().bg(th.border)).child(this.splitCell(x.right, "right", th, inSel(x.right))))).on_item_click((key, cx) => this.selectKey(key, cx)).absolute().inset_0()
           // Avoid overflow_x_scrollbar() wrapper which breaks absolute().inset_0() definite height for v_virtual_list,
           // and use overflow_scroll() + vertical wheel stop_propagation on the inner wrapper so GPUI doesn't map
@@ -463,22 +464,22 @@ export class Diff {
             .child(v_virtual_list(unifiedId, this.rows.length, ROW, (i) => `u:${i}`, (range) => this.rows.slice(range.start, range.end).map((r) => this.lineRow(r, th, inSel(r)))).on_item_click((key, cx) => this.selectKey(key, cx)).size_full())))
         .when(this.view !== "split", (x) => x.child(Scrollbar.horizontal(xId).absolute().inset_0()))
         .child(Scrollbar.vertical(this.view === "split" ? splitId : unifiedId).viewport_from_layout().absolute().inset_0())))
-      .when(selectedRows.length > 0 && Boolean(this.comment), (el) => el.child(h_flex().flex_none().p(10).gap(8).items_center().border_t(1).border_color(th.border).bg(th.raised)
-        .child(icon("message", 14).text_color(th.muted))
+      .when(selectedRows.length > 0 && Boolean(this.comment), (el) => el.child(h_flex().flex_none().p(space.md).gap(space.lg).items_center().border_t(1).border_color(th.border).bg(th.raised)
+        .child(icon("message", iconSize.inline).text_color(th.muted))
         .child(v_flex().flex_none().max_w(260)
-          .child(div().truncate().text_size(12).text_color(th.muted).child(`${this.file.path.split("/").pop()}:${this.rangeLabel(selectedRows)}`))
-          .when(this.sel && this.sel.a === this.sel.b, (e) => e.child(div().text_size(10.5).text_color(th.dim).child(t("extendHint")))))
-        .child(div().flex_1().px(10).rounded(6).border_1().border_color(th.accent).bg(th.background).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(Input.new(this.comment).h(30).text_size(12.5).text_color(th.foreground)))
-        .child(div().id("add-comment").h(30).px(12).flex().items_center().rounded(6).bg(th.solid).text_color(th.solid_foreground).text_size(12).cursor_pointer()
+          .child(div().truncate().text_size(type.body).text_color(th.muted).child(`${this.file.path.split("/").pop()}:${this.rangeLabel(selectedRows)}`))
+          .when(this.sel && this.sel.a === this.sel.b, (e) => e.child(div().text_size(type.meta).text_color(th.dim).child(t("extendHint")))))
+        .child(div().flex_1().px(space.md).rounded(radius.control).border_1().border_color(th.accent).bg(th.background).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .child(Input.new(this.comment).h(30).text_size(type.body).text_color(th.foreground)))
+        .child(div().id("add-comment").h(30).px(space.xl).flex().items_center().rounded(radius.control).bg(th.solid).text_color(th.solid_foreground).text_size(type.body).cursor_pointer()
           .on_click((_e, cx) => this.addComment(cx)).child(t("addComment")))
-        .child(div().id("clear-sel").size(24).flex().items_center().justify_center().rounded(5).cursor_pointer().text_color(th.dim)
-          .on_click((_e, cx) => { this.sel = null; cx.notify(); }).child(icon("x", 12)))));
+        .child(div().id("clear-sel").size(24).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer().text_color(th.dim)
+          .on_click((_e, cx) => { this.sel = null; cx.notify(); }).child(icon("x", iconSize.inline)))));
   }
 
   fileRow(f, th, { selectable }) {
     const parts = f.path.split("/"), name = parts.pop(), active = this.file?.path === f.path, arming = this.confirm === f.path;
-    return h_flex().id(`f-${this.uid}-${f.path}`).h(30).flex_none().mx(4).px(6).gap(8).items_center().rounded(4).cursor_pointer()
+    return h_flex().id(`f-${this.uid}-${f.path}`).h(30).flex_none().mx(space.sm).px(space.md).gap(space.lg).items_center().rounded(radius.control).cursor_pointer()
       .bg(active ? th.selected : th.background).hover((s) => s.bg(th.hover))
       .on_click((_e, cx) => cx.spawn(async (cx) => { await this.openFile(f, cx); }))
       .on_hover((h, cx) => {
@@ -489,13 +490,13 @@ export class Diff {
       })
       .when(selectable, (el) => el.child(checkbox(`inc-${this.uid}-${f.path}`, !this.excluded.has(f.path), th, (cx) => { if (this.excluded.has(f.path)) this.excluded.delete(f.path); else this.excluded.add(f.path); cx.notify(); })))
       .child(div().flex_none().max_w(170).truncate().text_color(th.foreground).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(f.from ? `← ${f.from}` : parts.join("/")))
-      .child(div().flex_none().text_size(11).text_color(th.ansi2).child(f.add ? `+${f.add}` : ""))
-      .child(div().flex_none().text_size(11).text_color(th.ansi1).child(f.del ? `-${f.del}` : ""))
-      .when(selectable && (this.hoverRow === f.path || arming), (el) => el.child(div().id(`d-${this.uid}-${f.path}`).h(18).px(arming ? 6 : 3).flex().items_center().rounded(4)
-        .text_size(11).text_color(arming ? th.ansi1 : th.dim).when(arming, (e) => e.bg(th.ansi1 + "14")).hover((s) => s.text_color(th.ansi1)).tooltip(t("discardChanges"))
+      .child(div().flex_1().min_w(0).truncate().text_size(type.meta).text_color(th.dim).child(f.from ? `← ${f.from}` : parts.join("/")))
+      .child(div().flex_none().text_size(type.meta).text_color(th.ansi2).child(f.add ? `+${f.add}` : ""))
+      .child(div().flex_none().text_size(type.meta).text_color(th.ansi1).child(f.del ? `-${f.del}` : ""))
+      .when(selectable && (this.hoverRow === f.path || arming), (el) => el.child(div().id(`d-${this.uid}-${f.path}`).h(18).px(arming ? space.md : space.xs).flex().items_center().rounded(radius.tiny)
+        .text_size(type.meta).text_color(arming ? th.ansi1 : th.dim).when(arming, (e) => e.bg(th.ansi1 + "14")).hover((s) => s.text_color(th.ansi1)).tooltip(t("discardChanges"))
         .on_click((_e, cx) => { cx.stop_propagation(); this.doDiscard(f, cx); })
-        .child(arming ? t("discardConfirm") : icon("undo", 12))))
+        .child(arming ? t("discardConfirm") : icon("undo", iconSize.inline))))
       .child(badge(f.status, th));
   }
 
@@ -503,25 +504,25 @@ export class Diff {
     const picked = this.files.filter((f) => !this.excluded.has(f.path)).length;
     const all = picked === this.files.length ? true : picked === 0 ? false : "some";
     const ok = Boolean(this.summary?.value().trim() && picked && !this.busy);
-    const field = (child) => div().w_full().px(10).rounded(6).border_1().border_color(th.input).bg(th.background).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(child);
+    const field = (child) => div().w_full().px(space.md).rounded(radius.control).border_1().border_color(th.input).bg(th.background).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(child);
     const filesId = `dlg-files-${this.uid}`;
     return v_flex().size_full().min_h(0)
-      .child(h_flex().h(36).flex_none().px(10).gap(8).items_center().border_b(1).border_color(th.border)
+      .child(h_flex().h(36).flex_none().px(space.md).gap(space.lg).items_center().border_b(1).border_color(th.border)
         .when(this.files.length > 0, (el) => el.child(checkbox(`inc-all-${this.uid}`, all, th, (cx) => { this.excluded = this.excluded.size ? new Set() : new Set(this.files.map((f) => f.path)); cx.notify(); })))
-        .child(div().text_size(12).text_color(th.muted).child(t("changedFiles", { count: this.files.length }))))
+        .child(div().text_size(type.body).text_color(th.muted).child(t("changedFiles", { count: this.files.length }))))
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(v_flex().id(filesId).absolute().inset_0().py(4).overflow_y_scroll().children(this.files.map((f) => this.fileRow(f, th, { selectable: true })))
-          .when(!this.files.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(t("noChanges")))))
+          .when(!this.files.length, (el) => el.child(div().p(space.md).text_size(type.body).text_color(th.dim).child(t("noChanges")))))
         .child(Scrollbar.vertical(filesId).absolute().inset_0()))
-      .child(v_flex().flex_none().p(10).gap(6).border_t(1).border_color(th.border)
-        .child(div().text_size(11).font_semibold().text_color(th.dim).child(t("commitSection").toUpperCase()))
-        .when(Boolean(this.summary), (el) => el.child(field(Input.new(this.summary).h(30).text_size(12).text_color(th.foreground))))
-        .when(Boolean(this.body), (el) => el.child(field(Textarea.new(this.body).py(6).text_size(12).text_color(th.foreground))))
-        .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(th.dim).child(this.files.length ? t("includedCount", { included: picked, total: this.files.length }) : ""))
-          .when(this.ahead.count > 0, (el) => el.child(div().id("dlg-push").h(30).px(12).flex().items_center().gap(5).rounded(6).border_1().border_color(th.input).cursor_pointer()
-            .text_size(12).hover((s) => s.bg(th.hover)).on_click((_e, cx) => this.doPush(cx)).child(icon("arrow-up", 13)).child(t("pushCount", { count: this.ahead.count }))))
-          .child(div().id("dlg-commit").h(30).px(14).flex().items_center().rounded(6).bg(ok ? th.solid : th.raised).text_color(ok ? th.solid_foreground : th.dim).text_size(12)
+      .child(v_flex().flex_none().p(space.md).gap(space.md).border_t(1).border_color(th.border)
+        .child(div().text_size(type.meta).font_semibold().text_color(th.dim).child(t("commitSection").toUpperCase()))
+        .when(Boolean(this.summary), (el) => el.child(field(Input.new(this.summary).h(30).text_size(type.body).text_color(th.foreground))))
+        .when(Boolean(this.body), (el) => el.child(field(Textarea.new(this.body).py(space.md).text_size(type.body).text_color(th.foreground))))
+        .child(h_flex().gap(space.lg).items_center()
+          .child(div().flex_1().min_w(0).truncate().text_size(type.meta).text_color(th.dim).child(this.files.length ? t("includedCount", { included: picked, total: this.files.length }) : ""))
+          .when(this.ahead.count > 0, (el) => el.child(div().id("dlg-push").h(30).px(space.xl).flex().items_center().gap(space.sm).rounded(radius.control).border_1().border_color(th.input).cursor_pointer()
+            .text_size(type.body).hover((s) => s.bg(th.hover)).on_click((_e, cx) => this.doPush(cx)).child(icon("arrow-up", iconSize.inline)).child(t("pushCount", { count: this.ahead.count }))))
+          .child(div().id("dlg-commit").h(30).px(space.xxl).flex().items_center().rounded(radius.control).bg(ok ? th.solid : th.raised).text_color(ok ? th.solid_foreground : th.dim).text_size(type.body)
             .when(ok, (e) => e.cursor_pointer()).on_click((_e, cx) => this.doCommit(cx)).child(this.busy ? t("committing") : t("commit")))));
   }
 
@@ -529,20 +530,20 @@ export class Diff {
     if (this.commit) {
       const cfId = `dlg-commit-files-${this.uid}`;
       return v_flex().size_full().min_h(0)
-        .child(h_flex().h(36).flex_none().px(8).gap(6).items_center().border_b(1).border_color(th.border)
-          .child(div().id("back").size(22).flex().items_center().justify_center().rounded(5).cursor_pointer().text_color(th.dim).hover((s) => s.bg(th.hover))
-            .on_click((_e, cx) => { this.commit = null; this.commitFiles = []; this.showFile(null); cx.notify(); }).child(icon("chevron-left", 14)))
-          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(th.muted).child(`${this.commit.short} ${this.commit.subject}`)))
+        .child(h_flex().h(36).flex_none().px(space.lg).gap(space.md).items_center().border_b(1).border_color(th.border)
+          .child(div().id("back").size(22).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer().text_color(th.dim).hover((s) => s.bg(th.hover))
+            .on_click((_e, cx) => { this.commit = null; this.commitFiles = []; this.showFile(null); cx.notify(); }).child(icon("chevron-left", iconSize.inline)))
+          .child(div().flex_1().min_w(0).truncate().text_size(type.body).text_color(th.muted).child(`${this.commit.short} ${this.commit.subject}`)))
         .child(div().flex_1().min_w(0).min_h(0).relative()
           .child(v_flex().id(cfId).absolute().inset_0().py(4).overflow_y_scroll().children(this.commitFiles.map((f) => this.fileRow(f, th, { selectable: false })))
-            .when(!this.commitFiles.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(t("noFileChanges")))))
+            .when(!this.commitFiles.length, (el) => el.child(div().p(space.md).text_size(type.body).text_color(th.dim).child(t("noFileChanges")))))
           .child(Scrollbar.vertical(cfId).absolute().inset_0()));
     }
     const commitsId = `dlg-commits-${this.uid}`;
     if (!this.commits.length) {
       return div().size_full().min_h(0).relative()
         .child(div().id(commitsId).absolute().inset_0().py(4)
-          .child(div().p(10).text_size(12).text_color(th.dim).child(t("noCommits"))));
+          .child(div().p(space.md).text_size(type.body).text_color(th.dim).child(t("noCommits"))));
     }
     return div().size_full().min_h(0).relative()
       .child(v_virtual_list(
@@ -551,9 +552,9 @@ export class Diff {
         46,
         (i) => this.commits[i].hash,
         (range) => this.commits.slice(range.start, range.end).map((c) =>
-          v_flex().id(`c-${this.uid}-${c.hash}`).h(46).mx(4).px(8).py(6).gap(2).rounded(4).cursor_pointer().hover((s) => s.bg(th.hover))
+          v_flex().id(`c-${this.uid}-${c.hash}`).h(46).mx(space.sm).px(space.lg).py(space.md).gap(space.xs).rounded(radius.control).cursor_pointer().hover((s) => s.bg(th.hover))
             .child(div().truncate().text_color(th.foreground).child(c.subject))
-            .child(h_flex().gap(6).text_size(11).text_color(th.dim).child(div().font_family("JetBrains Mono").child(c.short)).child(div().truncate().child(`${c.author} · ${c.when}`)))),
+            .child(h_flex().gap(space.md).text_size(type.meta).text_color(th.dim).child(div().font_family("JetBrains Mono").child(c.short)).child(div().truncate().child(`${c.author} · ${c.when}`)))),
       ).on_item_click((hash, cx) => {
         const c = this.commits.find((x) => x.hash === hash);
         if (c) this.pickCommit(c, cx);
@@ -576,40 +577,40 @@ export class Diff {
     const inTab = this.mode === "tab";
     const showList = !inTab || this.tab === "history";
     const queued = this.root ? reviewList(this.root).length : 0;
-    const seg = (id, label, on, click, glyph) => h_flex().id(id).h(26).px(9).gap(5).items_center().rounded(5).cursor_pointer().text_size(12)
+    const seg = (id, label, on, click, glyph) => h_flex().id(id).h(26).px(space.lg).gap(space.sm).items_center().rounded(radius.tiny).cursor_pointer().text_size(type.body)
       .bg(on ? th.background : th.raised).text_color(on ? th.foreground : th.dim).when(on, (e) => e.shadow_sm())
-      .on_click(click).when(Boolean(glyph), (e) => e.child(icon(glyph, 13))).child(label);
+      .on_click(click).when(Boolean(glyph), (e) => e.child(icon(glyph, iconSize.inline))).child(label);
     const f = this.file;
-    return v_flex().id(`diff-dialog-${this.uid}`).size_full().min_h(0).bg(inTab ? th.background : th.popover).text_color(th.foreground).text_size(13)
+    return v_flex().id(`diff-dialog-${this.uid}`).size_full().min_h(0).bg(inTab ? th.background : th.popover).text_color(th.foreground).text_size(type.body)
       .track_focus(this.handle).on_modifiers_changed((e) => { this.shift = Boolean(e.modifiers?.shift); })
-      .child(h_flex().h(44).flex_none().px(14).gap(10).items_center().border_b(1).border_color(th.border)
-        .child(icon("git-branch", 14).text_color(th.muted)).child(div().font_semibold().child(this.branch ?? ""))
-        .child(h_flex().ml(8).p(3).gap(2).rounded(7).bg(th.raised)
+      .child(h_flex().h(44).flex_none().px(space.xl).gap(space.md).items_center().border_b(1).border_color(th.border)
+        .child(icon("git-branch", iconSize.inline).text_color(th.muted)).child(div().font_semibold().child(this.branch ?? ""))
+        .child(h_flex().ml(space.lg).p(space.xs).gap(space.xs).rounded(radius.control).bg(th.raised)
           .child(seg("tab-changes", t("changes"), this.tab === "changes", (_e, cx) => this.setTab("changes", cx), "git-compare"))
           .child(seg("tab-history", t("history"), this.tab === "history", (_e, cx) => this.setTab("history", cx), "clock")))
         .child(div().flex_1())
-        .when(queued > 0, (el) => el.child(h_flex().id("review").h(28).px(10).gap(6).items_center().rounded(6).border_1().border_color(th.input).cursor_pointer().text_size(12)
+        .when(queued > 0, (el) => el.child(h_flex().id("review").h(28).px(space.md).gap(space.md).items_center().rounded(radius.control).border_1().border_color(th.input).cursor_pointer().text_size(type.body)
           .hover((s) => s.bg(th.hover))
           .on_click(() => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 620, height: 0.7, props: { part: "review", root: this.root } }))
-          .child(icon("message", 13)).child(t("reviewCount", { count: queued }))))
-        .child(h_flex().p(3).gap(2).rounded(7).bg(th.raised)
+          .child(icon("message", iconSize.inline)).child(t("reviewCount", { count: queued }))))
+        .child(h_flex().p(space.xs).gap(space.xs).rounded(radius.control).bg(th.raised)
           .child(seg("v-unified", t("unified"), this.view === "unified", (_e, cx) => { this.setView("unified"); cx.notify(); }, "rows"))
           .child(seg("v-split", t("split"), this.view === "split", (_e, cx) => { this.setView("split"); cx.notify(); }, "columns")))
-        .when(!inTab, (el) => el.child(div().id("close").size(26).flex().items_center().justify_center().rounded(6).cursor_pointer().text_color(th.dim).hover((s) => s.bg(th.hover))
-          .on_click(() => closeOverlay(props().overlay)).child(icon("x", 14)))))
+        .when(!inTab, (el) => el.child(div().id("close").size(26).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer().text_color(th.dim).hover((s) => s.bg(th.hover))
+          .on_click(() => closeOverlay(props().overlay)).child(icon("x", iconSize.inline)))))
       .child(h_flex().flex_1().min_h(0)
         .when(showList, (el) => el.child(v_flex().w(340).flex_none().h_full().border_r(1).border_color(th.border)
           .child(this.tab === "changes" ? this.changesList(th) : this.historyList(th))))
         .child(v_flex().flex_1().min_w(0).h_full()
-          .when(Boolean(f), (el) => el.child(h_flex().h(36).flex_none().px(12).gap(8).items_center().border_b(1).border_color(th.border)
-            .child(badge(f.status, th)).child(div().flex_1().min_w(0).truncate().text_size(12.5).child(f.from ? `${f.from} → ${f.path}` : f.path))
-            .when(this.staged !== null && !this.commit, (el) => el.child(div().px(6).py(2).rounded(4).bg(th.raised).text_size(10.5).text_color(th.dim).child(this.staged ? t("stagedChanges") : t("unstagedChanges"))))
-            .child(div().text_size(11).text_color(th.ansi2).child(`+${f.add}`)).child(div().text_size(11).text_color(th.ansi1).child(`-${f.del}`))
-            .when(Boolean(this.root && f.status !== "D"), (el) => el.child(div().id("diff-open-file").size(24).flex().items_center().justify_center().rounded(5).cursor_pointer()
+          .when(Boolean(f), (el) => el.child(h_flex().h(36).flex_none().px(space.xl).gap(space.lg).items_center().border_b(1).border_color(th.border)
+            .child(badge(f.status, th)).child(div().flex_1().min_w(0).truncate().text_size(type.body).child(f.from ? `${f.from} → ${f.path}` : f.path))
+            .when(this.staged !== null && !this.commit, (el) => el.child(div().px(space.md).py(space.xs).rounded(radius.tiny).bg(th.raised).text_size(type.meta).text_color(th.dim).child(this.staged ? t("stagedChanges") : t("unstagedChanges"))))
+            .child(div().text_size(type.meta).text_color(th.ansi2).child(`+${f.add}`)).child(div().text_size(type.meta).text_color(th.ansi1).child(`-${f.del}`))
+            .when(Boolean(this.root && f.status !== "D"), (el) => el.child(div().id("diff-open-file").size(24).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer()
               .text_color(th.dim).hover((s) => s.bg(th.hover).text_color(th.foreground)).tooltip(t("open"))
               .on_click((_e, cx) => openEditorFile(cx, { space: this.space, path: `${this.root}/${f.path}`, on: this.on, root: this.root }))
-              .child(icon("file", 13))))))
+              .child(icon("file", iconSize.inline))))))
           .child(this.diffBody(th))))
-      .when(Boolean(this.error), (el) => el.child(div().px(14).py(8).border_t(1).border_color(th.border).text_size(12).text_color(th.ansi1).child(this.error)));
+      .when(Boolean(this.error), (el) => el.child(div().px(space.xl).py(space.lg).border_t(1).border_color(th.border).text_size(type.body).text_color(th.ansi1).child(this.error)));
   }
 }

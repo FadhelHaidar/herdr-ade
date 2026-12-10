@@ -130,5 +130,5 @@ plans/                     planning notes and per-commit reviews (historical)
 The app home also contains Herdr shipped mods (`workspace-chrome`, `menu`, `new-menu`, `pane`, `tabs`, `worktree`, `workspace-status`, …).
 They are not in this repo and sync does not copy them.
 They are still necessary:
-the layout mounts `workspace-chrome` as its brand block and the shell mods load 10 of its SVGs.
+the shell mods load 10 of `workspace-chrome`'s SVGs and the brand strip's search button opens Herdr's `picker`.
 See [`architecture.md`](architecture.md).

@@ -7,7 +7,7 @@ and the single **`herdr-ade`** mod fills it with the IDE (right panel, editor, d
 ## The Shell: Orca & Consolidated Chrome
 
 Only **6** mod blocks are mounted at rest by `layouts/herdr-ade.json` (down from 14), keeping QuickJS VM overhead near plain Herdr while preserving every feature:
-- `brand` → stock `workspace-chrome`
+- `brand` → `herdr-ade` (`part: "brand"`: the Herdr mark, the picker, and the hide-sidebar toggle)
 - `spaces` → `better-sidebar` (space list + inline agents + embedded footer)
 - `tabs` → `my-tabs` (pill tab bar + compact Actions control + right-panel toggle & OS window controls)
 - `drawer` → `herdr-ade` (`part: "drawer"`, combining `drawerTabs` and lazy-mounted active `files`/`scm`/`search`)
@@ -54,7 +54,8 @@ Herdr shipped mods are in the app home and are called by name:
 
 | Stock Mod | Called As | From |
 |---|---|---|
-| `workspace-chrome` | the 46 px `brand` block (`window_drag: true`) and 10 icon files | the layout, and each shell mod by `mods/workspace-chrome/*.svg` path |
+| `workspace-chrome` | 10 icon files | each shell mod by `mods/workspace-chrome/*.svg` path |
+| `picker` | `run("mod.open", { name: "picker" })` | the `brand` part's search button |
 | `confirm` | `openOverlay({ mod: "confirm", kind: "dialog", … })` | `t3-actions` (delete an action), `my-tabs` (close an unsaved tab) |
 | `machine-add` | `run("mod.open", { name: "machine-add" })` | `better-sidebar` footer "Add machine" |
 
@@ -62,7 +63,7 @@ The icon paths are `spinner`, `chevron-down`, `plus`, `sidebar`, `settings`, `fo
 
 `sync.sh` neither copies nor removes these files.
 Herdr installs them.
-Thus a home that never completed Herdr first run shows no brand and missing icons.
+Thus a home that never completed Herdr first run shows missing icons.
 No file in this repo can correct that.
 
 Three icon sets, three functions:
@@ -84,7 +85,7 @@ Herdr cannot import across mod folders, so all parts are here.
 The layout selects one part with `props.part`.
 
 ```js
-export const PARTS = { host: Host, diff: Diff, review: Review, editor: EditorPart,
+export const PARTS = { host: Host, brand: Brand, diff: Diff, review: Review, editor: EditorPart,
                        fileMenu: FileMenu, filePrompt: FilePrompt, fileDelete: FileDelete,
                        unsaved: Unsaved, finder: Finder, files: Files, scm: Scm,
                        search: Search, drawerTabs: DrawerTabs, drawer: Drawer }
@@ -93,6 +94,7 @@ export const PARTS = { host: Host, diff: Diff, review: Review, editor: EditorPar
 | Part | Function |
 |---|---|
 | `host` | 0 px command host: locale detection, closed-tab removal, global command dispatch |
+| `brand` | The sidebar's top strip: Herdr mark, picker button, and the toggle that hides the sidebar |
 | `files` | Shows the file tree |
 | `scm` | Shows Source Control rows, commit graph, commit box, sync row, and the dismissible action error strip |
 | `search` | Shows project search field and grouped hits |
@@ -122,6 +124,7 @@ Libraries (`lib/`) that are not a UI:
 | `changes.js`, `fileops.js`, `fileLink.js`, `fileIcons.js`, `images.js` | Change aggregation, CRUD, link parsing, icon map, image dimension parsing |
 | `agents.js` | Pure agent grouping/selection (`groupAgents`, `agentOrder`, `pickAgent`) |
 | `i18n.js` | `en` and `zh` strings |
+| `tokens.js` | The UI scale (type, spacing, radius, icon sizes) the IDE parts share; shell mods mirror it by hand |
 | `gpui-kit` shims, `ui.js`, `os.js`, `powershell.js` | Drawing helpers, OS differences, Windows shell |
 
 ## Layout Geometry

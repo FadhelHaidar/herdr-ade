@@ -474,7 +474,7 @@ export default class NewWorktree extends View {
   // ── Drawing ──────────────────────────────────────────────────────────────
 
   label(t, text, extra) {
-    return h_flex().gap(4).items_center().text_size(11.5).font_medium().text_color(t.muted)
+    return h_flex().gap(4).items_center().text_size(12).font_medium().text_color(t.muted)
       .child(text).when(Boolean(extra), (el) => el.child(div().font_normal().text_color(t.dim).child(extra)));
   }
 
@@ -493,7 +493,7 @@ export default class NewWorktree extends View {
     return div().relative().h(height).flex_none().rounded(8).border_1().border_color(t.border).bg(t.popover)
       .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().p(5).gap(1)
         .children(rows.map(([key, lead, text, selected, pick]) => h_flex().id(`${id}-${key}`).h(31).flex_none().px(8).gap(9).items_center()
-          .rounded(7).cursor_pointer().text_size(12.8).hover((s) => s.bg(t.hover))
+          .rounded(8).cursor_pointer().text_size(13).hover((s) => s.bg(t.hover))
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); pick(cx); })
           .child(lead).child(div().flex_1().min_w(0).truncate().child(text))
           .when(selected, (el) => el.child(icon("check", 13))))))
@@ -514,26 +514,26 @@ export default class NewWorktree extends View {
   row(t, item, i) {
     const on = i === this.at;
     const tone = { Remote: t.ansi4, Open: t.ansi2, PR: t.ansi2, Issue: t.ansi2 }[item.tag] ?? t.muted;
-    return h_flex().id(`nw-item-${i}`).h(42).flex_none().px(10).gap(10).items_center().rounded(7).cursor_pointer()
+    return h_flex().id(`nw-item-${i}`).h(42).flex_none().px(10).gap(10).items_center().rounded(8).cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .on_mouse_down("left", stop).on_click((_e, cx) => { this.at = i; this.select(item, cx); cx.notify(); })
       .child(icon(item.icon, 14).text_color(tone))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().truncate().text_size(item.mono ? 12.5 : 13).text_color(t.foreground).when(Boolean(item.mono), (el) => el.font_family("Geist Mono")).child(item.label))
-        .child(div().truncate().text_size(11.5).text_color(t.dim).child(item.sub)))
-      .child(div().flex_none().h(20).px(7).flex().items_center().rounded(5).border_1().border_color(t.border).text_size(10.5).text_color(tone).child(item.tag));
+        .child(div().truncate().text_size(12).text_color(t.dim).child(item.sub)))
+      .child(div().flex_none().h(20).px(7).flex().items_center().rounded(6).border_1().border_color(t.border).text_size(11).text_color(tone).child(item.tag));
   }
 
   details(t, plan, agent) {
     const pick = this.pick;
     const note = plan?.error ?? plan?.note ?? (pick?.kind === "lookup" ? "Looking it up on GitHub…" : "");
     const from = pick?.kind === "issue" && pick.pr && this.branch.value().trim() === pick.pr.headRefName ? `From PR #${pick.pr.number} · ` : "";
-    return v_flex().gap(10).p(12).rounded(10).border_1().border_color(t.border).bg(t.background)
+    return v_flex().gap(10).p(12).rounded(8).border_1().border_color(t.border).bg(t.background)
       .child(div().text_size(11).font_medium().text_color(t.dim).child("Details"))
       .child(v_flex().gap(6)
         .child(this.label(t, "Branch"))
         .child(this.input(t, this.branch, { mono: true }))
-        .when(Boolean(note), (el) => el.child(div().text_size(11.5).text_color(plan?.error ? t.blocked : t.dim).child(from + note))))
+        .when(Boolean(note), (el) => el.child(div().text_size(12).text_color(plan?.error ? t.blocked : t.dim).child(from + note))))
       .child(v_flex().gap(6)
         .child(this.label(t, "Space name"))
         .child(this.input(t, this.name)))
@@ -548,10 +548,10 @@ export default class NewWorktree extends View {
         .child(this.label(t, "Setup script", this.runSetup == null ? "[Choose]" : ""))
         .child(h_flex().gap(6).items_center()
           .children([[true, "Run"], [false, "Skip"]].map(([v, text]) => div().id(`nw-setup-${text}`).h(28).px(12).flex().items_center()
-            .rounded(7).text_size(12.5).cursor_pointer().border_1().border_color(this.runSetup === v ? t.accent : t.border)
+            .rounded(8).text_size(13).cursor_pointer().border_1().border_color(this.runSetup === v ? t.accent : t.border)
             .bg(this.runSetup === v ? t.selected : t.background).text_color(this.runSetup === v ? t.foreground : t.muted)
             .hover((st) => st.bg(t.hover)).on_click((_e, cx) => { this.runSetup = v; this.error = ""; cx.notify(); }).child(text)))
-          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).font_family("JetBrains Mono")
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).font_family("JetBrains Mono")
             .child(this.setupScript.split("\n").filter(Boolean).join(" · "))))));
   }
 
@@ -580,9 +580,9 @@ export default class NewWorktree extends View {
           [p.main, icon("folder", 14).text_color(t.muted), `${p.name}  ${tilde(p.main, this.home)}`, p === r, (cx) => cx.spawn(async (cx) => this.choose(p, cx))])))))
       // Source tabs, the base for a new branch, and fetch
       .child(h_flex().gap(4).items_center()
-        .children(MODES.map((m) => h_flex().id(`nw-mode-${m.id}`).h(29).px(10).gap(7).items_center().rounded(7)
+        .children(MODES.map((m) => h_flex().id(`nw-mode-${m.id}`).h(29).px(10).gap(7).items_center().rounded(8)
           .border_1().border_color(this.mode === m.id ? t.border : t.popover).bg(this.mode === m.id ? t.raised : t.popover)
-          .text_size(12.8).text_color(this.mode === m.id ? t.foreground : t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
+          .text_size(13).text_color(this.mode === m.id ? t.foreground : t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
           .on_mouse_down("left", stop).on_click((_e, cx) => this.setMode(m.id, cx))
           .child(icon(m.icon, 13)).child(m.label)))
         .child(div().flex_1())
@@ -619,7 +619,7 @@ export default class NewWorktree extends View {
         .child(div().flex_1().text_size(11).text_color(t.dim).child(this.mode === "new" ? "↵ create · esc close" : "↑↓ choose · ↵ create · esc close"))
         .child(h_flex().id("nw-create").h(34).px(14).gap(8).items_center().rounded(8).text_size(13).font_medium()
           .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim)
-          .when(ready, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.go(cx)))
+          .when(ready, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).transition("opacity", 120).on_click((_e, cx) => this.go(cx)))
           // A big checkout can take minutes: as Herdr's worktree mod, it spins while working.
           .when(this.busy, (el) => el.child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90)))
           .child(this.busy ? "Working…" : plan?.action === "open" ? "Open worktree" : "Create worktree")

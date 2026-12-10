@@ -25,7 +25,7 @@ test("DrawerTabs switches between Files, Source Control, and Search in the right
     assert.ok(ids.includes(id), `missing ${id}`);
   }
   const borderOf = (id) => found.find((entry) => entry.node.id === id).node.calls.find(([prop]) => prop === "border_color")?.[1]?.[0];
-  assert.equal(borderOf("drawer-tab-scm"), "#fff", "active tab underlined");
+  assert.equal(borderOf("drawer-tab-scm"), "#08f", "active tab underlined in the accent");
   assert.equal(borderOf("drawer-tab-files"), "#00000000");
   for (const id of ["drawer-tab-files", "drawer-tab-scm", "drawer-tab-search"]) {
     assert.equal(found.find((entry) => entry.node.id === id).node.bg, null, `${id} has no pill fill`);

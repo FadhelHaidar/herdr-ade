@@ -2,7 +2,7 @@
 // worktree starts with. Kept in shared "projects.settings", keyed by
 // JSON.stringify([machine, main checkout folder]); better-sidebar and new-worktree read it.
 // Opened as a dialog with props { space } (my-menu's "Project settings…").
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar } from "gpui-base";
 import { theme, props, closeOverlay, spaces, panes, agents, exec, home, shared, setShared, knownAgents, pickFolder, run, notify, readTextFile, checking } from "herdr";
 import { teamScript, HOOK_VARS } from "./hooks.js";
@@ -143,24 +143,24 @@ export default class ProjectSettings extends View {
 
   // ---- drawing ----
 
-  section(t, title) { return div().pt(18).pb(6).text_size(11.5).font_semibold().text_color(t.dim).child(title); }
+  section(t, title) { return div().pt(18).pb(6).text_size(12).font_semibold().text_color(t.dim).child(title); }
 
   row(t, label, hint, control) {
     return h_flex().py(10).gap(16).items_center().border_b(1).border_color(t.border)
       .child(v_flex().w(190).flex_none().gap(2).child(div().text_size(13).text_color(t.foreground).child(label))
-        .when(Boolean(hint), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(hint))))
+        .when(Boolean(hint), (el) => el.child(div().text_size(12).text_color(t.dim).child(hint))))
       .child(div().flex_1().min_w(0).child(control));
   }
 
   input(t, id, state, width) {
-    return div().id(id).h(32).px(10).when(Boolean(width), (el) => el.w(width)).flex().items_center().rounded(7).border_1()
+    return div().id(id).h(32).px(10).when(Boolean(width), (el) => el.w(width)).flex().items_center().rounded(8).border_1()
       .border_color(t.input).bg(t.background).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(Input.new(state).w_full().h_full().text_size(13).text_color(t.foreground));
   }
 
   pills(t, id, options, value, pick) {
     return h_flex().gap(4).flex_wrap().children(options.map(([v, label]) => div().id(`${id}-${v}`).h(28).px(10).flex().items_center()
-      .rounded(7).text_size(12.5).cursor_pointer().border_1().border_color(v === value ? t.accent : t.border)
+      .rounded(8).text_size(13).cursor_pointer().border_1().border_color(v === value ? t.accent : t.border)
       .bg(v === value ? t.selected : t.background).text_color(v === value ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { pick(v); cx.notify(); }).child(label)));
   }
@@ -168,23 +168,23 @@ export default class ProjectSettings extends View {
   button(t, id, text, onClick, solid = false) {
     return h_flex().id(id).h(34).px(14).flex_none().items_center().rounded(8).text_size(13).font_medium().border_1().cursor_pointer()
       .bg(solid ? t.foreground : t.raised).border_color(solid ? t.foreground : t.border).text_color(solid ? t.background : t.foreground)
-      .hover((s) => s.opacity(0.88)).on_click((_e, cx) => onClick(cx)).child(text);
+      .hover((s) => s.opacity(0.88)).transition("opacity", 120).on_click((_e, cx) => onClick(cx)).child(text);
   }
 
   // How the sidebar will draw it with these choices.
   preview(t) {
     const name = this.f.name.value().trim() || this.project.name, emoji = this.f.emoji.value().trim();
-    const tile = (child, bg) => div().size(28).flex_none().rounded(7).flex().items_center().justify_center().bg(bg).child(child);
-    const icon = this.icon === "emoji" && emoji ? tile(div().text_size(16).child(emoji), COLORS[this.color] + "33")
+    const tile = (child, bg) => div().size(28).flex_none().rounded(8).flex().items_center().justify_center().bg(bg).child(child);
+    const icon = this.icon === "emoji" && emoji ? tile(div().text_size(15).child(emoji), COLORS[this.color] + "33")
       : this.icon === "letter" ? tile(div().text_size(13).font_bold().text_color("#ffffff").child([...name][0]?.toUpperCase() ?? "?"), COLORS[this.color])
       : tile(div().text_size(11).text_color(t.dim).child("auto"), t.raised);
-    return h_flex().gap(10).items_center().child(icon).child(v_flex().flex_1().min_w(0).child(div().truncate().text_size(14).font_semibold().child(name))
-      .child(div().truncate().text_size(11.5).text_color(t.dim).child(this.project.gh ?? tilde(this.project.main, !this.machine))));
+    return h_flex().gap(10).items_center().child(icon).child(v_flex().flex_1().min_w(0).child(div().truncate().text_size(13).font_semibold().child(name))
+      .child(div().truncate().text_size(12).text_color(t.dim).child(this.project.gh ?? tilde(this.project.main, !this.machine))));
   }
 
   // Worktree Hooks, after Orca's: the setup script, when it runs, and whether the agent waits.
   hooks(t) {
-    const card = () => v_flex().mt(8).p(14).gap(10).rounded(10).border_1().border_color(t.border).bg(t.background);
+    const card = () => v_flex().mt(8).p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.background);
     const toggle = (on, flip) => div().id("ps-wait").w(36).h(20).flex_none().rounded(10).p(2).cursor_pointer().flex()
       .bg(on ? t.accent : t.hover).when(on, (el) => el.justify_end()).on_click((_e, cx) => { flip(); cx.notify(); })
       .child(div().w(16).h(16).rounded(8).bg(on ? t.accent_foreground : t.muted));
@@ -193,26 +193,26 @@ export default class ProjectSettings extends View {
       .child(this.section(t, "WORKTREE HOOKS"))
       .child(div().text_size(12).text_color(t.dim).child("Scripts that run when a worktree is created. Local scripts are stored on this machine; herdr.yaml scripts (or Orca's orca.yaml) are shared with your team."))
       .child(card()
-        .child(v_flex().gap(3).child(div().text_size(14).font_semibold().child("Setup script"))
-          .child(div().text_size(12.5).text_color(t.muted).child("Runs after a new worktree is created: install deps, copy env files, run migrations.")))
-        .child(div().text_size(11.5).text_color(t.dim).child("Available environment variables (hover for details):"))
+        .child(v_flex().gap(3).child(div().text_size(13).font_semibold().child("Setup script"))
+          .child(div().text_size(12).text_color(t.muted).child("Runs after a new worktree is created: install deps, copy env files, run migrations.")))
+        .child(div().text_size(12).text_color(t.dim).child("Available environment variables (hover for details):"))
         .child(h_flex().gap(6).flex_wrap().children(HOOK_VARS.map(([name, about]) => div().id(`ps-var-${name}`).px(8).py(3).rounded(6)
-          .border_1().border_color(t.border).bg(t.raised).text_size(11.5).font_family("JetBrains Mono").text_color(t.muted).tooltip(about).child(`$${name}`))))
+          .border_1().border_color(t.border).bg(t.raised).text_size(12).font_family("JetBrains Mono").text_color(t.muted).tooltip(about).child(`$${name}`))))
         .when(Boolean(this.yamlSetup), (el) => el.child(v_flex().gap(4)
-          .child(div().text_size(11.5).text_color(t.dim).child(`From ${this.team?.file ?? "herdr.yaml"} (shared with your team), runs first:`))
+          .child(div().text_size(12).text_color(t.dim).child(`From ${this.team?.file ?? "herdr.yaml"} (shared with your team), runs first:`))
           .child(div().p(10).rounded(8).bg(t.raised).text_size(12).font_family("JetBrains Mono").text_color(t.muted).child(this.yamlSetup))))
         .child(div().id("ps-setup").p(10).rounded(8).border_1().border_color(t.input).bg(t.popover).cursor_text()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(Textarea.new(this.f.setup).w_full().text_size(12.5).font_family("JetBrains Mono").text_color(t.foreground)))
-        .child(div().text_size(11.5).text_color(t.dim).child("Runs as a single shell script. Saved on this machine. Orca's ORCA_* names work too.")))
+          .child(Textarea.new(this.f.setup).w_full().text_size(13).font_family("JetBrains Mono").text_color(t.foreground)))
+        .child(div().text_size(12).text_color(t.dim).child("Runs as a single shell script. Saved on this machine. Orca's ORCA_* names work too.")))
       .child(card().opacity(hasScript ? 1 : 0.55)
         .child(h_flex().gap(12).items_center()
-          .child(v_flex().flex_1().min_w(0).gap(3).child(div().text_size(14).font_semibold().child("When to run"))
-            .child(div().text_size(12.5).text_color(t.muted).child("Default when a new worktree is created.")))
+          .child(v_flex().flex_1().min_w(0).gap(3).child(div().text_size(13).font_semibold().child("When to run"))
+            .child(div().text_size(12).text_color(t.muted).child("Default when a new worktree is created.")))
           .child(this.pills(t, "ps-when", [["ask", "Ask every time"], ["run", "Run by default"], ["skip", "Skip by default"]], this.when, (v) => { this.when = v; })))
         .child(div().h(1).bg(t.border))
         .child(h_flex().gap(12).items_center()
-          .child(v_flex().flex_1().min_w(0).gap(3).child(div().text_size(13.5).child("Wait for setup to complete before starting agent"))
+          .child(v_flex().flex_1().min_w(0).gap(3).child(div().text_size(12).child("Wait for setup to complete before starting agent"))
             .child(div().text_size(12).text_color(t.dim).child(this.wait ? "Setup runs first, then the agent, in one terminal." : "The agent starts at once; setup runs in its own Setup tab.")))
           .child(toggle(this.wait, () => { this.wait = !this.wait; }))));
   }
@@ -220,26 +220,26 @@ export default class ProjectSettings extends View {
   // The Claude prompts: full-width boxes, like the setup script, so a long prompt is readable.
   prompts(t) {
     const box = (k, title, about) => v_flex().gap(6)
-      .child(v_flex().gap(3).child(div().text_size(14).font_semibold().child(title))
-        .child(div().text_size(12.5).text_color(t.muted).child(about)))
+      .child(v_flex().gap(3).child(div().text_size(13).font_semibold().child(title))
+        .child(div().text_size(12).text_color(t.muted).child(about)))
       .child(div().id(`ps-${k}`).p(10).rounded(8).border_1().border_color(t.input).bg(t.popover).cursor_text()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(Textarea.new(this.f[k]).w_full().text_size(12.5).text_color(t.foreground)));
-    return v_flex().mt(8).p(14).gap(12).rounded(10).border_1().border_color(t.border).bg(t.background)
+        .child(Textarea.new(this.f[k]).w_full().text_size(13).text_color(t.foreground)));
+    return v_flex().mt(8).p(14).gap(12).rounded(8).border_1().border_color(t.border).bg(t.background)
       .child(box("issue_prompt", "Claude prompt for an issue", "Pasted into Claude (not sent) when a worktree starts from an issue."))
       .child(box("pr_prompt", "Claude prompt for a pull request", "Pasted into Claude (not sent) when a worktree starts from a PR."))
       .child(h_flex().gap(6).flex_wrap().items_center()
-        .child(div().text_size(11.5).text_color(t.dim).child("Filled in:"))
+        .child(div().text_size(12).text_color(t.dim).child("Filled in:"))
         .children(["{number}", "{title}", "{repo}", "{branch}"].map((p) => div().px(8).py(3).rounded(6).border_1().border_color(t.border)
-          .bg(t.raised).text_size(11.5).font_family("JetBrains Mono").text_color(t.muted).child(p))))
-      .child(div().text_size(11.5).text_color(t.dim).child("Blank uses Create worktree's Mod setting, else the wording shown."));
+          .bg(t.raised).text_size(12).font_family("JetBrains Mono").text_color(t.muted).child(p))))
+      .child(div().text_size(12).text_color(t.dim).child("Blank uses Create worktree's Mod setting, else the wording shown."));
   }
 
   removal(t) {
     const members = this.members;
     const danger = (id, text, onClick, filled) => h_flex().id(id).h(34).px(14).flex_none().items_center().rounded(8).text_size(13).font_medium()
       .border_1().border_color(t.blocked).bg(filled ? t.blocked : t.background).text_color(filled ? "#ffffff" : t.blocked).cursor_pointer()
-      .hover((s) => s.opacity(0.88)).on_click((_e, cx) => onClick(cx)).child(text);
+      .hover((s) => s.opacity(0.88)).transition("opacity", 120).on_click((_e, cx) => onClick(cx)).child(text);
     return v_flex()
       .child(this.section(t, "REMOVE"))
       .child(this.row(t, "Remove project", "Takes it out of Herdr. Files, worktrees and branches stay on disk.",
@@ -248,11 +248,11 @@ export default class ProjectSettings extends View {
       .when(this.confirming, (el) => {
         const busy = new Set(agents().filter((a) => a.status === "working" || a.status === "blocked").map((a) => a.space));
         const live = (members ?? []).filter((sp) => busy.has(sp.id));
-        return el.child(v_flex().mt(10).p(12).gap(10).rounded(9).border_1().border_color(t.blocked + "88").bg(t.blocked + "14")
-          .child(div().text_size(13).text_color(t.foreground).child(members === null ? "Finding this project's spaces…"
+        return el.child(v_flex().mt(10).p(12).gap(10).rounded(8).border_1().border_color(t.blocked + "88").bg(t.blocked + "14")
+          .child(div().text_size(12).text_color(t.foreground).child(members === null ? "Finding this project's spaces…"
             : members.length ? `Closes ${members.length} space${members.length === 1 ? "" : "s"}: ${members.map((sp) => sp.name).join(", ")}.`
             : "No spaces are open for it; its settings and group are forgotten."))
-          .when(live.length > 0, (e) => e.child(div().text_size(12.5).text_color(t.blocked)
+          .when(live.length > 0, (e) => e.child(div().text_size(12).text_color(t.blocked)
             .child(`Agents are still working in ${live.map((sp) => sp.name).join(", ")}: closing stops them.`)))
           .child(h_flex().gap(8).justify_end()
             .child(this.button(t, "ps-remove-cancel", "Keep it", (cx) => { this.confirming = false; cx.notify(); }))
@@ -292,14 +292,14 @@ export default class ProjectSettings extends View {
         .child(this.removal(t));
     return v_flex().id("project-settings").size_full().min_h(0).bg(t.popover).text_size(13).text_color(t.foreground)
       .child(h_flex().h(52).flex_none().px(20).items_center().border_b(1).border_color(t.border)
-        .child(div().flex_1().text_size(16).font_semibold().child("Project settings"))
-        .child(div().text_size(11.5).text_color(t.dim).child("Esc")))
+        .child(div().flex_1().text_size(15).font_semibold().child("Project settings"))
+        .child(div().text_size(12).text_color(t.dim).child("Esc")))
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(v_flex().id("ps-body").absolute().inset_0().overflow_y_scroll().px(20).py(16)
           .child(body.flex_none()))
         .child(Scrollbar.vertical("ps-body").absolute().inset_0()))
       .child(h_flex().h(60).flex_none().px(20).gap(8).items_center().justify_end().border_t(1).border_color(t.border)
-        .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Leave a field blank to keep the current behaviour."))
+        .child(div().flex_1().text_size(12).text_color(t.dim).child("Leave a field blank to keep the current behaviour."))
         .child(this.button(t, "ps-cancel", "Cancel", () => this.dismiss()))
         .when(Boolean(p), (el) => el.child(this.button(t, "ps-save", "Save", () => this.save(), true))));
   }

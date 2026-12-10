@@ -17,6 +17,18 @@ export function togglePanel(root) {
   if (panel) run("layout.toggle", { id: panel.id });
 }
 
+// One icon button for both panel toggles: same hit box, icon size, radius,
+// hover and accessibility, so the two sides cannot drift apart.
+export function panelToggleButton(id, t, iconPath, label, onClick, active = false) {
+  return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6)
+    .text_color(active ? t.foreground : t.dim).cursor_pointer()
+    .accessibility_label(label).tooltip(label)
+    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
+    .child(svg(iconPath).size(16).flex_none());
+}
+
 export function renderPanelToggle(root, t, w, stop) {
   const panel = findNode(root, "panel");
   const isWin = w?.platform === "windows";
@@ -38,22 +50,8 @@ export function renderPanelToggle(root, t, w, stop) {
       .child(label);
 
   const toggleBtn = panel
-    ? div()
-        .id("panel-toggle")
-        .size(26)
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(6)
-        .text_color(panel.hidden ? t.dim : t.foreground)
-        .cursor_pointer()
-        .accessibility_label(panel.hidden ? "Show panel" : "Hide panel")
-        .tooltip(panel.hidden ? "Show panel" : "Hide panel")
-        .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_mouse_down("left", stop)
-        .on_click((_e, cx) => { cx.stop_propagation(); togglePanel(root); })
-        .child(svg("mods/better-sidebar/icons/panel-right.svg").size(16).flex_none())
+    ? panelToggleButton("panel-toggle", t, "mods/better-sidebar/icons/panel-right.svg",
+        panel.hidden ? "Show panel" : "Hide panel", () => togglePanel(root), !panel.hidden)
     : null;
 
   return h_flex()

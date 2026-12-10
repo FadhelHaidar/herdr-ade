@@ -8,6 +8,7 @@ import { spaces, panes, focused, exec, watchFolder, theme, settings, window, lay
 import { t } from "../lib/i18n.js";
 import { READ, place, here, repoOf } from "../lib/git.js";
 import { icon, find } from "../lib/ui.js";
+import { iconSize, radius, space, type } from "../lib/tokens.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
 import { copyInto, moveInto as movePaths } from "../lib/fileops.js";
@@ -15,12 +16,12 @@ import { powershell, chunkArgs } from "../lib/powershell.js";
 import { poll, readStatus, invalidate, paused } from "../lib/repoCache.js";
 
 function location() {
-  const space = spaces().find((s) => s.active), f = focused();
+  const activeSpace = spaces().find((s) => s.active), f = focused();
   const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;
-  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
+  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : activeSpace?.machine ?? null;
   // A file tab's pane is a mod pane with no folder; `f.cwd` is not its terminal's.
   // Keep the space's live folder, not where the space was made (often home).
-  return { cwd: (pane ? pane.cwd : f?.cwd) || place(space), on, space: space?.id };
+  return { cwd: (pane ? pane.cwd : f?.cwd) || place(activeSpace), on, space: activeSpace?.id };
 }
 const key = () => JSON.stringify(location());
 const PER_FOLDER = 500, TOTAL = 5000, MAX_SAVED_CONTEXTS = 16, WATCH_DEBOUNCE_MS = 300;
@@ -646,15 +647,15 @@ export class Files {
   }
 
   menu(entry, path) {
-    const space = spaces().find((s) => s.active)?.id;
-    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: entry.dir ? 300 : 330, props: { part: "fileMenu", path: `${this.root}/${path}`, dir: entry.dir, root: this.root, on: this.on, space, selected: [...this.selected] } });
+    const activeSpace = spaces().find((s) => s.active)?.id;
+    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: entry.dir ? 300 : 330, props: { part: "fileMenu", path: `${this.root}/${path}`, dir: entry.dir, root: this.root, on: this.on, space: activeSpace, selected: [...this.selected] } });
   }
 
   // Right-click on the empty space below the tree: new file or folder in the root.
   rootMenu() {
     if (!this.root) return;
-    const space = spaces().find((s) => s.active)?.id;
-    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: 112, props: { part: "fileMenu", blank: true, dir: true, root: this.root, on: this.on, space } });
+    const activeSpace = spaces().find((s) => s.active)?.id;
+    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: 112, props: { part: "fileMenu", blank: true, dir: true, root: this.root, on: this.on, space: activeSpace } });
   }
 
   // The tree holds the keyboard after a click, so Delete (Backspace on a Mac
@@ -694,7 +695,7 @@ export class Files {
       // reads as new work and is dimmed the way ignored entries are.
       const untracked = entry.dir ? this.untrackedDirs.has(norm) : mark === "U";
       this.order.push(abs);
-      out.push(h_flex().id(`file-${path}`).h(24).flex_none().mx(4).pl(4 + depth * 12).pr(6).gap(5).items_center().rounded(4).cursor_pointer()
+      out.push(h_flex().id(`file-${path}`).h(24).flex_none().mx(space.sm).pl(space.sm + depth * 12).pr(space.md).gap(space.sm).items_center().rounded(radius.control).cursor_pointer()
         .when(ignored || untracked, (el) => el.opacity(0.5))
         .when(this.selected.has(abs), (el) => el.bg(th.selected))
         .when(this.drop === abs, (el) => el.bg(th.accent))
@@ -707,11 +708,11 @@ export class Files {
         .on_drop((e, cx) => { cx.stop_propagation(); this.dropInto(entry.dir ? abs : abs.replace(/[\\/][^\\/]*$/, ""), e, cx); })
         .drag_paths([abs], { on: this.on })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (!this.selected.has(abs)) this.select(abs); this.menu(entry, path); })
-        .child(entry.dir ? icon(open ? "chevron-down" : "chevron-right", 12).text_color(th.dim) : div().w(12).flex_none())
-        .child(image(fileIcon(path, entry.dir, open, dark)).size(15).flex_none())
+        .child(entry.dir ? icon(open ? "chevron-down" : "chevron-right", iconSize.inline).text_color(th.dim) : div().w(iconSize.inline).flex_none())
+        .child(image(fileIcon(path, entry.dir, open, dark)).size(16).flex_none())
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
         .when(changed, (el) => el.child(div().size(6).flex_none().rounded(3).bg(th.ansi4)))
-        .when(Boolean(mark), (el) => el.child(div().w(12).flex_none().text_right().text_size(11).font_semibold().child(mark))));
+        .when(Boolean(mark), (el) => el.child(div().w(12).flex_none().text_right().text_size(type.meta).font_semibold().child(mark))));
       if (entry.dir && open) this.rows(path, depth + 1, out, th, dark);
     }
     return out;
@@ -744,9 +745,9 @@ export class Files {
     const th = theme(), dark = Boolean(settings().dark);
     shared("herdr-ade.locale");
     this.order = [];
-    return v_flex().id("files").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(13)
+    return v_flex().id("files").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(type.body)
       .child(div().flex_1().min_w(0).min_h(0).relative()
-        .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(4).children(this.rows("", 0, [], th, dark))
+        .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(space.sm).children(this.rows("", 0, [], th, dark))
           .track_focus(this.h).on_key_down((e, cx) => this.key(e, cx))
           .on_mouse_down("left", (_e, cx) => {
             this.h?.focus();
@@ -757,8 +758,8 @@ export class Files {
           .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rootMenu(); })
           .on_mouse_up("left", (_e, cx) => this.cancelPress(cx))
           .on_drop((e, cx) => this.dropInto(this.root, e, cx))
-          .when(Boolean(this.error) || !this.entries.get("")?.length, (el) => el.child(div().p(10).text_size(12).text_color(th.dim).child(this.error || (this.loading ? t("filesLoading") : this.root ? t("filesEmpty") : t("noFolder")))))
-          .when(this.limited, (el) => el.child(div().p(10).text_size(11).text_color(th.dim).child(t("filesLimited")))))
+          .when(Boolean(this.error) || !this.entries.get("")?.length, (el) => el.child(div().p(space.xl).text_size(type.body).text_color(th.dim).child(this.error || (this.loading ? t("filesLoading") : this.root ? t("filesEmpty") : t("noFolder")))))
+          .when(this.limited, (el) => el.child(div().p(space.xl).text_size(type.meta).text_color(th.dim).child(t("filesLimited")))))
         .child(Scrollbar.vertical("files-tree").absolute().inset_0()));
   }
 }
