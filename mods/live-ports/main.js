@@ -188,7 +188,7 @@ export default class LivePorts extends View {
 
   groupHeader({ space, ports }, t) {
     return h_flex().id(`group-${space.id}`).h(SIZE.group).flex_none().px(14).gap(8).items_center().bg(t.raised)
-      .border_b(1).border_color(t.border).cursor_pointer().hover((s) => s.bg(t.hover))
+      .border_b(1).border_color(t.border).cursor_pointer().hover((s) => s.bg(t.selected))
       .tooltip("Go to this space")
       .on_click(() => { run("space.select", { id: space.id }); closeOverlay(props().overlay); })
       .child(div().flex_1().min_w(0).truncate().child(space.name))
@@ -198,7 +198,7 @@ export default class LivePorts extends View {
 
   externalHeader(n, t) {
     return h_flex().id("group-external").h(SIZE.group).flex_none().px(14).gap(8).items_center().bg(t.raised)
-      .border_b(1).border_color(t.border).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
+      .border_b(1).border_color(t.border).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.selected))
       .on_click((_e, cx) => { this.showExternal = !this.showExternal; cx.notify(); })
       .child(div().flex_1().child(this.showExternal ? "▾ Other processes" : "▸ Other processes"))
       .child(div().text_size(12).child(String(n)));
@@ -206,13 +206,13 @@ export default class LivePorts extends View {
 
   portRow(p, t) {
     const action = (id, name, tip, onClick) => div().id(id).size(22).flex().items_center().justify_center().rounded(6)
-      .text_color(t.muted).cursor_pointer().tooltip(tip).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .text_color(t.muted).cursor_pointer().tooltip(tip).hover((s) => s.bg(t.selected).text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
       .child(icon(name, 13));
     const where = p.machine ?? "local";
     const url = portUrl(p);
     return h_flex().id(`port-${where}-${p.pid}-${p.port}`).h(SIZE.row).flex_none().px(14).pt(9).gap(14).items_start()
-      .border_b(1).border_color(t.border).hover((s) => s.bg(t.hover))
+      .border_b(1).border_color(t.border).hover((s) => s.bg(t.selected))
       .child(div().w(56).flex_none().font_family(mono()).font_bold().child(String(p.port)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().text_color(t.muted).child(p.name))

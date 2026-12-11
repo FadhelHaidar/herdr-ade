@@ -87,7 +87,7 @@ export class FileMenu {
     if (this.busy) return div();
     return v_flex().id("file-menu").size_full().p(space.sm).gap(1).bg(th.popover).text_color(th.foreground).text_size(type.body)
       .children(this.items().map(([glyph, label, action], i) => h_flex().id(`fm-${i}`).h(28).px(space.lg).gap(space.lg).items_center().rounded(radius.control).cursor_pointer()
-        .hover((s) => s.bg(th.hover)).on_click((_e, cx) => this.pick(action, cx))
+        .hover((s) => s.bg(th.selected)).on_click((_e, cx) => this.pick(action, cx))
         .child(icon(glyph, iconSize.inline).text_color(th.muted)).child(div().flex_1().truncate().child(label))));
   }
 }

@@ -114,7 +114,7 @@ function menu(view) {
       .child(v_flex().id("actions-list").absolute().inset_0().overflow_y_scroll().children(list.map((a, at) =>
         row(`action-${a.id}`, at, icon(a.icon).size(14).text_color(t.muted), a.name)
           .child(tip(view.hot, t, `edit-${a.id}`, `Edit ${a.name}`, div().id(`edit-${a.id}`).size(20).flex_none().flex().items_center().justify_center().rounded(4).text_color(lit(view, t, `edit-${a.id}`)).cursor_pointer()
-            .hover(s => s.bg(t.raised)).on_hover(glow(view, `edit-${a.id}`)).role("button").accessibility_label(`Edit ${a.name}`)
+            .hover(s => s.bg(t.selected)).on_hover(glow(view, `edit-${a.id}`)).role("button").accessibility_label(`Edit ${a.name}`)
             .on_click((_e, cx) => { cx.stop_propagation(); done(); editor(a.id); })
             .child(svg("mods/workspace-chrome/settings.svg").size(14)), { below: true })))))
       .child(Scrollbar.vertical("actions-list").absolute().inset_0())))
@@ -178,7 +178,7 @@ function editorView(view) {
         choice(`place-${p}`, view.place === p, () => { view.place = p; }, `Run in: ${text}`, text).text_size(12))))))
     .child(h_flex().mt_auto().gap(8).items_center()
       .when(Boolean(view.action), el => el.child(h_flex().id("action-delete").h(32).px(8).items_center().rounded(8).text_size(12).text_color(t.blocked)
-        .cursor_pointer().hover(s => s.bg(t.hover)).role("button").accessibility_label("Delete action").on_click(() => {
+        .cursor_pointer().hover(s => s.bg(t.selected)).role("button").accessibility_label("Delete action").on_click(() => {
           done();
           openOverlay({ mod: "confirm", kind: "dialog", width: 400, height: 170, props: {
             title: `Delete ${view.action.name}?`,

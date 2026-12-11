@@ -181,7 +181,7 @@ export class Groups {
     const t = theme();
     return h_flex().id(id).h(SIZE.menu).flex_none().px(8).gap(9).items_center()
       .rounded(RADIUS.row).cursor_pointer().text_size(TEXT.menu).text_color(danger ? t.ansi1 : t.foreground)
-      .hover((s) => s.bg(t.hover)).on_click(() => { this.dismiss(); action(); })
+      .hover((s) => s.bg(t.selected)).on_click(() => { this.dismiss(); action(); })
       .child(div().w(14).flex_none().flex().items_center().justify_center()
         .when(Boolean(dot), (el) => el.child(div().size(9).rounded(6).bg(dot)))
         .when(!dot && Boolean(icon), (el) => el.child(Icon(icon, 14).text_color(danger ? t.ansi1 : t.muted))))
@@ -208,7 +208,7 @@ export class Groups {
             const mine = owner === group;
             const elsewhere = owner && !mine ? name(owner) : null;
             return h_flex().id(`group-project-${i}`).h(SIZE.menu).flex_none().px(8).gap(9).items_center()
-              .rounded(RADIUS.row).cursor_pointer().text_size(TEXT.menu).hover((st) => st.bg(t.hover))
+              .rounded(RADIUS.row).cursor_pointer().text_size(TEXT.menu).hover((st) => st.bg(t.selected))
               .on_click((_e, cx) => {
                 fileUnder(pr.key, mine ? null : group);
                 cx.notify();

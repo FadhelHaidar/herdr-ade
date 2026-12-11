@@ -323,7 +323,7 @@ export default class Worktree extends View {
         .rounded(8)
         .cursor_pointer()
         .when(on, (el) => el.bg(t.selected))
-        .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+        .on_hover((h, cx) => { if (h && this.at !== i) { this.at = i; cx.notify(); } })
         .on_click(() => this.open(c))
         .child(
           h_flex()

@@ -170,7 +170,7 @@ export default class NewProject extends View {
   header(t, title, sub) {
     return h_flex().gap(10).items_center()
       .when(this.step !== "start", (el) => el.child(div().id("np-back").size(26).flex_none().flex().items_center().justify_center().rounded(6)
-        .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.selected).text_color(t.foreground))
         .on_click((_e, cx) => { if (this.busy) return; this.step = "start"; this.error = ""; this.handle.focus(); cx.notify(); })
         .child(icon("chevron-left", 15))))
       .child(v_flex().gap(3).child(div().text_size(15).font_semibold().text_color(t.foreground).child(title))
@@ -232,7 +232,7 @@ export default class NewProject extends View {
       .child(v_flex().gap(6).child(this.label(t, "Git URL")).child(this.input(t, "np-url", this.url))
         .when(repos.length > 0, (el) => el.child(v_flex().p(4).gap(1).rounded(8).border_1().border_color(t.border).bg(t.popover)
           .children(repos.map((r) => h_flex().id(`np-repo-${r.repo}`).h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer()
-            .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.url.set_value(r.repo); cx.notify(); })
+            .hover((s) => s.bg(t.selected)).on_click((_e, cx) => { this.url.set_value(r.repo); cx.notify(); })
             .child(icon("git-branch", 13)).child(div().flex_1().truncate().text_size(12).child(r.repo))
             .when(r.private, (el) => el.child(div().text_size(11).text_color(t.dim).child("private"))))))))
       .child(this.locationField(t))

@@ -106,7 +106,7 @@ export class Review {
             .child(h_flex().gap(space.lg).items_center()
               .child(div().flex_1().min_w(0).truncate().text_size(type.body).font_semibold().child(`${c.file}:${c.range}`))
               .child(div().id(`rc-del-${i}`).size(22).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer().text_color(th.dim)
-                .hover((s) => s.bg(th.hover).text_color(th.ansi1))
+                .hover((s) => s.bg(th.selected).text_color(th.ansi1))
                 .on_click((_e, cx) => { setReviewList(this.root, list.filter((_x, j) => j !== i)); cx.notify(); })
                 .child(icon("x", iconSize.inline))))
             .child(div().p(space.lg).rounded(radius.control).bg(th.raised).font_family("JetBrains Mono").text_size(type.meta).text_color(th.muted)

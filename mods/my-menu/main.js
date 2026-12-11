@@ -184,7 +184,10 @@ export default class Menu extends View {
             .justify_between()
             .text_color(t.foreground)
             .when(i === this.at, (el) => el.bg(t.selected))
-            .hover((s) => s.bg(t.hover))
+            // `hover` is the popover's own color in the dark themes, so a hover style was invisible:
+            // the pointer moves the one highlight, as t3-actions' menu does.
+            .on_hover((on, cx) => { if (on && this.at !== i) { this.at = i; cx.notify(); } })
+            .cursor_pointer()
             .on_click((_e, cx) => this.choose(i, cx))
             .child(svg(menuIcon(it)).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(it[0]))

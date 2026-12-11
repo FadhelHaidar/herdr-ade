@@ -171,7 +171,8 @@ export class Finder {
             const i = range.start + offset;
             const at = f.lastIndexOf("/"), name = f.slice(at + 1), dir = at > 0 ? f.slice(0, at) : "";
             return h_flex().id(`fd-${i}`).h(30).flex_none().px(space.lg).gap(space.lg).items_center().rounded(radius.control).cursor_pointer()
-              .bg(i === this.at ? th.selected : th.popover).hover((s) => s.bg(th.hover))
+              .bg(i === this.at ? th.selected : th.popover)
+              .on_hover((on, cx) => { if (on && this.at !== i) { this.at = i; cx.notify(); } })
               .child(image(fileIcon(f, false, false, dark)).size(16).flex_none())
               .child(div().flex_none().max_w(260).truncate().child(name))
               .child(div().flex_1().min_w(0).truncate().text_size(type.meta).text_color(th.dim).child(dir));

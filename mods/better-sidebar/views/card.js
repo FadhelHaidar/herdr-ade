@@ -42,7 +42,7 @@ export class Card {
   // The note's lines; a click edits it.
   note(t, space, text) {
     return v_flex().id("card-note").px(8).py(5).gap(1).rounded(RADIUS.row).cursor_pointer().tooltip("Edit note")
-      .text_size(TEXT.small).text_color(t.foreground).hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
+      .text_size(TEXT.small).text_color(t.foreground).hover((s) => s.bg(t.selected)).on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); this.dismissCard(); openNote(space); })
       .children(text.split("\n").map((line) => div().child(line || " ")));
   }
@@ -53,7 +53,7 @@ export class Card {
     const where = port.machine ?? "local";
     return h_flex().id(`card-port-${where}-${port.pid}-${port.port}`).h(SIZE.row).flex_none().px(8).gap(9).items_center()
       .rounded(RADIUS.row).tooltip(url ? `Open ${url} · PID ${port.pid}` : `PID ${port.pid} on ${port.machine}`)
-      .when(Boolean(url), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+      .when(Boolean(url), (el) => el.cursor_pointer().hover((s) => s.bg(t.selected))
         .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(url); }))
       .child(div().size(6).flex_none().rounded(4).bg(t.working))
       .child(div().w(44).flex_none().font_family(mono).text_size(TEXT.small).font_medium().text_color(t.foreground).child(String(port.port)))
