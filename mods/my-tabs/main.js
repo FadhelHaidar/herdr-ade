@@ -2,17 +2,8 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand, checking } from "herdr";
 import { renderActionsControl, deleteAction } from "./actions.js";
-import { renderPanelToggle, togglePanel, panelToggleButton } from "./panel-toggle.js";
+import { renderPanelToggle, togglePanel, panelToggleButton, findNode } from "./panel-toggle.js";
 import { stepSpace, stepAgent } from "./space-nav.js";
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
-}
 
 // Whether a space is a linked git worktree (as the menu mod tells), from its first terminal's folder.
 async function isWorktree(s) {
@@ -197,14 +188,14 @@ export default class Tabs extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); closeTab(c.id, cx); })
           .child(svg("mods/pane/close.svg").size(12)));
     };
-    const root = layout(), sidebar = find(root, "sidebar"), w = window();
+    const root = layout(), sidebar = findNode(root, "sidebar"), w = window();
     railToHidden(sidebar);
     const zoom = Number(settings()?.zoom) || 1;
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
-    const panel = find(root, "panel"), body = find(root, "panel-body");
+    const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
     const enabled = (shared("workspace.panels") ?? ["files", "scm", "search"]).filter(id => body?.children?.some(c => c.id === id));
     if (enabled.length) this.syncPanel(space, panel, body, enabled, allSpaces);
     return h_flex().size_full().min_w(0).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)

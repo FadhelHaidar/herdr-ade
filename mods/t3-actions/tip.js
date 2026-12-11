@@ -32,14 +32,3 @@ export function tip(hot, t, id, label, trigger, { action, hint, below, delay = 1
       .child(div().child(key ? `${label} (${key})` : label))
       .when(Boolean(hint), el => el.child(div().text_color(t.muted).child(hint))));
 }
-
-// A mark with no words of its own (a status, a machine) says what it is on hover too, lit only to show its label.
-export function tipMark(view, t, id, label, mark, options) {
-  if (!label) return mark;
-  const lit = div().id(id).flex_none().on_hover((on, cx) => {
-    if (on) view.hot = id;
-    else if (view.hot === id) view.hot = null;
-    cx.notify();
-  }).child(mark);
-  return tip(view.hot, t, id, label, lit, options);
-}

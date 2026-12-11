@@ -19,11 +19,6 @@ export async function resolveHostPath(path, on = null) {
   return clean ? `\\\\wsl.localhost\\${distro}\\${clean}` : `\\\\wsl.localhost\\${distro}`;
 }
 
-export async function ensureFolder(path, on = null) {
-  if (localWindows(on)) return powershell("param($p) [void] [IO.Directory]::CreateDirectory($p)", [path]);
-  ok(await exec("mkdir", ["-p", "--", path], { on }));
-}
-
 // True when `path` is an existing regular file on `on`'s machine. The path is
 // a positional argument, never part of the shell source (or a PowerShell
 // literal only), so filenames cannot run commands.
@@ -171,12 +166,6 @@ export async function remove(path, on) {
       [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
     }`, [path]);
   ok(await sh('if [ -x /usr/bin/trash ]; then /usr/bin/trash -- "$1"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$1"; else echo "Trash is unavailable" >&2; exit 1; fi', [path], on));
-}
-
-// Deletes for good: offered only after the trash refused.
-export async function removePermanently(path, on) {
-  if (localWindows(on)) return powershell("param($p) Remove-Item -LiteralPath $p -Recurse -Force", [path]);
-  ok(await sh('rm -rf -- "$1"', [path], on));
 }
 
 // Opens a file with the system's default app (local paths, plus WSL paths on Windows).

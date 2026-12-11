@@ -14,14 +14,6 @@ export function duration(value, fallback) {
   return (match && Math.round(Number(match[1]) * UNITS[match[2]])) || fallback;
 }
 
-const SIZES = { B: 1, KB: 1024, MB: 1024 * 1024 };
-// "60KB", "2MB", or a plain number of bytes.
-export function size(value, fallback) {
-  if (typeof value === "number" && value >= 0) return value;
-  const match = /^\s*(\d+(?:\.\d+)?)\s*(B|KB|MB)\s*$/i.exec(String(value ?? ""));
-  return match ? Math.round(Number(match[1]) * SIZES[match[2].toUpperCase()]) : fallback;
-}
-
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 // Deep-merge `given` over `defaults`. The defaults define the keys and their

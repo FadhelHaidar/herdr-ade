@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, theme, run, window, keys, props, nextCommand, checking } from "herdr";
+import { spaces, theme, run, window, keys, props } from "herdr";
 import { PortsController } from "./ports.js";
 
 export default class WorkspaceStatus extends View {
@@ -9,9 +9,6 @@ export default class WorkspaceStatus extends View {
     if (!this.part) {
       this.ports = new PortsController();
       this.ports.init(cx);
-      if (cx.spawn && !checking()) cx.spawn(async (cx) => {
-        for (;;) if ((await nextCommand()) === "open-ports") this.ports.toggle(cx);
-      });
     }
   }
 

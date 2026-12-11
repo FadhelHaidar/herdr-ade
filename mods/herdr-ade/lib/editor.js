@@ -58,14 +58,6 @@ export function editorTabs() {
   return v && typeof v === "object" ? v : {};
 }
 
-export function editorOf(tabId) {
-  return editorTabs()[tabId] ?? null;
-}
-
-export function isDirty(path, on) {
-  return Boolean((shared("herdr-ade.dirty") ?? {})[fileKey(path, on)]);
-}
-
 export function setDirty(path, on, dirty) {
   const all = { ...(shared("herdr-ade.dirty") ?? {}) }, key = fileKey(path, on);
   if (Boolean(all[key]) === dirty) return;

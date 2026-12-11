@@ -122,8 +122,6 @@ export const layout = call("layout", () => ({}));
 export const props = call("props", () => ({}));
 export const knownAgents = call("knownAgents", async () => []);
 export const pickFolder = call("pickFolder", async () => null);
-export const pickFiles = call("pickFiles", async () => null);
-export const playSound = call("playSound", () => null);
 export const setAgentOrder = call("setAgentOrder", () => null);
 export const terminals = call("terminals", () => []);
 export const home = call("home", () => "/tmp");
@@ -133,7 +131,6 @@ export const keys = call("keys", () => ({}));
 export const machines = call("machines", () => []);
 export const updates = call("updates", () => ({ app: { ready: null }, notes: [], core: { version: null } }));
 export const nextCommand = call("nextCommand", () => new Promise(() => {}));
-export const localStorage = { getItem: () => null, setItem: () => null, removeItem: () => null };
 `;
 
 const data = (source) => "data:text/javascript," + encodeURIComponent(source);

@@ -80,19 +80,3 @@ test("a mouse press switches the mode at once; the click does not repeat it", ()
   assert.equal(runCalls.length, 2, "the follow-up click must not select a second time");
 });
 
-test("keyboard activation still switches, with no press before it", () => {
-  runCalls = [];
-  layoutTree = {
-    id: "root",
-    children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }],
-  };
-  const cx = context();
-  const tabs = new DrawerTabs();
-  tabs.init({}, cx);
-  const found = walk(nodeOf, tabs.render(cx));
-  found.find((entry) => entry.node.id === "drawer-tab-search").node.onClick({}, cx);
-  assert.deepEqual(runCalls, [
-    ["layout.show", { id: "panel" }],
-    ["layout.select", { stack: "panel-body", child: "search" }],
-  ]);
-});

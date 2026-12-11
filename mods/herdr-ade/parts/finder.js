@@ -17,10 +17,6 @@ const FILE_CACHE_MAX = 2;
 const FILE_CACHE_TTL_MS = 30_000;
 const fileCache = new Map();
 
-export function clearFinderCache() {
-  fileCache.clear();
-}
-
 const listsEqual = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 
 async function nonRepoFiles(root, on) {

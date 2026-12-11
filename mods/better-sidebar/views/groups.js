@@ -102,9 +102,6 @@ export const openProjectPicker = (group, projects) =>
 // `machine` and `shown`: the machine section it was opened in and the folders shown there.
 export const openGroupMenu = (group, projects, machine = null, shown = []) =>
   popup("menu", { group, projects, machine, shown }, 255);
-// "Move to folder" for one unit; my-menu opens it from a space's menu too.
-export const openMoveMenu = (key, name, machine = null) =>
-  popup("move", { key, name, machine }, Math.min(460, 112 + (readGroups().groups.length + 1) * SIZE.menu));
 
 // Folder backgrounds: theme color names, so they follow light and dark themes.
 export const GROUP_COLORS = ["ansi4", "ansi6", "ansi2", "ansi3", "ansi1", "ansi5"];
