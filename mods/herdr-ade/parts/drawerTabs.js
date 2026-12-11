@@ -4,7 +4,7 @@ import { h_flex } from "gpui-base";
 import { layout, run, shared, theme } from "herdr";
 import { t } from "../lib/i18n.js";
 import { find, icon } from "../lib/ui.js";
-import { iconSize, radius, space, type } from "../lib/tokens.js";
+import { iconSize, space, type } from "../lib/tokens.js";
 
 const MODES = [
   ["files", "folder", "files"],
@@ -48,11 +48,13 @@ export class DrawerTabs {
     const th = theme();
     shared("herdr-ade.locale");
     const current = this.active(), narrow = this.narrow();
-    return h_flex().id("drawer-tabs").size_full().px(space.xs).gap(space.xs).items_stretch().bg(th.chrome)
+    // Cells sit flush: the strip has no padding or gap, so a tab's hover fill
+    // reaches the strip edges instead of leaving a frame of chrome around it.
+    return h_flex().id("drawer-tabs").size_full().items_stretch().bg(th.chrome)
       .children(MODES.map(([id, glyph, label]) => {
         const on = current === id;
         return h_flex().id(`drawer-tab-${id}`).flex_1().min_w(0).px(space.md).py(space.lg).gap(space.sm).items_center().justify_center().cursor_pointer()
-          .rounded_t(radius.control).border_b(2).border_color(on ? th.accent : "#00000000")
+          .border_b(2).border_color(on ? th.accent : "#00000000")
           .text_color(on ? th.foreground : th.dim)
           .hover((s) => s.bg(th.hover).text_color(th.foreground))
           // Switch on press, like keyboard shortcuts do: on_click waits for
