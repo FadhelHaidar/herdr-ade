@@ -27,7 +27,11 @@ export default class NewMenu extends View {
   init(_props, cx) {
     const machine = spaces().find(s => s.active)?.machine;
     const where = machine ?? "";
-    this.agents = shared(KNOWN)?.[where] ?? [];
+    // A malformed cache or probe answer must never reach render(): it calls .filter, and a
+    // throw there takes the whole popup down instead of one section of it.
+    const cached = shared(KNOWN);
+    const map = cached && typeof cached === "object" ? cached : {};
+    this.agents = Array.isArray(map[where]) ? map[where] : [];
     // Unknown until the probe answers: a failed probe leaves both rows usable, and the editor's own dialog reports the error.
     this.editors = {};
     this.handle = cx.focus_handle();
@@ -45,13 +49,18 @@ export default class NewMenu extends View {
       cx.notify();
     });
     cx.spawn(async cx => {
-      try {
-        const next = await knownAgents({ on: machine });
-        const prevJson = JSON.stringify(this.agents);
+      let next = null;
+      try { next = await knownAgents({ on: machine }); }
+      catch { /* the rows and the cache stay as they are */ }
+      if (Array.isArray(next)) {
+        if (JSON.stringify(next) !== JSON.stringify(this.agents)) {
+          // Re-read: a closed view's probe can still land while another machine's popup writes.
+          const all = shared(KNOWN);
+          setShared(KNOWN, { ...(all && typeof all === "object" ? all : {}), [where]: next });
+        }
         this.agents = next;
-        if (JSON.stringify(next) !== prevJson) setShared(KNOWN, { ...shared(KNOWN), [where]: next });
       }
-      catch { this.failed = true; }
+      else this.failed = true;
       cx.notify();
     });
   }
