@@ -24,7 +24,7 @@ column root (titlebar: none, background: canvas)
 └─ block ade-host (0 px) — always mounted, never seen
 ```
 
-- Sidebar rows are 12 px with 11 px captions and 13 px folder names, popups 12.8 px, the status bar 11.8 px; the editor and terminal use the person's terminal font.
+- Sidebar rows are 12 px with 11 px captions and 13 px folder names, popups 12-13 px, the status bar 12 px; the editor and terminal use the person's terminal font.
 - The center pane is flush: no padding, no radius, no border; a 1 px `border`-coloured ring on focus matches every other outline, so focus never tints the editor. Inner gap 8.
 - Sidebar and tab row sit on `chrome` (`#0a0a0a`); the panel and editor on `background`; overlays on `popover` (`#262626`).
 - The panel is flush to the window edge; the 1 px `work-body` divider is the only line between the editor and the panel.
@@ -50,9 +50,9 @@ Thirteen shell mods from `VladTemp27/herdr-orca` (Apache-2.0) draw the frame. Si
 `mods/herdr-ade/` is one multi-part ES module for the IDE, selected by `props.part`: `host` (0 px command dispatcher), `files`, `scm`, `search`, `editor`, `diff`, `review`, `finder`, `brand`, `fileMenu`, `filePrompt`, `fileDelete`, `unsaved`, `drawerTabs`. Its `link.js` is the terminal Ctrl+Click handler. The IDE parts come from 2code at `3be336e1205`; `NOTICE` and `mods/herdr-ade/NOTICE` name both upstreams.
 
 - **Herdr API it uses:** `openOverlay`, `closeOverlay`, `run`, `nextCommand`, `shared` / `setShared`, `cx.spawn`, `cx.timer.every`, `watchFolder`, `exec`, `panes`, `spaces`, `machines`, `window`, `settings`, `notify`, `FocusHandle`, `InputState`, `EditorState`, `TextView`. Mods never import each other; state crosses on `shared()` keys, such as `herdr-ade.command`, `herdr-ade.editors`, `live-ports`, `better-sidebar.space-order`.
-- **Herdr's own mods it calls by name** (they come from Herdr, not this repo): ten `mods/workspace-chrome/*.svg` icons, `picker` for the brand strip's search button, `confirm` for destructive dialogs, `machine-add` for "Add machine".
+- **Herdr's own mods it calls by name** (they come from Herdr, not this repo): nine `mods/workspace-chrome/*.svg` icons, `picker` for the brand strip's search button, `confirm` for destructive dialogs, `machine-add` for "Add machine".
 - **Programs:** `git` (`status`, `diff --numstat`, `log` for the graph, commit/branch/sync), `rg` with `git grep` as the fallback, `hc send` for review notes, `sh` (POSIX, positional argv, base64 for bytes) for every remote read and write, PowerShell for local Windows operations.
-- **Art:** Lucide icons (ISC) in `mods/herdr-ade/icons/`, Material Icon Theme (MIT) file-type icons in `icons/files/`, Herdr's own chrome glyphs; two themes, `themes/herdr-ade-dark.json` and `herdr-ade-light.json`, applied with `app.theme`.
+- **Art:** Lucide icons (ISC) in `mods/herdr-ade/icons/`, Material Icon Theme (MIT) file-type icons in `icons/files/`, Herdr's own chrome glyphs; four themes, `themes/herdr-ade-dark.json`, `herdr-ade-light.json`, `herdr-ade-modern-dark.json` and `herdr-ade-modern-light.json`, applied with `app.theme`.
 
 ## Watch out
 
@@ -66,7 +66,7 @@ Thirteen shell mods from `VladTemp27/herdr-orca` (Apache-2.0) draw the frame. Si
 - **Locale parity:** every string exists in `en` and `zh` with identical `{placeholder}` names. `tests/i18n.test.mjs` fails otherwise.
 - **`lib/fileIcons.js` is generated** by a script that is not in this repo. Edit its map by hand only when needed, and say so in the commit.
 - **`preview.png` is also the layout switcher picture** (`"preview"` in the layout file), so keep the name.
-- Nothing here needs an account and nothing reaches the network except the URLs the person opens.
+- Nothing here needs an account and nothing reaches the network except the URLs the person opens and `gh`, which the worktree dialog runs with your own login.
 
 ## Done when
 

@@ -54,12 +54,12 @@ Herdr shipped mods are in the app home and are called by name:
 
 | Stock Mod | Called As | From |
 |---|---|---|
-| `workspace-chrome` | 10 icon files | each shell mod by `mods/workspace-chrome/*.svg` path |
+| `workspace-chrome` | 9 icon files | each shell mod by `mods/workspace-chrome/*.svg` path |
 | `picker` | `run("mod.open", { name: "picker" })` | the `brand` part's search button |
 | `confirm` | `openOverlay({ mod: "confirm", kind: "dialog", … })` | `t3-actions` (delete an action), `my-tabs` (close an unsaved tab) |
 | `machine-add` | `run("mod.open", { name: "machine-add" })` | `better-sidebar` footer "Add machine" |
 
-The icon paths are `spinner`, `chevron-down`, `plus`, `sidebar`, `settings`, `folder`, `folder-plus`, `branch`, `git-branch`, `file-text`.
+The icon paths are `spinner`, `chevron-down`, `plus`, `settings`, `folder`, `folder-plus`, `branch`, `git-branch`, `file-text`.
 
 `sync.sh` neither copies nor removes these files.
 Herdr installs them.
@@ -107,8 +107,8 @@ export const PARTS = { host: Host, brand: Brand, diff: Diff, review: Review, edi
 | `drawerTabs` | Shows the right panel mode bar |
 
 `link.js` is the terminal `Ctrl+Click` handler (`kind: "file"`, pattern `.+`, from `mod.json`).
-Commands are declared in the `mod.json` palette.
-`Host.command` is the only dispatcher, a switch over `Host.COMMANDS`.
+Most commands arrive through `nextCommand()`; each part declares the ones it handles in its class's `COMMANDS` and dispatches them itself.
+`Host.command` is the global dispatcher for the panel commands, an if/else chain over `Host.COMMANDS`.
 For `search` it shows the `panel` block, selects the `search` child, then hands `{ name, nonce }` on `shared("herdr-ade.command")`.
 
 Libraries (`lib/`) that are not a UI:
@@ -118,9 +118,11 @@ Libraries (`lib/`) that are not a UI:
 | `remoteFs.js` | The only read/write path for text and bytes. See [`remote-files.md`](remote-files.md) |
 | `editor.js` | The only open-file entry point: `openFile`, `openEditor`, `openInSplit`, `openDiffTab` |
 | `repoCache.js` | The only `git status` / `--numstat` scan |
+| `git.js` | The `git` argv helper with Herdr's read-only flags (`READ`) and the result shape the readers share |
 | `scm.js` / `scmStatus.js` | Git writes and the two-sided read of each changed path |
 | `graph.js` | The commit graph's `git log` read, its lane layout (`assignLanes`), and the local-only set behind the empty dots (`localOnly`) |
 | `search.js` | `rg` / `git grep` parsing and the fallback decision |
+| `mermaid.js` | The pure-JS Mermaid parser and GPUI-safe SVG renderer, with the optional `mmdc` fallback |
 | `changes.js`, `fileops.js`, `fileLink.js`, `fileIcons.js`, `images.js` | Change aggregation, CRUD, link parsing, icon map, image dimension parsing |
 | `agents.js` | Pure agent grouping/selection (`groupAgents`, `agentOrder`, `pickAgent`) |
 | `i18n.js` | `en` and `zh` strings |

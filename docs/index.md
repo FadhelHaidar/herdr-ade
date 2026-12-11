@@ -115,15 +115,15 @@ The Node suites run POSIX fixtures against a mocked Herdr host API.
 ## Where Files Are
 
 ```
-layouts/herdr-ade.json     the 3-column layout, theme binding, the 0 px ade-host block
-themes/herdr-ade-*.json    dark and light
+layouts/herdr-ade.json     the 3-column layout, the 0 px ade-host block
+themes/herdr-ade-*.json    four themes: classic and modern, dark and light
 keys.json                  the source bindings sync.sh merges into an app home
 mods/herdr-ade/            the IDE mod: main.js, parts/, lib/, icons/, .d.ts
 mods/<13 orca mods>/       the shell, adapted from VladTemp27/herdr-orca
 mods/open-zed/            opens a folder in Zed; open-vscode's shape
 scripts/sync.sh            deploy to a detached or primary app home
 tests/                     node --test suites + the panel harness, Python sync tests
-plans/                     planning notes and per-commit reviews (historical)
+plans/                     planning notes (historical)
 ```
 
 `mods/` here contains **only** the ADE mods.

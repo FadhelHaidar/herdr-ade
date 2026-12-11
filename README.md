@@ -217,27 +217,17 @@ It is the only write path in the code.
 - **One scan per checkout.** `git status` and `--numstat` run each 2.5 s while an agent works, each 10 s when no agent works, and never when the window is away.
   A CLI branch switch, a finished terminal command, a window refocus or a local file change scans at once instead of waiting for the next tick.
   Explorer, Source Control and Diff views all read that one scan.
-- **No PR or issue status.** The sidebar and status bar show branch, ahead/behind and ports, not GitHub PRs, checks or linked issues; no `gh` CLI is needed or run. Use `gh` in a terminal, or the GitHub page, when you want that.
-- **Size limits.** 512 KiB per save, 5 MiB per image.
+- **No PR or issue status.** The sidebar and status bar show branch, ahead/behind and ports, not GitHub PRs, checks or linked issues; no `gh` CLI is needed or run there. Use `gh` in a terminal, or the GitHub page, when you want that.
 - **Attribution:** The Orca shell and the IDE parts keep their notices in `NOTICE` and `mods/herdr-ade/NOTICE`.
 
 ## Development
 
-Data about build, test and ship operations is in [`docs/`](docs/index.md):
-
-| Page | Content |
-|---|---|
-| [`docs/index.md`](docs/index.md) | Prerequisites, the dev window loop, verification commands |
-| [`docs/runtime.md`](docs/runtime.md) | What the QuickJS/GPUI mod runtime permits and forbids |
-| [`docs/architecture.md`](docs/architecture.md) | Mod map, layout geometry, rules for coherence |
-| [`docs/remote-files.md`](docs/remote-files.md) | The one write path, size limits, image decoding |
-| [`docs/testing.md`](docs/testing.md) | Test suites, panel harness, live smoke checklist |
-| [`docs/release.md`](docs/release.md) | `sync.sh` app homes, `--dev` test, promotion of a dev build |
+Data about build, test and ship operations is in [`docs/`](docs/index.md).
 
 ## License
 
 MIT © 2026 Fadhel Haidar — see [`LICENSE`](LICENSE).
 That covers this repo's own code, layouts, themes and docs.
 Files derived from other projects keep their own terms:
-the Orca shell mods and the IDE parts taken from Herdr's shipped mods are Apache-2.0, the Lucide icons are ISC and the Material file icons are MIT.
+the Orca shell mods and the IDE parts taken from Herdr's shipped mods are Apache-2.0, the Lucide icons are ISC, the Material file icons are MIT and `mods/open-zed/zed.svg` is AGPL-3.0-or-later.
 [`NOTICE`](NOTICE) and [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) name each upstream, with the full texts in [`licenses/`](licenses), [`mods/herdr-ade/LICENSE-Herdr.txt`](mods/herdr-ade/LICENSE-Herdr.txt) and beside the icons.

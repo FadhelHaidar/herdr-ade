@@ -80,7 +80,7 @@ export default class NewMenu extends View {
         closeOverlay(props()?.overlay);
         run("tab.new", { name: agent.name, space: space?.id, argv: agent.run });
       })
-      .child(this.row(t, "terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new", allKeys)))
+      .child(this.row(t, "terminal", svg("mods/workspace-chrome/terminal.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new", allKeys)))
       .children(EDITORS.map(e => {
         const missing = this.editors[e.id] === false;
         return this.row(t, e.id, (e.tint ? svg(e.icon) : image(e.icon)).size(14), e.name, () => run("mod.open", { name: e.mod }), missing ? "not installed" : shortcut(`mod.open:${e.mod}`, allKeys), Boolean(space) && !missing);

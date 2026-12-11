@@ -119,7 +119,7 @@ so on Windows a user-scope install on the user PATH works — no symlink needed 
 **PowerShell curly quotes:**
 `lib/powershell.js` intentionally doubles ASCII `'` **and** typographic `‘’‚‛` inside single-quoted PowerShell literals, because PowerShell reads typographic quotes as string limits.
 Do not simplify it to `'` only.
-That behavior was verified against a real `powershell.exe`, and the finding is recorded in `plans/review-results.md`.
+That behavior was verified against a real `powershell.exe`.
 
 ## GPUI Images
 

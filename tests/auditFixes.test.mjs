@@ -1,7 +1,7 @@
 // Regression tests for the layout/mod audit fixes: scroll containers, runtime crash guards,
 // host command dispatch, editor ID uniqueness, and cross-platform URI/hook helpers.
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { loadPanel, context, walk } from "./panelHarness.mjs";
@@ -32,10 +32,21 @@ test("no mod calls overflow_y_scrollbar() or overflow_x_scrollbar()", async () =
   assert.deepEqual(hits, [], `overflow_*_scrollbar() breaks GPUI scroll sizing: ${hits.join(", ")}`);
 });
 
-test("every mod import from fs/promises, gpui-kit, gpui-base, and herdr exists in Herdr d.ts", async () => {
+test("every mod import from fs/promises, gpui-kit, gpui-base, and herdr exists in Herdr d.ts", async (t) => {
   const repoRoot = join(import.meta.dirname, "..");
-  const gpuiDts = await readFile(join(repoRoot, "mods/herdr-ade/gpui-kit.d.ts"), "utf8");
-  const herdrDts = await readFile(join(repoRoot, "mods/herdr-ade/herdr.d.ts"), "utf8");
+  const gpuiPath = join(repoRoot, "mods/herdr-ade/gpui-kit.d.ts");
+  const herdrPath = join(repoRoot, "mods/herdr-ade/herdr.d.ts");
+  // Both files are git-ignored: Herdr writes them into an installed mod on start.
+  // A clean clone has neither, so the import check has nothing to compare against.
+  try {
+    await access(gpuiPath);
+    await access(herdrPath);
+  } catch {
+    t.skip("Herdr's .d.ts files are not installed in this checkout");
+    return;
+  }
+  const gpuiDts = await readFile(gpuiPath, "utf8");
+  const herdrDts = await readFile(herdrPath, "utf8");
 
   const moduleExports = (text, modName) => {
     const start = text.indexOf(`declare module "${modName}" {`);

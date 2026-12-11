@@ -22,12 +22,22 @@ and an unbalanced brace in a JSON layout.
 | `graph.test.mjs` | Tests the graph's log parsing, refs, `assignLanes`, and the local-only set behind the empty dots against real checkouts: merges, a lane cap, a windowed history, a remote-tracking ref, a detached HEAD |
 | `repoCache.test.mjs` | Tests one `git status` per checkout, one scan at a time, faster while an agent works, none while the window is away |
 | `search.test.mjs` | Tests `rg --vimgrep` and `git grep` output, grouping, and which tool answers when `rg` is absent or refuses |
+| `checkouts.test.mjs` | Tests better-sidebar's ref-only checkout reads against real repositories: unborn, upstream, detached and linked worktrees, non-git folders |
+| `projectIcons.test.mjs` | Tests the repo-logo fallback against real checkouts: only a shallow raster logo wins; SVG, empty and vanished files are not drawn |
 | `panelHarness.mjs` + `filesPanel` / `scmPanel` / `searchPanel` / `drawerTabs` / `brand` | Tests the panel element trees, headless |
+| `fileSelection.test.mjs` | Tests Files row selection: one click, ctrl-click, shift range, a drag onto a folder, and rows that disappear |
 | `tokens.test.mjs` | Tests that every `text_size` in `mods/herdr-ade` is a `lib/tokens.js` step, and that a numeric radius only rounds a dot or a hairline |
 | `mainDispatch.test.mjs` | Tests a key or palette entry for a hidden panel: `main.js` shows its tab and transfers the command |
+| `diffTarget.test.mjs` | Tests a Diff tab re-targeting itself after render, since the host refuses `cx.notify()` during render |
 | `editor-link.test.mjs` | Tests `./path/to/file:12:3` parsing: diagnostics kept, remote paths kept, URLs and bare names rejected |
+| `myTabs.test.mjs` | Tests the right panel's open/closed state per window, and a press selecting or reordering a tab at once |
+| `spaceMenu.test.mjs` | Tests that the space menu closes the hover card and the ports popup first, and nothing else |
 | `images.test.mjs` | Tests base64 over `exec`, decode, cache write, and the metadata path for an image that is too large |
+| `editors.test.mjs` | Tests the editor rows' Zed URLs, CLI arguments, ssh host lookup, and the probe script |
+| `mermaid.test.mjs` | Tests the Mermaid parser and SVG renderer: flowcharts, sequence/state/pie/class/ER, escaping, unsupported types, the `mmdc` probe |
 | `agents.test.mjs` | Tests which agent receives a review (pure: no window, no Herdr call) |
+| `memoryOptimizations.test.mjs` | Tests lazy tab init, released find inputs, virtualized Diff rows, stopped watchers, and Search hit expiry |
+| `livePorts.test.mjs` | Tests the ports button's press/dismiss timing, and that the popup forgets one the host closed |
 | `i18n.test.mjs` | Tests that `en` and `zh` state the same things: no missing key, no duplicate, matching `{placeholders}` |
 | `platform.test.mjs` | Tests that a remote POSIX space keeps its own file operations on a Windows host. Windows creation quotes literal paths. |
 | `auditFixes.test.mjs` | Tests regression guards from the layout audit: scroll containers, runtime crash guards, host command dedup, editor ID uniqueness |

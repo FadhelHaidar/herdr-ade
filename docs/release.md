@@ -23,7 +23,7 @@ See [`index.md`](index.md).
 ## What Is Copied
 
 - Each file below `mods/`, minus dotfiles, minus `*.d.ts`, minus `*.error`
-- `themes/herdr-ade-*.json` (dark and light)
+- `themes/herdr-ade-*.json` (four themes: classic and modern, dark and light)
 - `layouts/herdr-ade.json`, and `preview.png` (its layout switcher picture)
 - `keys.json`, merged (below)
 

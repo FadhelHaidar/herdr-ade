@@ -8,10 +8,11 @@ editor, main-panel `diff`, `review`, `finder`, `fileMenu`, `link.js`, and the 0 
 
 Two things about the mod set that bite:
 
-- Only 6 of the 13 shell mods are drawn by the layout; the other 7
-  (`my-menu`, `my-new-menu`, `my-worktree`, `new-project`, `new-worktree`,
-  `open-vscode`, `project-settings`) open as overlays or popups, and so does
-  `open-zed`, a copy of `open-vscode` for Zed. A change there
+- Only 4 of the 13 shell mods are drawn by the layout (`better-sidebar`, `my-tabs`,
+  `my-pane`, `my-status`, plus the IDE's own `brand` and `drawer` blocks); the other 9
+  (`t3-actions`, `live-ports`, `my-menu`, `my-new-menu`, `my-worktree`, `new-project`,
+  `new-worktree`, `open-vscode`, `project-settings`) open as overlays or popups, and so
+  does `open-zed`, a copy of `open-vscode` for Zed. A change there
   shows up only when you trigger it — see the tables in
   [`docs/architecture.md`](docs/architecture.md).
 - The shell mods load their icons from **`mods/workspace-chrome/`**, which is a
@@ -29,7 +30,7 @@ Two things about the mod set that bite:
 | [`docs/remote-files.md`](docs/remote-files.md) | you touch saving, reading, or images |
 | [`docs/testing.md`](docs/testing.md) | you add a panel, a test, or run the smoke test |
 | [`docs/release.md`](docs/release.md) | you run `sync.sh` or promote a build |
-| `plans/` | history only: planning notes and per-commit reviews. Do not edit or reorganize. |
+| `plans/` | history only: planning notes. Do not edit or reorganize. |
 
 `$HERDR_APP_HOME/AGENTS.md` is a **different file**: Herdr's own installed guide to
 its APIs, rewritten by the app on every start. Read it for timers, `watchFolder`,
