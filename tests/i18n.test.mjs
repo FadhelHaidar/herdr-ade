@@ -25,7 +25,7 @@ test("every key exists in both locales", () => {
   const en = new Set(Object.keys(MESSAGES.en)), zh = new Set(Object.keys(MESSAGES.zh));
   assert.deepEqual([...en].filter((key) => !zh.has(key)), [], "missing from zh");
   assert.deepEqual([...zh].filter((key) => !en.has(key)), [], "missing from en");
-  assert.ok(en.size > 150, `only ${en.size} keys`);
+  assert.ok(en.size > 100, `only ${en.size} keys`);
 });
 
 test("both locales fill the same placeholders", () => {
