@@ -3,7 +3,7 @@
 // their own tab. Derived from Herdr's shipped `files` mod (Apache-2.0, see
 // ../NOTICE); changed to 2code's flat look and behavior, translated text.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, Scrollbar } from "gpui-base";
+import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, watchFolder, theme, settings, window, layout, shared, openOverlay, notify, checking } from "herdr";
 import { t } from "../lib/i18n.js";
 import { READ, place, here, repoOf } from "../lib/git.js";
@@ -133,6 +133,7 @@ export class Files {
     this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingScan = null;
     this.selected = new Set(); this.anchor = null; this.order = []; this.press = null; this.drop = null;
     this.h = cx.focus_handle();
+    this.treeScroll = ScrollHandle.new();
     if (this.isVisible()) this.refresh(cx);
     else this.needsRefreshOnShow = true;
     // The timer is the backstop: it re-reads the root and the Git marks, while
@@ -174,6 +175,7 @@ export class Files {
     this.pollTask = null;
     this.stopWatch();
     this.h?.release?.();
+    this.treeScroll?.release?.();
   }
 
   snapshotPanes(space) {
@@ -659,12 +661,58 @@ export class Files {
   }
 
   // The tree holds the keyboard after a click, so Delete (Backspace on a Mac
-  // keyboard) deletes the selection instead of reaching the terminal.
+  // keyboard) deletes the selection instead of reaching the terminal, and the
+  // arrows move inside the tree.
   key(e, cx) {
-    if (e.key !== "delete" && e.key !== "backspace") return;
-    if (!this.selected.size) return;
-    cx.stop_propagation();
-    this.openDeleteDialog();
+    if (e.key === "delete" || e.key === "backspace") {
+      if (!this.selected.size) return;
+      cx.stop_propagation();
+      this.openDeleteDialog();
+      return;
+    }
+    if (this.nav(e, cx)) cx.stop_propagation();
+  }
+
+  // The row path inside the root: what `folders` and `toggle` take.
+  relOf(abs) { const base = `${this.root}/`; return abs.startsWith(base) ? abs.slice(base.length) : null; }
+
+  // The rows the last frame drew, so an open folder's children are simply the
+  // next rows (row index in `order` is the tree's direct child index). Up and
+  // Down wrap. Left closes or steps out to the parent; Right opens or steps
+  // into the first child. Only the highlight and the scroll move: a row opens
+  // on Enter, not by being passed over.
+  nav(e, cx) {
+    const m = e.modifiers ?? {};
+    if (m.platform || m.control || m.alt) return false;
+    const order = this.order, n = order.length;
+    if (!n) return false;
+    const at = order.indexOf(this.anchor ?? [...this.selected][0]);
+    const go = (index) => { this.select(order[index]); this.treeScroll?.scroll_to_item?.(index); cx.notify(); return true; };
+    if (e.key === "down") return go(at < 0 ? 0 : (at + 1) % n);
+    if (e.key === "up") return go(at < 0 ? n - 1 : (at + n - 1) % n);
+    // No row under the highlight yet: the first press lands on an end of the list.
+    if (at < 0) return e.key === "right" ? go(0) : e.key === "left" ? go(n - 1) : false;
+    const abs = order[at], path = this.relOf(abs), entry = this.entryFor(abs);
+    const open = Boolean(path && entry?.dir && this.folders.has(path));
+    if (e.key === "right") {
+      if (!entry?.dir) return false;
+      if (!open) { this.toggle(path, cx); return true; }
+      return order[at + 1]?.startsWith(`${abs}/`) ? go(at + 1) : false;
+    }
+    if (e.key === "left") {
+      // Keep the highlight on the folder, not on a child the close hides.
+      if (open) { this.select(abs); this.toggle(path, cx); return true; }
+      const slash = path?.lastIndexOf("/") ?? -1;
+      if (slash < 0) return false;
+      const parent = order.indexOf(`${this.root}/${path.slice(0, slash)}`);
+      return at > 0 && parent >= 0 ? go(parent) : false;
+    }
+    if (e.key === "enter" || e.key === "return") {
+      if (entry?.dir) { this.toggle(path, cx); return true; }
+      cx.spawn(async (cx) => { await openFile(cx, { path: abs, on: this.on, root: this.root }); });
+      return true;
+    }
+    return false;
   }
 
   // The confirm dialog for the selection: Delete, shift-delete and the row menu.
@@ -747,7 +795,7 @@ export class Files {
     this.order = [];
     return v_flex().id("files").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(type.body)
       .child(div().flex_1().min_w(0).min_h(0).relative()
-        .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(space.sm).children(this.rows("", 0, [], th, dark))
+        .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(space.sm).track_scroll(this.treeScroll).children(this.rows("", 0, [], th, dark))
           .track_focus(this.h).on_key_down((e, cx) => this.key(e, cx))
           .on_mouse_down("left", (_e, cx) => {
             this.h?.focus();

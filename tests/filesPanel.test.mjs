@@ -535,12 +535,64 @@ test("Delete on the tree that holds the keyboard deletes the selection", async (
   assert.deepEqual(overlays.at(-1).props.paths, ["/repo/a.txt"]);
   assert.equal(overlays.at(-1).props.dir, false);
 
-  onKeyDown({ key: "enter" }, cx);
+  onKeyDown({ key: "f5" }, cx);
   assert.equal(overlays.length, 1, "other keys do nothing");
 
   part.select("/repo/src");
   onKeyDown({ key: "backspace" }, cx);
   assert.equal(overlays.at(-1).props.dir, true, "a folder keeps the folder wording");
+  part.close();
+});
+
+test("the arrows walk the tree the panel holds the keyboard for", async () => {
+  const { part, cx, tree, onKeyDown } = await localPanel();
+  assert.ok(tree.calls.some(([prop]) => prop === "track_scroll"), "the tree can be scrolled from code");
+  // The one host call a new editor tab makes, so a key that opens can be told
+  // apart from a key that only moves.
+  const opened = [];
+  globalThis.__adePanelHost.run = (name, args) => { if (name === "tab.new") opened.push(args.props.path); return null; };
+  const press = (key, modifiers = {}) => { let stopped = 0; const stop = cx.stop_propagation; cx.stop_propagation = () => { stopped++; }; onKeyDown({ key, modifiers }, cx); cx.stop_propagation = stop; return stopped > 0; };
+
+  assert.equal(press("down"), true, "a handled key does not reach the terminal");
+  assert.equal(part.anchor, "/repo/src", "the first press lands on the first row (folders sort first)");
+  press("down");
+  assert.equal(part.anchor, "/repo/a.txt");
+  press("down");
+  assert.equal(part.anchor, "/repo/src", "down past the last row wraps to the first");
+  press("up");
+  assert.equal(part.anchor, "/repo/a.txt", "up past the first row wraps to the last");
+
+  // An open folder's children are the rows right after it, so a plain walk
+  // reaches them; only the highlight moves, nothing opens.
+  part.folders.add("src");
+  part.entries.set("src", [{ name: "x.js", dir: false }]);
+  part.render(cx);
+  press("up");
+  assert.equal(part.anchor, "/repo/src/x.js");
+  press("left");
+  assert.equal(part.anchor, "/repo/src", "left steps out to the parent folder");
+  press("left");
+  assert.equal(part.folders.has("src"), false, "left closes the folder");
+  assert.equal(part.anchor, "/repo/src", "the closed folder keeps the highlight");
+  part.render(cx);
+  press("right");
+  assert.equal(part.folders.has("src"), true, "right opens a closed folder");
+  press("left");
+  assert.equal(part.folders.has("src"), false);
+
+  assert.equal(press("down", { alt: true }), false, "a chord is left to the app");
+  assert.equal(part.anchor, "/repo/src");
+  assert.equal(press("f5"), false, "an unrelated key is not consumed");
+
+  // Enter is the only key that opens: passing over a row never does.
+  assert.deepEqual(opened, [], "walking the tree opened nothing");
+  part.select("/repo/a.txt");
+  assert.equal(press("enter"), true);
+  assert.deepEqual(opened, ["/repo/a.txt"], "Enter opens the highlighted file");
+  const wasOpen = part.folders.has("src");
+  part.select("/repo/src");
+  press("enter");
+  assert.equal(part.folders.has("src"), !wasOpen, "Enter toggles the highlighted folder");
   part.close();
 });
 
