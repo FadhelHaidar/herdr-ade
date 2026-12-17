@@ -810,7 +810,7 @@ export class Scm {
         .child(label.name)))
       .child(div().flex_none().max_w(88).truncate().text_size(type.meta).text_color(th.dim).child(commit.author));
     return HoverCard.new(`scm-graph-tip-${commit.short}`)
-      .anchor(above ? "bottom_center" : "top_center").open_delay(300).close_delay(150)
+      .anchor(above ? "bottom_center" : "top_center").open_delay(2000).close_delay(150)
       .trigger(row)
       .content(this.commitCard(commit, th));
   }

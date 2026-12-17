@@ -254,7 +254,7 @@ test("each graph row's hover card shows the commit message and details", () => {
   // Each row is a HoverCard whose trigger is the row itself and whose content is the card.
   const tip = tipOf(found, "aaa111");
   assert.equal(tip.tag, "hover_card");
-  assert.equal(tip.calls.find(([m]) => m === "open_delay")?.[1]?.[0], 300);
+  assert.equal(tip.calls.find(([m]) => m === "open_delay")?.[1]?.[0], 2000);
   assert.equal(children(nodeOf, tip)[0].id, "scm-graph-aaa111", "the trigger keeps the row id, so clicks still resolve");
   const card = textOf(children(nodeOf, tip)[1]);
   assert.ok(card.includes("Refresh README and docs wording"), "the subject is in the card");
