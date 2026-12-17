@@ -193,7 +193,7 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
   let activePath = "/repo/README.md";
   const sharedMap = { "herdr-ade.editors": { "tab-md": { path: "/repo/README.md", on: null, space: "s1" } } };
   const afterTimers = [];
-  const longMd = Array.from({ length: 12 }, (_, i) => `## Section ${i}\n\nParagraph ${i} body text.`).join("\n\n");
+  const longMd = Array.from({ length: 20 }, (_, i) => `## Section ${i}\n\nParagraph ${i} with enough detail to span multiple lines in the preview.\nSecond line of section ${i}.\nThird line of section ${i}.\nFourth line of section ${i}.`).join("\n\n");
   const host = {
     appHome: () => home,
     shared: (k) => sharedMap[k],
@@ -225,7 +225,8 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
     },
   };
 
-  // Pure splitter keeps indented continuations, HTML blocks, and reference links intact while splitting top-level blocks.
+  // Pure splitter keeps short docs as one chunk, bounds huge docs to coarse chunks,
+  // and keeps indented continuations, HTML blocks, and reference links intact.
   const splitSample = splitMarkdownScrollBlocks([
     "# Heading",
     "",
@@ -243,10 +244,34 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
     "",
     "[ref]: https://example.com",
   ].join("\n"));
-  assert.equal(splitSample.length, 5);
-  assert.ok(splitSample[1].text.includes("[ref]: https://example.com"), "reference link definition attached to referencing block");
-  assert.ok(splitSample[2].text.includes("indented continuation of item 1"), "indented list continuation stays with item");
-  assert.ok(splitSample[3].text.includes("</details>"), "HTML block stays intact across blank line");
+  assert.equal(splitSample.length, 1, "short doc stays a single TextView chunk");
+  assert.ok(splitSample[0].text.includes("indented continuation of item 1"));
+  assert.ok(splitSample[0].text.includes("</details>"));
+  assert.ok(splitSample[0].text.includes("[ref]: https://example.com"));
+
+  const hugeMd = Array.from({ length: 200 }, (_, i) => `## Heading ${i}\n\nParagraph ${i} with [link][ref].`).join("\n\n") + "\n\n[ref]: https://example.com";
+  const hugeChunks = splitMarkdownScrollBlocks(hugeMd);
+  assert.ok(hugeChunks.length >= 6 && hugeChunks.length <= 16, `huge doc coalesced into bounded chunks (got ${hugeChunks.length})`);
+  assert.ok(hugeChunks[0].text.includes("[ref]: https://example.com"), "reference link definition attached to referencing chunk");
+
+  // Narrow fenced code blocks stay inline inside prose; wide ones stay separate horizontal-scroll code segments.
+  const mixedCode = splitMarkdownScrollBlocks([
+    "Intro text.",
+    "",
+    "```sh",
+    "npm test",
+    "```",
+    "",
+    "Middle text.",
+    "",
+    "```js",
+    "const wideLine = computeSomethingFromManyArguments(alpha, beta, gamma, delta, epsilon);",
+    "```",
+  ].join("\n"));
+  assert.equal(mixedCode.length, 2, "narrow code block stays inline with prose; wide code block stays separate");
+  assert.equal(mixedCode[0].kind, "markdown");
+  assert.ok(mixedCode[0].text.includes("```sh\nnpm test\n```"));
+  assert.equal(mixedCode[1].kind, "code");
 
   // Pure restore index helper picks the direct child whose bottom reveal lands closest to targetY.
   const uniformHeights = Array(10).fill(100);
@@ -292,21 +317,26 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
   const initialTree = md.render(cx);
   assert.equal(trackHandleOf(initialTree, `md-${md.id}`), originalHandle);
   const mdContainer = walk(nodeOf, initialTree).find((x) => x.node.id === `md-${md.id}`)?.node;
-  assert.equal(mdContainer.children.length, 24, "12 headings + 12 paragraphs rendered as direct children");
+  const chunkCount = mdContainer.children.length;
+  assert.ok(chunkCount >= 3 && chunkCount <= 8, `long doc coalesced into coarse chunks (got ${chunkCount})`);
+  assert.equal(mdContainer.calls.some(([m]) => m === "on_scroll_wheel"), false, "no per-tick JS wheel listener on scroll container");
+  const firstBlock = walk(nodeOf, initialTree).find((x) => x.node.id === `md-blk-${md.id}-0`)?.node;
+  assert.equal(firstBlock.calls.some(([m]) => m === "overflow_x_hidden"), false, "no per-block GPU clip mask");
 
-  // Simulate layout measuring every block at 100px.
-  for (let i = 0; i < 24; i++) {
-    callHandlerOf(initialTree, `md-blk-${md.id}-${i}`, "on_size_change")({ width: 460, height: 100 }, cx);
+  // Simulate layout measuring every chunk at 300px.
+  for (let i = 0; i < chunkCount; i++) {
+    callHandlerOf(initialTree, `md-blk-${md.id}-${i}`, "on_size_change")({ width: 460, height: 300 }, cx);
   }
 
-  // User scrolls down to y = 600px; wheel event captures the scroll state.
-  simulatedOffsetY = 600;
-  callHandlerOf(initialTree, `md-${md.id}`, "on_scroll_wheel")({ delta: { x: 0, y: -120 } }, cx);
-  assert.ok(md.savedMdScroll && md.savedMdScroll.y === 600, "wheel event captures scroll offset");
+  // User scrolls down to y = 900px; hiding the tab captures the scroll offset from GPUI's retained ScrollHandle.
+  simulatedOffsetY = 900;
 
-  // 1. Hide tab (render returns empty div) -> GPUI resets offset to 0 on remount -> returning restores via scroll_to_item.
+  // 1. Hide tab (render returns empty div) -> captures offset while hidden -> GPUI resets offset to 0 on remount -> returning restores via scroll_to_item.
+  afterTimers.length = 0;
   tabActive = false;
   assert.equal(nodeOf(md.render(cx)).children.length, 0);
+  afterTimers.filter((t) => t.ms === 0 && !t.cancelled).forEach((t) => t.fn(cx));
+  assert.ok(md.savedMdScroll && md.savedMdScroll.y === 900, "hiding tab captures last scroll offset");
   simulatedOffsetY = 0;
   scrolledTo.length = 0;
   afterTimers.length = 0;
@@ -316,7 +346,7 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
   assert.ok(restoreTimer, "remounting preview schedules deferred scroll restore");
   restoreTimer.fn(cx);
   assert.equal(scrolledTo.length, 1, "scroll_to_item called to restore position after tab switch");
-  assert.ok(scrolledTo[0] > 0, "restores to a non-zero block index");
+  assert.ok(scrolledTo[0] > 0, "restores to a non-zero chunk index");
   // Settle verify timer.
   const verifyTimer = afterTimers.find((t) => t.ms === 60 && !t.cancelled);
   assert.ok(verifyTimer);
@@ -336,7 +366,7 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
   afterTimers.find((t) => t.ms === 60 && !t.cancelled)?.fn(cx);
 
   // 3. Switch split -> edit (unmounts preview) -> preview -> same ScrollHandle re-attached and scroll restored.
-  simulatedOffsetY = 600;
+  simulatedOffsetY = 900;
   scrolledTo.length = 0;
   afterTimers.length = 0;
   const splitTree = md.render(cx);

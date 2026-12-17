@@ -125,8 +125,34 @@ export function splitMarkdownBlocks(markdown) {
 const REF_DEF_RE = /^ {0,3}\[[^\]]+\]:[ \t]*\S/;
 const ATX_HEADING_RE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const HTML_OPEN_RE = /^ {0,3}<(details|table|div|pre|style|script|section|article|blockquote)\b[^>]*>/i;
+const WIDE_CHAR_RE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+const MAX_PROSE_CHUNKS = 12;
+const MIN_CHUNK_LINES = 32;
+const MIN_CHUNK_CHARS = 1600;
+const WIDE_CODE_COLS = 44;
 
-function splitMarkdownProse(text, refDefs) {
+function maxCodeColumns(source) {
+  let max = 0;
+  for (const line of String(source ?? "").split("\n")) {
+    let cols = 0;
+    for (const ch of line) {
+      if (ch === "\t") cols += 4 - (cols % 4);
+      else cols += WIDE_CHAR_RE.test(ch) ? 2 : 1;
+    }
+    if (cols > max) max = cols;
+  }
+  return max;
+}
+
+function refenceCode(source, lang = "") {
+  const s = String(source ?? "");
+  let maxTicks = 2;
+  for (const m of s.matchAll(/`+/g)) maxTicks = Math.max(maxTicks, m[0].length);
+  const fence = "`".repeat(maxTicks + 1);
+  return `${fence}${lang}\n${s}\n${fence}`;
+}
+
+function splitAtomicProseBlocks(text) {
   const lines = String(text ?? "").split(/\r?\n/);
   const blocks = [];
   let buf = [];
@@ -136,12 +162,8 @@ function splitMarkdownProse(text, refDefs) {
     while (buf.length && !buf[0].trim()) buf.shift();
     while (buf.length && !buf[buf.length - 1].trim()) buf.pop();
     if (!buf.length) return;
-    let body = buf.join("\n");
+    blocks.push(buf.join("\n"));
     buf = [];
-    if (refDefs && body.includes("[") && !REF_DEF_RE.test(body)) {
-      body = `${body}\n\n${refDefs}`;
-    }
-    blocks.push({ kind: "markdown", text: body });
   };
 
   for (let i = 0; i < lines.length; i++) {
@@ -174,29 +196,98 @@ function splitMarkdownProse(text, refDefs) {
     buf.push(line);
   }
   flush();
-  return blocks.length ? blocks : [{ kind: "markdown", text }];
+  return blocks;
+}
+
+function coalesceProseBlocks(rawBlocks, targetLines, targetChars, refDefs) {
+  if (!rawBlocks.length) return [];
+  const chunks = [];
+  let cur = [];
+  let curLines = 0;
+  let curChars = 0;
+
+  const flush = () => {
+    if (!cur.length) return;
+    let body = cur.join("\n\n");
+    cur = [];
+    curLines = 0;
+    curChars = 0;
+    if (refDefs && body.includes("[") && !REF_DEF_RE.test(body)) {
+      body = `${body}\n\n${refDefs}`;
+    }
+    chunks.push({ kind: "markdown", text: body });
+  };
+
+  const headingLines = Math.max(10, Math.floor(targetLines / 2));
+  const headingChars = Math.floor(targetChars / 2);
+  for (const block of rawBlocks) {
+    const lines = block.split("\n").length;
+    const chars = block.length;
+    const isHeading = ATX_HEADING_RE.test(block);
+    if (cur.length && (
+      (isHeading && (curLines >= headingLines || curChars >= headingChars))
+      || curLines + lines > targetLines
+      || curChars + chars > targetChars
+    )) {
+      flush();
+    }
+    cur.push(block);
+    curLines += lines;
+    curChars += chars;
+  }
+  flush();
+  return chunks;
 }
 
 /**
- * Splits Markdown into top-level render blocks (headings, paragraphs, lists,
- * tables, fenced code, and Mermaid diagrams) so each block can be a direct
- * child of the preview scroll container for `ScrollHandle.scroll_to_item()`.
+ * Splits Markdown into coarse top-level chunks (bounded to ~12 prose chunks so
+ * GPUI paints far fewer TextView entities per scroll frame) plus Mermaid cards
+ * and wide fenced code blocks. Narrow fenced code blocks stay inline inside
+ * prose so they don't add nested scroll containers and extra TextView splits.
  */
 export function splitMarkdownScrollBlocks(markdown) {
   const base = splitMarkdownBlocks(markdown);
   const defs = [];
+  let totalProseLines = 0;
+  let totalProseChars = 0;
   for (const seg of base) {
-    if (seg.kind !== "markdown") continue;
-    for (const line of seg.text.split(/\r?\n/)) {
-      if (REF_DEF_RE.test(line)) defs.push(line);
+    if (seg.kind === "markdown") {
+      totalProseChars += seg.text.length;
+      const lines = seg.text.split(/\r?\n/);
+      totalProseLines += lines.length;
+      for (const line of lines) {
+        if (REF_DEF_RE.test(line)) defs.push(line);
+      }
+    } else if (seg.kind === "code" && maxCodeColumns(seg.source) <= WIDE_CODE_COLS) {
+      totalProseChars += seg.source.length + 12;
+      totalProseLines += seg.source.split("\n").length + 2;
     }
   }
   const refDefs = defs.join("\n");
+  const targetLines = Math.max(MIN_CHUNK_LINES, Math.ceil(totalProseLines / MAX_PROSE_CHUNKS));
+  const targetChars = Math.max(MIN_CHUNK_CHARS, Math.ceil(totalProseChars / MAX_PROSE_CHUNKS));
   const out = [];
+  let pendingRaw = [];
+
+  const flushProse = () => {
+    if (!pendingRaw.length) return;
+    out.push(...coalesceProseBlocks(pendingRaw, targetLines, targetChars, refDefs));
+    pendingRaw = [];
+  };
+
   for (const seg of base) {
-    if (seg.kind !== "markdown") out.push(seg);
-    else out.push(...splitMarkdownProse(seg.text, refDefs));
+    if (seg.kind === "markdown") {
+      pendingRaw.push(...splitAtomicProseBlocks(seg.text));
+      continue;
+    }
+    if (seg.kind === "code" && maxCodeColumns(seg.source) <= WIDE_CODE_COLS) {
+      pendingRaw.push(refenceCode(seg.source, seg.lang ?? ""));
+      continue;
+    }
+    flushProse();
+    out.push(seg);
   }
+  flushProse();
   return out.length ? out : [{ kind: "markdown", text: String(markdown ?? "") }];
 }
 

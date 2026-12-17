@@ -224,7 +224,6 @@ export class EditorPart {
     this.mdMounted = false;
     this.restoringMdScroll = false;
     this.mdScrollCaptureTask = null;
-    this.mdScrollTrailTask = null;
     this.mdScrollRestoreTask = null;
     this.mdScrollVerifyTask = null;
     this.imgGen = 0;
@@ -329,7 +328,6 @@ export class EditorPart {
 
   cancelMdScrollTimers() {
     this.mdScrollCaptureTask?.cancel?.(); this.mdScrollCaptureTask = null;
-    this.mdScrollTrailTask?.cancel?.(); this.mdScrollTrailTask = null;
     this.mdScrollRestoreTask?.cancel?.(); this.mdScrollRestoreTask = null;
     this.mdScrollVerifyTask?.cancel?.(); this.mdScrollVerifyTask = null;
   }
@@ -348,23 +346,12 @@ export class EditorPart {
     this.savedMdScroll = { y, viewportH: vp.height, contentH: cs.height, topIdx, bottomIdx, mode: this.mode };
   }
 
-  noteMdScroll(cx, { fromWheel = false } = {}) {
-    if (this.closed || !this.mdScroll) return;
-    if (fromWheel && this.restoringMdScroll) {
-      this.mdScrollRestoreTask?.cancel?.(); this.mdScrollRestoreTask = null;
-      this.mdScrollVerifyTask?.cancel?.(); this.mdScrollVerifyTask = null;
-      this.restoringMdScroll = false;
-    }
-    if (this.restoringMdScroll) return;
-    this.captureMdScroll();
-    this.mdScrollCaptureTask?.cancel?.();
-    this.mdScrollCaptureTask = cx.timer.after(40, () => {
+  // Captures scrollbar thumb drags on mouse release without putting a JS hook
+  // on every wheel/trackpad tick (which would cross QuickJS at 60-120 Hz).
+  noteMdScrollRelease(cx) {
+    if (this.closed || !this.mdScroll || !this.mdMounted || this.restoringMdScroll || this.mdScrollCaptureTask) return;
+    this.mdScrollCaptureTask = cx.timer.after(30, () => {
       this.mdScrollCaptureTask = null;
-      this.captureMdScroll();
-    });
-    this.mdScrollTrailTask?.cancel?.();
-    this.mdScrollTrailTask = cx.timer.after(180, () => {
-      this.mdScrollTrailTask = null;
       this.captureMdScroll();
     });
   }
@@ -696,7 +683,7 @@ export class EditorPart {
     if (!shown) {
       if (this.mdMounted) {
         this.mdMounted = false;
-        this.captureMdScroll({ allowZero: false });
+        this.captureMdScroll();
       }
       this.hiddenSince ??= Date.now();
       if (!this.dirty && !this.banner && !this.hibernated && (this.state || this.image) && Date.now() - this.hiddenSince >= HIBERNATE_MS) {
@@ -1103,30 +1090,27 @@ export class EditorPart {
       if (!wasMounted && this.savedMdScroll?.y > 0 && !this.restoringMdScroll) {
         this.scheduleMdScrollRestore(cx);
       }
-      const blockWrap = (i, extra, child) => {
-        const el = div().id(`md-blk-${this.id}-${i}`).w_full().min_w(0).flex_none()
-          .on_size_change((size) => {
-            const zoom = Number(settings()?.zoom) || 1;
-            const h = size.height / zoom;
-            if (h > 0) this.mdBlockHeights[i] = h;
-          });
-        return (extra ? extra(el) : el).child(child);
-      };
+      const blockWrap = (i, child) => div().id(`md-blk-${this.id}-${i}`).w_full().min_w(0).flex_none()
+        .on_size_change((size) => {
+          const zoom = Number(settings()?.zoom) || 1;
+          const h = size.height / zoom;
+          if (h > 0) this.mdBlockHeights[i] = h;
+        })
+        .child(child);
       return div().flex_1().min_w(0).min_h(0).relative()
-        .on_window_mouse_up("left", (_e, cx) => this.noteMdScroll(cx))
+        .on_window_mouse_up("left", (_e, cx) => this.noteMdScrollRelease(cx))
         .child(v_flex().id(`md-${this.id}`).absolute().inset_0().overflow_y_scroll().p(MD_PAD).gap(MD_GAP)
           .when(Boolean(this.mdScroll), (el) => el.track_scroll(this.mdScroll))
-          .on_scroll_wheel((_e, cx) => this.noteMdScroll(cx, { fromWheel: true }))
           .on_size_change((size, cx) => this.onMdViewportLayout(size, cx))
           .children(segs.map((seg, i) => {
-            if (seg.kind === "code") return blockWrap(i, null, this.codeBody(`md-code-${this.id}-${i}`, seg.lang, seg.source));
+            if (seg.kind === "code") return blockWrap(i, this.codeBody(`md-code-${this.id}-${i}`, seg.lang, seg.source));
             if (seg.kind === "mermaid") {
               const h = hash(seg.source);
               const occ = seenHashes.get(h) ?? 0;
               seenHashes.set(h, occ + 1);
-              return blockWrap(i, null, this.mermaidCard(seg, i, `${occ}:${h}`, th, cx));
+              return blockWrap(i, this.mermaidCard(seg, i, `${occ}:${h}`, th, cx));
             }
-            return blockWrap(i, (el) => el.overflow_x_hidden(),
+            return blockWrap(i,
               TextView.markdown(`mdv-${this.id}-${i}`, seg.text).w_full().selectable().on_link_click((url, cx) => cx.open_url(url)));
           })))
         .child(Scrollbar.vertical(`md-${this.id}`).absolute().inset_0());
@@ -1169,7 +1153,7 @@ export class EditorPart {
         this.mdScrollCaptureTask?.cancel?.();
         this.mdScrollCaptureTask = cx.timer.after(0, () => {
           this.mdScrollCaptureTask = null;
-          this.captureMdScroll({ allowZero: false });
+          this.captureMdScroll();
         });
       }
       this.hiddenSince ??= Date.now();
