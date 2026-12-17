@@ -37,7 +37,7 @@ import { Footer } from "./footer.js";
 import { ORDER_KEY, stepSpace, stepAgent } from "./space-nav.js";
 import { readGroups, groupTint, isFolded, setFold, toggleFold, fileUnder, newGroupWith, openNameDialog, openProjectPicker, openGroupMenu } from "./groups.js";
 
-const CARD_DELAY_MS = 700;
+const CARD_DELAY_MS = 450;
 const CARD_CLOSE_MS = 250;
 
 // A repo's working folder, from the [machine, git common dir] key.
