@@ -122,6 +122,84 @@ export function splitMarkdownBlocks(markdown) {
     .flatMap((seg) => (seg.kind === "markdown" ? splitMarkdownCode(seg.text) : [seg]));
 }
 
+const REF_DEF_RE = /^ {0,3}\[[^\]]+\]:[ \t]*\S/;
+const ATX_HEADING_RE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const HTML_OPEN_RE = /^ {0,3}<(details|table|div|pre|style|script|section|article|blockquote)\b[^>]*>/i;
+
+function splitMarkdownProse(text, refDefs) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const blocks = [];
+  let buf = [];
+  let openTag = null;
+
+  const flush = () => {
+    while (buf.length && !buf[0].trim()) buf.shift();
+    while (buf.length && !buf[buf.length - 1].trim()) buf.pop();
+    if (!buf.length) return;
+    let body = buf.join("\n");
+    buf = [];
+    if (refDefs && body.includes("[") && !REF_DEF_RE.test(body)) {
+      body = `${body}\n\n${refDefs}`;
+    }
+    blocks.push({ kind: "markdown", text: body });
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (openTag) {
+      buf.push(line);
+      if (new RegExp(`</${openTag}\\s*>`, "i").test(line)) openTag = null;
+      continue;
+    }
+    if (!line.trim()) {
+      // Keep indented continuations (multi-paragraph list items, indented code)
+      // attached to the block above.
+      let next = i + 1;
+      while (next < lines.length && !lines[next].trim()) next++;
+      if (next < lines.length && /^(?:  |\t)/.test(lines[next])) {
+        buf.push(line);
+        continue;
+      }
+      flush();
+      continue;
+    }
+    if (buf.length && ATX_HEADING_RE.test(line)) {
+      flush();
+    }
+    const htmlMatch = HTML_OPEN_RE.exec(line);
+    if (htmlMatch) {
+      const tag = htmlMatch[1].toLowerCase();
+      if (!new RegExp(`</${tag}\\s*>`, "i").test(line)) openTag = tag;
+    }
+    buf.push(line);
+  }
+  flush();
+  return blocks.length ? blocks : [{ kind: "markdown", text }];
+}
+
+/**
+ * Splits Markdown into top-level render blocks (headings, paragraphs, lists,
+ * tables, fenced code, and Mermaid diagrams) so each block can be a direct
+ * child of the preview scroll container for `ScrollHandle.scroll_to_item()`.
+ */
+export function splitMarkdownScrollBlocks(markdown) {
+  const base = splitMarkdownBlocks(markdown);
+  const defs = [];
+  for (const seg of base) {
+    if (seg.kind !== "markdown") continue;
+    for (const line of seg.text.split(/\r?\n/)) {
+      if (REF_DEF_RE.test(line)) defs.push(line);
+    }
+  }
+  const refDefs = defs.join("\n");
+  const out = [];
+  for (const seg of base) {
+    if (seg.kind !== "markdown") out.push(seg);
+    else out.push(...splitMarkdownProse(seg.text, refDefs));
+  }
+  return out.length ? out : [{ kind: "markdown", text: String(markdown ?? "") }];
+}
+
 function splitMarkdownCode(text) {
   const lines = text.split(/\r?\n/);
   const out = [];

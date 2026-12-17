@@ -186,6 +186,243 @@ test("EditorPart releases find inputs, avoids duplicate recovery strings, and hi
   await ed.close();
 });
 
+test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview scroll across unmounts", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "ade-ed-scroll-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  let tabActive = true;
+  let activePath = "/repo/README.md";
+  const sharedMap = { "herdr-ade.editors": { "tab-md": { path: "/repo/README.md", on: null, space: "s1" } } };
+  const afterTimers = [];
+  const longMd = Array.from({ length: 12 }, (_, i) => `## Section ${i}\n\nParagraph ${i} body text.`).join("\n\n");
+  const host = {
+    appHome: () => home,
+    shared: (k) => sharedMap[k],
+    setShared: (k, v) => { sharedMap[k] = v; },
+    spaces: () => [{ id: "s1", active: true, tabs: [{ id: "tab-md", active: tabActive }] }],
+    settings: () => ({ dark: true, font_family: "Mono", zoom: 1 }),
+    readTextFile: async (path) => {
+      if (path.endsWith(".svg")) return '<svg width="100" height="80"></svg>';
+      if (path.endsWith(".mmd")) return "flowchart TD\n  A --> B\n";
+      if (path.endsWith(".md")) return longMd;
+      return "const x = 1;\n";
+    },
+    exec: async () => ({ code: 1, stdout: "", stderr: "" }),
+  };
+  const { EditorPart, HIBERNATE_MS, pickScrollRestoreIndex, nodeOf } = await loadPanel("../mods/herdr-ade/parts/editor.js?scroll=1", host);
+  const { splitMarkdownScrollBlocks } = await loadPanel("../mods/herdr-ade/lib/mermaid.js?scroll=1", host);
+  globalThis.__adePanelHost = host;
+  let notifyCount = 0;
+  const cx = {
+    ...context(),
+    notify() { notifyCount++; },
+    timer: {
+      after: (ms, fn) => {
+        const entry = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } };
+        afterTimers.push(entry);
+        return entry;
+      },
+      every: () => ({ cancel() {} }),
+    },
+  };
+
+  // Pure splitter keeps indented continuations, HTML blocks, and reference links intact while splitting top-level blocks.
+  const splitSample = splitMarkdownScrollBlocks([
+    "# Heading",
+    "",
+    "First paragraph with [link][ref].",
+    "",
+    "- item 1",
+    "",
+    "  indented continuation of item 1",
+    "",
+    "<details>",
+    "<summary>More</summary>",
+    "",
+    "Hidden text",
+    "</details>",
+    "",
+    "[ref]: https://example.com",
+  ].join("\n"));
+  assert.equal(splitSample.length, 5);
+  assert.ok(splitSample[1].text.includes("[ref]: https://example.com"), "reference link definition attached to referencing block");
+  assert.ok(splitSample[2].text.includes("indented continuation of item 1"), "indented list continuation stays with item");
+  assert.ok(splitSample[3].text.includes("</details>"), "HTML block stays intact across blank line");
+
+  // Pure restore index helper picks the direct child whose bottom reveal lands closest to targetY.
+  const uniformHeights = Array(10).fill(100);
+  assert.equal(pickScrollRestoreIndex({ y: 0, viewportH: 400, contentH: 1148 }, uniformHeights, 10, 400, "split"), null);
+  assert.equal(pickScrollRestoreIndex({ y: 350, viewportH: 400, contentH: 1148, topIdx: 3, mode: "split" }, uniformHeights, 10, 400, "split"), 6);
+  // Across a mode/width switch where blocks became half as tall, topIdx=3 (top=206, targetY=186) lands closest on block 8 (166 vs 228).
+  const widerHeights = Array(10).fill(50);
+  const crossModeIdx = pickScrollRestoreIndex({ y: 350, viewportH: 400, contentH: 1148, topIdx: 3, mode: "split" }, widerHeights, 10, 400, "preview");
+  assert.equal(crossModeIdx, 8);
+
+  const trackHandleOf = (tree, id) => {
+    const entry = walk(nodeOf, tree).find((x) => x.node.id === id);
+    assert.ok(entry, `expected element #${id}`);
+    const call = entry.node.calls.find(([m]) => m === "track_scroll");
+    return call ? call[1][0] : undefined;
+  };
+  const callHandlerOf = (tree, id, method) => {
+    const entry = walk(nodeOf, tree).find((x) => x.node.id === id);
+    assert.ok(entry, `expected element #${id}`);
+    const call = entry.node.calls.find(([m]) => m === method);
+    assert.ok(call, `expected ${method} on #${id}`);
+    return call[1][0];
+  };
+
+  // Markdown tab allocates only mdScroll and renders top-level blocks as direct children of md-${id}.
+  const md = new EditorPart();
+  md.init({ path: activePath, on: null, root: "/repo", space: "s1" }, cx);
+  await flush();
+  assert.ok(md.mdScroll, "markdown allocates mdScroll");
+  assert.equal(md.mermaidScroll, null, "markdown does not allocate mermaidScroll");
+  assert.equal(md.imageScroll, null, "markdown does not allocate imageScroll");
+  const originalHandle = md.mdScroll;
+  let released = 0;
+  let simulatedOffsetY = 0;
+  const scrolledTo = [];
+  originalHandle.release = () => { released++; return true; };
+  originalHandle.offset = () => ({ x: 0, y: simulatedOffsetY });
+  originalHandle.viewport_size = () => ({ width: 500, height: 400 });
+  originalHandle.content_size = () => ({ width: 500, height: 2700 });
+  originalHandle.scroll_to_item = (idx) => { scrolledTo.push(idx); simulatedOffsetY = 600; };
+
+  md.mode = "split";
+  const initialTree = md.render(cx);
+  assert.equal(trackHandleOf(initialTree, `md-${md.id}`), originalHandle);
+  const mdContainer = walk(nodeOf, initialTree).find((x) => x.node.id === `md-${md.id}`)?.node;
+  assert.equal(mdContainer.children.length, 24, "12 headings + 12 paragraphs rendered as direct children");
+
+  // Simulate layout measuring every block at 100px.
+  for (let i = 0; i < 24; i++) {
+    callHandlerOf(initialTree, `md-blk-${md.id}-${i}`, "on_size_change")({ width: 460, height: 100 }, cx);
+  }
+
+  // User scrolls down to y = 600px; wheel event captures the scroll state.
+  simulatedOffsetY = 600;
+  callHandlerOf(initialTree, `md-${md.id}`, "on_scroll_wheel")({ delta: { x: 0, y: -120 } }, cx);
+  assert.ok(md.savedMdScroll && md.savedMdScroll.y === 600, "wheel event captures scroll offset");
+
+  // 1. Hide tab (render returns empty div) -> GPUI resets offset to 0 on remount -> returning restores via scroll_to_item.
+  tabActive = false;
+  assert.equal(nodeOf(md.render(cx)).children.length, 0);
+  simulatedOffsetY = 0;
+  scrolledTo.length = 0;
+  afterTimers.length = 0;
+  tabActive = true;
+  assert.equal(trackHandleOf(md.render(cx), `md-${md.id}`), originalHandle);
+  const restoreTimer = afterTimers.find((t) => t.ms === 0 && !t.cancelled);
+  assert.ok(restoreTimer, "remounting preview schedules deferred scroll restore");
+  restoreTimer.fn(cx);
+  assert.equal(scrolledTo.length, 1, "scroll_to_item called to restore position after tab switch");
+  assert.ok(scrolledTo[0] > 0, "restores to a non-zero block index");
+  // Settle verify timer.
+  const verifyTimer = afterTimers.find((t) => t.ms === 60 && !t.cancelled);
+  assert.ok(verifyTimer);
+  verifyTimer.fn(cx);
+  assert.equal(md.restoringMdScroll, false);
+
+  // 2. Remount detected solely via on_size_change (when Herdr skips hidden render completely).
+  simulatedOffsetY = 0;
+  scrolledTo.length = 0;
+  afterTimers.length = 0;
+  const remountTree = md.render(cx);
+  callHandlerOf(remountTree, `md-${md.id}`, "on_size_change")({ width: 500, height: 400 }, cx);
+  const remountRestore = afterTimers.find((t) => t.ms === 0 && !t.cancelled);
+  assert.ok(remountRestore, "on_size_change at offset 0 triggers restore even without hidden render");
+  remountRestore.fn(cx);
+  assert.equal(scrolledTo.length, 1);
+  afterTimers.find((t) => t.ms === 60 && !t.cancelled)?.fn(cx);
+
+  // 3. Switch split -> edit (unmounts preview) -> preview -> same ScrollHandle re-attached and scroll restored.
+  simulatedOffsetY = 600;
+  scrolledTo.length = 0;
+  afterTimers.length = 0;
+  const splitTree = md.render(cx);
+  walk(nodeOf, splitTree).find((x) => x.node.id === "m-edit").node.onClick({}, cx);
+  assert.equal(walk(nodeOf, md.render(cx)).some((x) => x.node.id === `md-${md.id}`), false);
+  simulatedOffsetY = 0;
+  const editTree = md.render(cx);
+  walk(nodeOf, editTree).find((x) => x.node.id === "m-preview").node.onClick({}, cx);
+  assert.equal(trackHandleOf(md.render(cx), `md-${md.id}`), originalHandle);
+  afterTimers.filter((t) => t.ms === 0 && !t.cancelled).forEach((t) => t.fn(cx));
+  assert.equal(scrolledTo.length, 1, "switching edit -> preview restores scroll position");
+  afterTimers.filter((t) => t.ms === 60 && !t.cancelled).forEach((t) => t.fn(cx));
+
+  // 4. Hibernate & wake -> ScrollHandle and savedMdScroll survive and restore after reload.
+  tabActive = false;
+  md.hiddenSince = Date.now() - HIBERNATE_MS - 1000;
+  md.poll(cx);
+  assert.equal(md.hibernated, true);
+  assert.equal(released, 0, "hibernate keeps mdScroll alive");
+  assert.equal(md.mdScroll, originalHandle);
+
+  simulatedOffsetY = 0;
+  scrolledTo.length = 0;
+  tabActive = true;
+  afterTimers.length = 0;
+  md.render(cx);
+  const wakeTimer = afterTimers.find((t) => t.ms === 0 && !t.cancelled);
+  assert.ok(wakeTimer);
+  wakeTimer.fn(cx);
+  await flush();
+  assert.equal(md.hibernated, false);
+  afterTimers.length = 0;
+  assert.equal(trackHandleOf(md.render(cx), `md-${md.id}`), originalHandle);
+  afterTimers.filter((t) => t.ms === 0 && !t.cancelled).forEach((t) => t.fn(cx));
+  assert.equal(scrolledTo.length, 1, "waking from hibernation restores scroll position");
+  afterTimers.filter((t) => t.ms === 60 && !t.cancelled).forEach((t) => t.fn(cx));
+
+  // 5. Scrolling back to top (y = 0) clears saved offset so later tab switches stay at top.
+  simulatedOffsetY = 0;
+  md.captureMdScroll();
+  assert.equal(md.savedMdScroll.y, 0);
+  tabActive = false;
+  md.render(cx);
+  scrolledTo.length = 0;
+  afterTimers.length = 0;
+  tabActive = true;
+  md.render(cx);
+  afterTimers.filter((t) => t.ms === 0 && !t.cancelled).forEach((t) => t.fn(cx));
+  assert.equal(scrolledTo.length, 0, "no jump when user intentionally returned to top");
+
+  // Close releases once and clears the reference.
+  await md.close();
+  await md.close();
+  assert.equal(released, 1, "close releases mdScroll exactly once");
+  assert.equal(md.mdScroll, null);
+
+  // Standalone .mmd allocates only mermaidScroll; .svg allocates only imageScroll; plain .js allocates none.
+  const mmd = new EditorPart();
+  mmd.init({ path: "/repo/diagram.mmd", on: null, root: "/repo", space: "s1" }, cx);
+  await flush();
+  assert.equal(mmd.mdScroll, null);
+  assert.ok(mmd.mermaidScroll);
+  assert.equal(mmd.imageScroll, null);
+  mmd.mode = "preview";
+  assert.equal(trackHandleOf(mmd.render(cx), `mmd-${mmd.id}`), mmd.mermaidScroll);
+  await mmd.close();
+
+  const svgPart = new EditorPart();
+  svgPart.init({ path: "/repo/logo.svg", on: null, root: "/repo", space: "s1" }, cx);
+  await flush();
+  assert.equal(svgPart.mdScroll, null);
+  assert.equal(svgPart.mermaidScroll, null);
+  assert.ok(svgPart.imageScroll);
+  svgPart.mode = "preview";
+  assert.equal(trackHandleOf(svgPart.render(cx), `img-scroll-${svgPart.id}`), svgPart.imageScroll);
+  await svgPart.close();
+
+  const jsPart = new EditorPart();
+  jsPart.init({ path: "/repo/index.js", on: null, root: "/repo", space: "s1" }, cx);
+  await flush();
+  assert.equal(jsPart.mdScroll, null);
+  assert.equal(jsPart.mermaidScroll, null);
+  assert.equal(jsPart.imageScroll, null);
+  await jsPart.close();
+});
+
 test("Diff defers inputs & split rows, skips dialog targetTask, virtualizes commits, and hibernates background tabs", async () => {
   let tabActive = true;
   const sharedMap = { "herdr-ade.diffTabs": { "tab-d": { space: "s1", root: "/repo", on: null } } };

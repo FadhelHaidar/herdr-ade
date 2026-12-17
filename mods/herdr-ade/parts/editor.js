@@ -6,14 +6,14 @@
 // go to a line (ctrl-g), soft wrap, auto-save (off until turned on), markdown
 // edit / split / preview, and images.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView, Scrollbar } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView, Scrollbar, ScrollHandle } from "gpui-base";
 import { theme, settings, shared, setShared, focused, spaces, panes, run } from "herdr";
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit, editorTabs, LANG, commentLang, toggleComments } from "../lib/editor.js";
 import { IMAGE_CACHE, normalizedAppHome, cacheImage, ensureDrawable, pruneImageCache, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
-import { splitMarkdownBlocks, detectDiagramType, renderMermaidSvg, renderWithMmdc } from "../lib/mermaid.js";
+import { splitMarkdownScrollBlocks, detectDiagramType, renderMermaidSvg, renderWithMmdc } from "../lib/mermaid.js";
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused, poll } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
@@ -30,6 +30,69 @@ const AUTOSAVE_MS = 800;
 const RECOVERY_MS = 1500;
 export const HIBERNATE_MS = 5 * 60_000;
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
+const MD_PAD = 20;
+const MD_GAP = 12;
+
+export function blockTopIndex(y, heights, count) {
+  if (count <= 0) return 0;
+  let pos = MD_PAD;
+  for (let i = 0; i < count; i++) {
+    const h = heights[i] > 0 ? heights[i] : 0;
+    const bottom = pos + h;
+    if (bottom > y) return i;
+    pos = bottom + MD_GAP;
+  }
+  return count - 1;
+}
+
+export function pickScrollRestoreIndex(saved, heights, count, currentViewportH = 0, currentMode = null) {
+  if (!saved || !(saved.y > 0) || count <= 1) return null;
+  let measured = 0;
+  const tops = new Array(count);
+  const bottoms = new Array(count);
+  let pos = MD_PAD;
+  for (let i = 0; i < count; i++) {
+    const h = heights?.[i] > 0 ? heights[i] : 0;
+    if (h > 0) measured++;
+    tops[i] = pos;
+    bottoms[i] = pos + h;
+    pos = bottoms[i] + MD_GAP;
+  }
+  if (measured >= Math.min(count, 2)) {
+    const vpH = currentViewportH > 0 ? currentViewportH : (saved.viewportH || 0);
+    let targetY = saved.y;
+    if (saved.mode && currentMode && saved.mode !== currentMode && Number.isInteger(saved.topIdx)) {
+      const topIdx = Math.max(0, Math.min(saved.topIdx, count - 1));
+      targetY = Math.max(0, tops[topIdx] - MD_PAD);
+    }
+    if (targetY <= 0) return null;
+    const totalH = bottoms[count - 1] + MD_PAD;
+    const maxScroll = Math.max(0, totalH - vpH);
+    const wanted = Math.min(targetY, maxScroll);
+    if (wanted <= 0) return null;
+    // ScrollHandle.scroll_to_item(i) from offset 0 lands at min(maxScroll, max(0, bottoms[i] - vpH)).
+    let bestIdx = 0;
+    let bestErr = wanted;
+    for (let i = 0; i < count; i++) {
+      const landed = Math.min(maxScroll, Math.max(0, bottoms[i] - vpH));
+      const err = Math.abs(landed - wanted);
+      if (err < bestErr) {
+        bestErr = err;
+        bestIdx = i;
+      }
+    }
+    return bestIdx > 0 ? bestIdx : null;
+  }
+  if (saved.contentH > 0) {
+    const frac = Math.min(1, (saved.y + (saved.viewportH || 0)) / saved.contentH);
+    const idx = Math.min(count - 1, Math.max(0, Math.round(frac * count) - 1));
+    return idx > 0 ? idx : null;
+  }
+  if (Number.isInteger(saved.bottomIdx) && saved.bottomIdx > 0) {
+    return Math.min(count - 1, saved.bottomIdx);
+  }
+  return null;
+}
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
 const mermaidThemeSig = (th) => [th.background, th.raised, th.border, th.foreground, th.muted, th.dim, th.accent, th.ansi1, th.ansi2, th.ansi3, th.ansi4, th.ansi5, th.ansi6].join(",");
 const mermaidCacheHash = (source, th) => `${hash(source)}-${hash(mermaidThemeSig(th))}`;
@@ -151,6 +214,19 @@ export class EditorPart {
     this.imgBg = localStorage.getItem(IMG_BG_KEY) ?? "canvas"; // canvas | dark | light
     this.zoom = null; // null = Fit, else multiplier
     this.viewSize = null;
+    // Scroll positions outlive the drawn element (hidden tabs draw nothing), so
+    // each scrollable canvas keeps a handle for the kind this tab can show.
+    this.mdScroll = MARKDOWN.test(this.path) ? ScrollHandle.new() : null;
+    this.mermaidScroll = isMermaidFile(this.path) ? ScrollHandle.new() : null;
+    this.imageScroll = (isImage(this.path) || isSvg(this.path)) ? ScrollHandle.new() : null;
+    this.mdBlockHeights = [];
+    this.savedMdScroll = null;
+    this.mdMounted = false;
+    this.restoringMdScroll = false;
+    this.mdScrollCaptureTask = null;
+    this.mdScrollTrailTask = null;
+    this.mdScrollRestoreTask = null;
+    this.mdScrollVerifyTask = null;
     this.imgGen = 0;
     this.svgPreviewTask = null;
     this.mermaidPreviewTask = null;
@@ -244,10 +320,107 @@ export class EditorPart {
 
   markdownSegments(text) {
     if (this.lastSplitText === text && this.lastSplitSegments) return this.lastSplitSegments;
-    const segs = splitMarkdownBlocks(text);
+    const segs = splitMarkdownScrollBlocks(text);
     this.lastSplitText = text;
     this.lastSplitSegments = segs;
+    if (this.mdBlockHeights.length > segs.length) this.mdBlockHeights.length = segs.length;
     return segs;
+  }
+
+  cancelMdScrollTimers() {
+    this.mdScrollCaptureTask?.cancel?.(); this.mdScrollCaptureTask = null;
+    this.mdScrollTrailTask?.cancel?.(); this.mdScrollTrailTask = null;
+    this.mdScrollRestoreTask?.cancel?.(); this.mdScrollRestoreTask = null;
+    this.mdScrollVerifyTask?.cancel?.(); this.mdScrollVerifyTask = null;
+  }
+
+  captureMdScroll({ allowZero = true } = {}) {
+    if (this.closed || !this.mdScroll || this.restoringMdScroll) return;
+    const off = this.mdScroll.offset?.();
+    const vp = this.mdScroll.viewport_size?.();
+    const cs = this.mdScroll.content_size?.();
+    if (!off || typeof off.y !== "number" || !vp || !(vp.height > 0) || !cs || !(cs.height > 0)) return;
+    const y = Math.max(0, Math.abs(off.y));
+    if (!allowZero && y < 1) return;
+    const count = this.lastSplitSegments?.length ?? 0;
+    const topIdx = blockTopIndex(y, this.mdBlockHeights, count);
+    const bottomIdx = pickScrollRestoreIndex({ y, viewportH: vp.height, contentH: cs.height }, this.mdBlockHeights, count, vp.height, this.mode) ?? 0;
+    this.savedMdScroll = { y, viewportH: vp.height, contentH: cs.height, topIdx, bottomIdx, mode: this.mode };
+  }
+
+  noteMdScroll(cx, { fromWheel = false } = {}) {
+    if (this.closed || !this.mdScroll) return;
+    if (fromWheel && this.restoringMdScroll) {
+      this.mdScrollRestoreTask?.cancel?.(); this.mdScrollRestoreTask = null;
+      this.mdScrollVerifyTask?.cancel?.(); this.mdScrollVerifyTask = null;
+      this.restoringMdScroll = false;
+    }
+    if (this.restoringMdScroll) return;
+    this.captureMdScroll();
+    this.mdScrollCaptureTask?.cancel?.();
+    this.mdScrollCaptureTask = cx.timer.after(40, () => {
+      this.mdScrollCaptureTask = null;
+      this.captureMdScroll();
+    });
+    this.mdScrollTrailTask?.cancel?.();
+    this.mdScrollTrailTask = cx.timer.after(180, () => {
+      this.mdScrollTrailTask = null;
+      this.captureMdScroll();
+    });
+  }
+
+  scheduleMdScrollRestore(cx) {
+    if (this.closed || !this.mdScroll || !this.savedMdScroll || !(this.savedMdScroll.y > 0)) return;
+    this.restoringMdScroll = true;
+    this.mdScrollRestoreTask?.cancel?.();
+    this.mdScrollVerifyTask?.cancel?.();
+    const apply = (runCx) => {
+      if (this.closed || !this.mdScroll || !this.savedMdScroll || !(this.savedMdScroll.y > 0)) return false;
+      const count = this.lastSplitSegments?.length ?? (this.state ? this.markdownSegments(this.state.value()).length : 0);
+      const vpH = this.mdScroll.viewport_size?.()?.height ?? 0;
+      const idx = pickScrollRestoreIndex(this.savedMdScroll, this.mdBlockHeights, count, vpH, this.mode);
+      if (idx === null) return false;
+      this.mdScroll.scroll_to_item(idx);
+      runCx.notify();
+      return true;
+    };
+    this.mdScrollRestoreTask = cx.timer.after(0, (nextCx) => {
+      this.mdScrollRestoreTask = null;
+      if (this.closed || !this.isShown() || this.mode === "edit") {
+        this.restoringMdScroll = false;
+        return;
+      }
+      if (!apply(nextCx)) {
+        this.restoringMdScroll = false;
+        return;
+      }
+      this.mdScrollVerifyTask = nextCx.timer.after(60, (verifyCx) => {
+        this.mdScrollVerifyTask = null;
+        if (this.closed || !this.mdScroll || !this.isShown() || this.mode === "edit") {
+          this.restoringMdScroll = false;
+          return;
+        }
+        const nowY = Math.abs(this.mdScroll.offset?.()?.y ?? 0);
+        if (nowY < 1 && this.savedMdScroll?.y > 0 && apply(verifyCx)) {
+          this.mdScrollVerifyTask = verifyCx.timer.after(60, () => {
+            this.mdScrollVerifyTask = null;
+            this.restoringMdScroll = false;
+          });
+        } else {
+          this.restoringMdScroll = false;
+        }
+      });
+    });
+  }
+
+  onMdViewportLayout(_size, cx) {
+    if (this.closed || !this.mdScroll || this.restoringMdScroll) return;
+    const curY = Math.abs(this.mdScroll.offset?.()?.y ?? 0);
+    if (this.savedMdScroll && this.savedMdScroll.y > 0 && curY < 1) {
+      this.scheduleMdScrollRestore(cx);
+    } else if (curY >= 1) {
+      this.captureMdScroll();
+    }
   }
 
   rememberMermaidEntry(key, entry) {
@@ -486,6 +659,9 @@ export class EditorPart {
     this.mermaidPreviewTask?.cancel?.(); this.mermaidPreviewTask = null;
     this.recoveryTask?.cancel?.(); this.recoveryTask = null;
     this.autoSaveTask?.cancel?.(); this.autoSaveTask = null;
+    this.cancelMdScrollTimers();
+    this.mdMounted = false;
+    this.restoringMdScroll = false;
     if (this.image?.rel) {
       fs.unlink(`${normalizedAppHome()}/${this.image.rel}`).catch(() => {});
       this.image = null;
@@ -518,6 +694,10 @@ export class EditorPart {
     const shown = this.isShown();
     this.wasShown = shown;
     if (!shown) {
+      if (this.mdMounted) {
+        this.mdMounted = false;
+        this.captureMdScroll({ allowZero: false });
+      }
       this.hiddenSince ??= Date.now();
       if (!this.dirty && !this.banner && !this.hibernated && (this.state || this.image) && Date.now() - this.hiddenSince >= HIBERNATE_MS) {
         this.hibernate();
@@ -525,6 +705,9 @@ export class EditorPart {
       return;
     }
     this.hiddenSince = null;
+    if (this.kind === "markdown" && this.mode !== "edit" && this.mdMounted) {
+      this.captureMdScroll();
+    }
     if (!this.state) return;
     this.polling = true;
     this.lastPolledAt = Date.now();
@@ -724,6 +907,11 @@ export class EditorPart {
     this.recoveryTask?.cancel();
     this.wakeTask?.cancel?.();
     this.wakeTask = null;
+    this.cancelMdScrollTimers();
+    this.mdMounted = false;
+    this.restoringMdScroll = false;
+    this.savedMdScroll = null;
+    this.mdBlockHeights = [];
     if (this.dirty && this.state && !this.readonly) {
       await fs.mkdir(`${normalizedAppHome()}/${IMAGE_CACHE}/recovery`, { recursive: true }).catch(() => {});
       await fs.writeFile(this.recovery, this.state.value()).catch(() => {});
@@ -737,6 +925,12 @@ export class EditorPart {
     this.lastSplitSegments = null;
     this.mermaidEntries?.clear?.();
     this.mermaidShowCode?.clear?.();
+    this.mdScroll?.release?.();
+    this.mdScroll = null;
+    this.mermaidScroll?.release?.();
+    this.mermaidScroll = null;
+    this.imageScroll?.release?.();
+    this.imageScroll = null;
     this.find = null;
     for (const input of Object.values(this.inputs ?? {})) input?.release?.();
     this.inputs = {};
@@ -832,6 +1026,7 @@ export class EditorPart {
           }
         })
         .child(v_flex().id(`img-scroll-${this.id}`).absolute().inset_0().overflow_scroll()
+          .when(Boolean(this.imageScroll), (el) => el.track_scroll(this.imageScroll))
           .child(div().w(stageW).h(stageH).flex_none().p(pad).flex().items_center().justify_center()
             .when(Boolean(img?.rel), (el) => el.child(image(img.rel).w(dims.w).h(dims.h).flex_none()))))
         .child(Scrollbar.new(`img-scroll-${this.id}`).absolute().inset_0()))
@@ -886,6 +1081,7 @@ export class EditorPart {
     const dims = entry.status === "ready" ? this.mermaidDiagramSize(entry) : null;
     return div().flex_1().min_w(0).min_h(0).relative().bg(th.background)
       .child(v_flex().id(`mmd-${this.id}`).absolute().inset_0().overflow_scroll().p(space.xxl)
+        .when(Boolean(this.mermaidScroll), (el) => el.track_scroll(this.mermaidScroll))
         .when(entry.status === "ready" && Boolean(dims), (el) => el.child(div().flex()
           .child(image(entry.rel).w(dims.w).h(dims.h).flex_none())))
         .when(entry.status !== "ready", (el) => el.child(v_flex().gap(space.lg)
@@ -901,30 +1097,47 @@ export class EditorPart {
     const preview = () => {
       const value = this.state.value();
       const segs = this.markdownSegments(value);
-      const hasBlocks = segs.some((s) => s.kind !== "markdown");
       const seenHashes = new Map();
+      const wasMounted = this.mdMounted;
+      this.mdMounted = true;
+      if (!wasMounted && this.savedMdScroll?.y > 0 && !this.restoringMdScroll) {
+        this.scheduleMdScrollRestore(cx);
+      }
+      const blockWrap = (i, extra, child) => {
+        const el = div().id(`md-blk-${this.id}-${i}`).w_full().min_w(0).flex_none()
+          .on_size_change((size) => {
+            const zoom = Number(settings()?.zoom) || 1;
+            const h = size.height / zoom;
+            if (h > 0) this.mdBlockHeights[i] = h;
+          });
+        return (extra ? extra(el) : el).child(child);
+      };
       return div().flex_1().min_w(0).min_h(0).relative()
-        .child(v_flex().id(`md-${this.id}`).absolute().inset_0().overflow_y_scroll()
-          .child(!hasBlocks
-            ? div().w_full().min_w(0).overflow_x_hidden().flex_none().p(20)
-              .child(TextView.markdown(`mdv-${this.id}`, value).w_full().selectable().on_link_click((url, cx) => cx.open_url(url)))
-            : v_flex().w_full().min_w(0).overflow_x_hidden().flex_none().p(20).gap(12)
-              .children(segs.map((seg, i) => {
-                if (seg.kind === "code") return this.codeBody(`md-code-${this.id}-${i}`, seg.lang, seg.source);
-                if (seg.kind === "mermaid") {
-                  const h = hash(seg.source);
-                  const occ = seenHashes.get(h) ?? 0;
-                  seenHashes.set(h, occ + 1);
-                  return this.mermaidCard(seg, i, `${occ}:${h}`, th, cx);
-                }
-                return TextView.markdown(`mdv-${this.id}-${i}`, seg.text).w_full().selectable().on_link_click((url, cx) => cx.open_url(url));
-              }))))
+        .on_window_mouse_up("left", (_e, cx) => this.noteMdScroll(cx))
+        .child(v_flex().id(`md-${this.id}`).absolute().inset_0().overflow_y_scroll().p(MD_PAD).gap(MD_GAP)
+          .when(Boolean(this.mdScroll), (el) => el.track_scroll(this.mdScroll))
+          .on_scroll_wheel((_e, cx) => this.noteMdScroll(cx, { fromWheel: true }))
+          .on_size_change((size, cx) => this.onMdViewportLayout(size, cx))
+          .children(segs.map((seg, i) => {
+            if (seg.kind === "code") return blockWrap(i, null, this.codeBody(`md-code-${this.id}-${i}`, seg.lang, seg.source));
+            if (seg.kind === "mermaid") {
+              const h = hash(seg.source);
+              const occ = seenHashes.get(h) ?? 0;
+              seenHashes.set(h, occ + 1);
+              return blockWrap(i, null, this.mermaidCard(seg, i, `${occ}:${h}`, th, cx));
+            }
+            return blockWrap(i, (el) => el.overflow_x_hidden(),
+              TextView.markdown(`mdv-${this.id}-${i}`, seg.text).w_full().selectable().on_link_click((url, cx) => cx.open_url(url)));
+          })))
         .child(Scrollbar.vertical(`md-${this.id}`).absolute().inset_0());
     };
     const box = (child) => div().flex_1().min_w(0).min_h(0).relative().child(child);
     if (this.kind === "text") return box(code());
     if (this.kind === "markdown") {
-      if (this.mode === "edit") return box(code());
+      if (this.mode === "edit") {
+        this.mdMounted = false;
+        return box(code());
+      }
       if (this.mode === "preview") return preview();
       // h_flex centers its children; the halves hold only absolute children, so give them the height.
       return h_flex().flex_1().min_w(0).min_h(0).child(box(code()).h_full()).child(div().w(1).h_full().bg(th.border)).child(preview().h_full());
@@ -951,6 +1164,14 @@ export class EditorPart {
     this.takeJump(cx);
     const shown = this.isShown();
     if (!shown) {
+      if (this.mdMounted) {
+        this.mdMounted = false;
+        this.mdScrollCaptureTask?.cancel?.();
+        this.mdScrollCaptureTask = cx.timer.after(0, () => {
+          this.mdScrollCaptureTask = null;
+          this.captureMdScroll({ allowZero: false });
+        });
+      }
       this.hiddenSince ??= Date.now();
       this.wasShown = false;
       return div();
@@ -971,6 +1192,8 @@ export class EditorPart {
     const seg = (mode, label) => div().id(`m-${mode}`).h(24).px(space.lg).flex().items_center().rounded(radius.tiny).cursor_pointer().text_size(type.meta)
       .bg(this.mode === mode ? th.background : th.raised).text_color(this.mode === mode ? th.foreground : th.dim)
       .on_click((_e, cx) => {
+        if (this.kind === "markdown" && this.mode !== "edit") this.captureMdScroll();
+        if (mode !== this.mode) this.mdMounted = false;
         this.mode = mode;
         localStorage.setItem(this.kind === "svg" ? SVG_MODE_KEY : "mdMode", mode);
         if (mode === "edit") {

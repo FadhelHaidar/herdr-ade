@@ -56,8 +56,8 @@ export const HoverCard = { new: (id) => {
 } };
 const scrollbar = (kind, id) => { const el = div(); el.__node.tag = "scrollbar"; el.__node.id = kind + ":" + id; return el; };
 export const Scrollbar = { new: (id) => scrollbar("both", id), vertical: (id) => scrollbar("vertical", id), horizontal: (id) => scrollbar("horizontal", id) };
-export const ScrollHandle = { new: () => ({ scroll_to: () => null, scroll_to_item: () => null, offset: () => 0, release() {} }) };
-export const VirtualListScrollHandle = { new: () => ({ scroll_to_item: () => null, scroll_to_bottom: () => null, offset: () => 0, release() {} }) };
+export const ScrollHandle = { new: () => ({ scroll_to: () => null, scroll_to_item: () => null, offset: () => ({ x: 0, y: 0 }), content_size: () => ({ width: 0, height: 0 }), viewport_size: () => ({ width: 0, height: 0 }), release() { return true; } }) };
+export const VirtualListScrollHandle = { new: () => ({ scroll_to_item: () => null, scroll_to_bottom: () => null, offset: () => ({ x: 0, y: 0 }), content_size: () => ({ width: 0, height: 0 }), viewport_size: () => ({ width: 0, height: 0 }), release() { return true; } }) };
 export const EditorState = { new: (options = {}) => {
   let text = options.value ?? "", sel = { start: 0, end: 0 };
   return {
