@@ -120,7 +120,7 @@ Libraries (`lib/`) that are not a UI:
 | `repoCache.js` | The only `git status` / `--numstat` scan |
 | `git.js` | The `git` argv helper with Herdr's read-only flags (`READ`) and the result shape the readers share |
 | `scm.js` / `scmStatus.js` | Git writes and the two-sided read of each changed path |
-| `graph.js` | The commit graph's `git log` read, its lane layout (`assignLanes`), and the local-only set behind the empty dots (`localOnly`) |
+| `graph.js` | The commit graph's `git log` read (`%x1e`-terminated records: header, body, email, date, committer), its lane layout (`assignLanes`), and the local-only set behind the empty dots (`localOnly`) |
 | `search.js` | `rg` / `git grep` parsing and the fallback decision |
 | `mermaid.js` | The pure-JS Mermaid parser and GPUI-safe SVG renderer, with the optional `mmdc` fallback |
 | `changes.js`, `fileops.js`, `fileLink.js`, `fileIcons.js`, `images.js` | Change aggregation, CRUD, link parsing, icon map, image dimension parsing |

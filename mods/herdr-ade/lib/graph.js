@@ -8,17 +8,19 @@ import { READ } from "./git.js";
 export const GRAPH_COUNT = 30;
 export const MAX_LANES = 6;
 const SEP = "\x1f";
+const REC = "\x1e";
 
 /**
  * Recent commits, newest first.
- * @returns {Promise<Array<{ hash: string, short: string, parents: string[], author: string, when: string, subject: string, refs: Array<{ name: string, kind: "branch"|"remote"|"tag", head: boolean }> }>>}
+ * @returns {Promise<Array<{ hash: string, short: string, parents: string[], author: string, email: string, date: string, committer: string, when: string, subject: string, body: string, refs: Array<{ name: string, kind: "branch"|"remote"|"tag", head: boolean }> }>>}
  */
 export async function graphLog(root, on = null, count = GRAPH_COUNT) {
   if (!root) return [];
   const r = await exec("git", [...READ, "log", `-${Math.max(1, count)}`, "--date-order", "--decorate=short",
-    // %x1f, not a raw 0x1f byte: the command line stays printable, and a host
-    // that bridges argv (Windows to WSL) cannot eat the separator.
-    "--pretty=format:%H%x1f%h%x1f%P%x1f%an%x1f%cr%x1f%D%x1f%s"], { cwd: root, on });
+    // %x1f and %x1e, not raw control bytes: the command line stays printable, and
+    // a host that bridges argv (Windows to WSL) cannot eat the separators.
+    // %x1e ends each record, so a multi-line body can never read as a commit.
+    "--pretty=format:%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%cr%x1f%D%x1f%s%n%b%x1e"], { cwd: root, on });
   // An unborn branch is the one empty answer: every other failure is a reason
   // the panel has to show, not an empty graph that looks like a healthy repo.
   if (r.code !== 0) {
@@ -28,7 +30,7 @@ export async function graphLog(root, on = null, count = GRAPH_COUNT) {
     if (head.code !== 0) return [];
     throw new Error((r.stderr || r.stdout || "").trim() || `git log exited ${r.code}`);
   }
-  return r.stdout.split("\n").filter(Boolean).map(parseCommit);
+  return parseLog(r.stdout);
 }
 
 /**
@@ -56,16 +58,37 @@ export async function localOnly(root, on = null, count = GRAPH_COUNT) {
   return new Set(hashes);
 }
 
-/** One `%x1f`-separated log line; a subject may itself contain the separator. */
+/** One `%x1f`-separated header line; a subject may itself contain the separator. */
 export function parseCommit(line) {
-  const [hash = "", short = "", parents = "", author = "", when = "", refs = "", ...subject] = String(line).split(SEP);
+  const [hash = "", short = "", parents = "", author = "", email = "", date = "", committer = "", when = "", refs = "", ...subject] = String(line).split(SEP);
   return {
     hash, short,
     parents: parents ? parents.split(" ").filter(Boolean) : [],
-    author, when,
+    author, email, date, committer, when,
     subject: subject.join(SEP),
     refs: parseRefs(refs),
   };
+}
+
+/**
+ * A whole `git log` stdout: records ended by `%x1e`, each one a header line
+ * (`parseCommit`) and the `%b` body after the first newline. With
+ * `--pretty=format:` git writes the newline *between* commits, right after the
+ * previous record's `%x1e`, so a record may start with a newline; the split
+ * consumes it. A record whose header does not start with a hash is dropped,
+ * which is what keeps a raw `0x1e` inside a body from becoming a phantom commit.
+ */
+export function parseLog(stdout) {
+  const out = [];
+  for (const rec of String(stdout ?? "").split(/\x1e\r?\n?/)) {
+    if (!rec.trim()) continue;
+    const nl = rec.indexOf("\n");
+    const header = nl < 0 ? rec : rec.slice(0, nl);
+    const body = nl < 0 ? "" : rec.slice(nl + 1).trim();
+    if (!/^[0-9a-f]{7,64}\x1f/.test(header)) continue;
+    out.push({ ...parseCommit(header), body });
+  }
+  return out;
 }
 
 /** `HEAD -> main, origin/main, tag: v1` → the refs as badges. */

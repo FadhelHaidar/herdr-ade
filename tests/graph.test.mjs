@@ -14,7 +14,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const focused = () => null;
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
-const { graphLog, localOnly, assignLanes, parseCommit, parseRefs } = await import("../mods/herdr-ade/lib/graph.js");
+const { graphLog, localOnly, assignLanes, parseCommit, parseLog, parseRefs } = await import("../mods/herdr-ade/lib/graph.js");
 hook.deregister();
 
 const run = (cmd, args, { cwd } = {}) => new Promise((resolve, reject) => {
@@ -36,22 +36,25 @@ async function repository(t) {
   await ok("init", "-q", "-b", "main");
   await ok("config", "user.name", "Fixture");
   await ok("config", "user.email", "fixture@example.com");
-  const commit = async (message, file) => {
+  const commit = async (message, file, body = "") => {
     await writeFile(join(root, file), `${message}\n`);
     await ok("add", "-A");
-    await ok("commit", "-q", "-m", message);
+    await ok("commit", "-q", "-m", message, ...(body ? ["-m", body] : []));
     return (await ok("rev-parse", "HEAD")).stdout.trim();
   };
   return { root, ok, commit };
 }
 
-test("a log line becomes hash, parents, refs and a subject that may hold the separator", () => {
-  const line = ["abc123", "abc1234", "p1 p2", "Ada", "2 hours ago", "HEAD -> main, origin/main, tag: v1", "fix: a\u001fb"].join("\u001f");
+test("a log header becomes hash, parents, people, date, refs and a subject that may hold the separator", () => {
+  const line = ["abc1234", "abc123", "p1 p2", "Ada", "ada@example.com", "2026-01-02T03:04:05+02:00", "Grace", "2 hours ago", "HEAD -> main, origin/main, tag: v1", "fix: a\u001fb"].join("\u001f");
   const commit = parseCommit(line);
-  assert.equal(commit.hash, "abc123");
-  assert.equal(commit.short, "abc1234");
+  assert.equal(commit.hash, "abc1234");
+  assert.equal(commit.short, "abc123");
   assert.deepEqual(commit.parents, ["p1", "p2"]);
   assert.equal(commit.author, "Ada");
+  assert.equal(commit.email, "ada@example.com");
+  assert.equal(commit.date, "2026-01-02T03:04:05+02:00");
+  assert.equal(commit.committer, "Grace");
   assert.equal(commit.when, "2 hours ago");
   assert.equal(commit.subject, "fix: a\u001fb");
   assert.deepEqual(commit.refs, [
@@ -62,10 +65,33 @@ test("a log line becomes hash, parents, refs and a subject that may hold the sep
 });
 
 test("a root commit and a remote-only ref are read without inventing a parent", () => {
-  const commit = parseCommit(["a", "a", "", "Ada", "now", "origin/only", "first"].join("\u001f"));
+  const commit = parseCommit(["aaaaaa1", "aaaaaa1", "", "Ada", "", "now", "", "now", "origin/only", "first"].join("\u001f"));
   assert.deepEqual(commit.parents, []);
+  assert.equal(commit.email, "");
   assert.deepEqual(commit.refs, [{ name: "origin/only", kind: "remote", head: false }]);
   assert.deepEqual(parseRefs(""), []);
+});
+
+test("a log read splits records after the %x1e git puts between them, not on the newline", () => {
+  const h = (hash, subject) => [hash, hash.slice(0, 3), "", "Ada", "ada@example.com", "2026-01-02T03:04:05+02:00", "Ada", "1m ago", "HEAD -> main", subject].join("\u001f");
+  // With `--pretty=format:` git writes the newline between commits, after the %x1e.
+  const stdout = `${h("aaaaaa1", "newest")}\u001e\n${h("bbbbbb2", "middle")}\nbody line one\n\nbody line two\u001e\n${h("cccccc3", "oldest")}\u001e`;
+  const commits = parseLog(stdout);
+  assert.equal(commits.length, 3, "three records, no phantom fourth");
+  assert.equal(commits[1].hash, "bbbbbb2");
+  assert.equal(commits[1].subject, "middle");
+  assert.equal(commits[1].body, "body line one\n\nbody line two");
+  assert.equal(commits[2].hash, "cccccc3");
+  assert.equal(commits[2].subject, "oldest");
+  assert.equal(commits[0].body, "");
+  assert.equal(parseLog("").length, 0);
+});
+
+test("a raw %x1e inside a body does not become a phantom commit", () => {
+  const header = ["aaaaaa1", "aaaaaa1", "", "Ada", "ada@example.com", "now", "Ada", "1m ago", "HEAD -> main", "subject"].join("\u001f");
+  const commits = parseLog(`${header}\npart one\u001epart two\u001e\n`);
+  assert.equal(commits.length, 1, "the record without a hash header is dropped");
+  assert.equal(commits[0].body, "part one");
 });
 
 test("a straight history stays in one lane with a line straight through", () => {
@@ -123,7 +149,7 @@ test("graphLog reads a repository newest first, with the branch on the newest co
   await commit("first", "a.txt");
   await commit("second", "b.txt");
   await ok("checkout", "-q", "-b", "feature");
-  await commit("feature work", "c.txt");
+  await commit("feature work", "c.txt", "first body line\nsecond body line");
   await ok("checkout", "-q", "main");
   await ok("merge", "-q", "--no-ff", "-m", "merge feature", "feature");
 
@@ -137,6 +163,11 @@ test("graphLog reads a repository newest first, with the branch on the newest co
   const head = commits[0].refs.find((ref) => ref.head);
   assert.equal(head?.name, "main");
   assert.equal(commits[0].parents.length, 2, "a merge has two parents");
+  assert.equal(commits[0].email, "fixture@example.com");
+  assert.match(commits[0].date, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(commits[0].body, "");
+  const feature = commits.find((c) => c.subject === "feature work");
+  assert.equal(feature?.body, "first body line\nsecond body line", "the body survives the record split");
 
   const rows = assignLanes(commits);
   assert.equal(rows[0].joins.length, 1, "the merge in the real repository joins a lane");

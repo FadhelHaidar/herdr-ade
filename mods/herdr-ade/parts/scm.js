@@ -5,7 +5,7 @@
 // space); row actions open the file in the editor, open the full diff dialog,
 // stage, unstage, and discard working-tree changes after a second click.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
+import { v_flex, h_flex, HoverCard, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
 import { theme, settings, shared, layout, openOverlay, panes, watchFolder, checking } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
@@ -27,6 +27,9 @@ const pathsOf = (entry) => (entry.from ? [entry.from, entry.path] : [entry.path]
 
 // The graph rows: one 22 px line each, lanes drawn 10 px apart at the left.
 const LANE_W = 10, GRAPH_ROW = 22, GRAPH_MIN = 90, PAGE_MIN = 260, WATCH_DEBOUNCE_MS = 300;
+// The commit hover card: the body is capped so the card describes a bounded
+// element, and the last rows open it upward where there is no room below.
+const CARD_BODY_LINES = 10, CARD_BODY_CHARS = 500, CARD_ABOVE_ROWS = 4;
 // A failed sync prints 20+ lines of git hints; the strip scrolls past this.
 const NOTE_MAX_H = 120;
 // Below this panel width a row's two-to-four action glyphs (20 px each, plus
@@ -34,6 +37,22 @@ const NOTE_MAX_H = 120;
 // width and the actions wait for the row under the pointer.
 const NARROW_ROW_PX = 300;
 const WATCH_ECHO_MS = 800;
+// The commit body a hover card shows: at most CARD_BODY_LINES lines and
+// CARD_BODY_CHARS characters, plus how many lines were left out. `null` for an
+// empty body, so the card omits the block entirely.
+export function commitBodyPreview(body) {
+  const text = String(body ?? "").trim();
+  if (!text) return null;
+  const all = text.split(/\r?\n/);
+  const kept = text.slice(0, CARD_BODY_CHARS).split(/\r?\n/).slice(0, CARD_BODY_LINES);
+  const shown = kept.join("\n").trimEnd();
+  if (!shown) return null;
+  const lines = shown.split(/\r?\n/);
+  const partial = lines[lines.length - 1].length < (all[lines.length - 1] ?? "").length;
+  const more = Math.max(0, all.length - lines.length) || (partial ? 1 : 0);
+  return { shown, more };
+}
+
 const laneColors = (th) => [th.ansi5, th.ansi4, th.ansi6, th.ansi2, th.ansi3, th.ansi1];
 // A watcher batch under `.git` may have moved a ref or only updated index/objects.
 // Normalize slashes so Windows paths match, keep macOS FSEvents bare `/.git` as refs.
@@ -745,7 +764,7 @@ export class Scm {
           this.commits.length,
           GRAPH_ROW,
           (i) => this.commits[i].hash,
-          (range) => this.commits.slice(range.start, range.end).map((commit) => this.commitRow(commit, th, colors, Boolean(this.local?.has(commit.hash)))),
+          (range) => this.commits.slice(range.start, range.end).map((commit, offset) => this.commitRow(commit, th, colors, Boolean(this.local?.has(commit.hash)), range.start + offset >= range.end - CARD_ABOVE_ROWS)),
         ).on_item_click((hash) => {
           const c = this.commits.find((x) => x.hash === hash);
           if (c) this.openCommit(c);
@@ -761,7 +780,9 @@ export class Scm {
 
   // A filled dot is a commit a remote has, an empty one is a commit no remote
   // has. Nothing known (no fetched remote) fills everything, so it claims none.
-  commitRow(commit, th, colors = laneColors(th), unpushed = false) {
+  // The row is a hover card's trigger: the base layer owns its open state, so
+  // nothing here is a handler or retained state (both refused in a list row).
+  commitRow(commit, th, colors = laneColors(th), unpushed = false, above = false) {
     const head = commit.refs.find((ref) => ref.head) ?? null;
     const label = head ?? commit.refs.find((ref) => ref.kind !== "remote") ?? null;
     const cell = div().relative().flex_none().w(commit.cols * LANE_W + 4).h(GRAPH_ROW);
@@ -779,7 +800,7 @@ export class Scm {
     const color = colors[commit.lane % colors.length];
     const dot = div().absolute().left(3 + commit.lane * LANE_W - 3).top(GRAPH_ROW / 2 - 4).size(8).rounded(4);
     cell.child(unpushed ? dot.bg(th.background).border_1().border_color(color) : dot.bg(color));
-    return h_flex().id(`scm-graph-${commit.short}`).h(GRAPH_ROW).flex_none().mx(space.sm).px(space.sm).gap(space.sm).items_center().rounded(radius.control).cursor_pointer()
+    const row = h_flex().id(`scm-graph-${commit.short}`).h(GRAPH_ROW).flex_none().mx(space.sm).px(space.sm).gap(space.sm).items_center().rounded(radius.control).cursor_pointer()
       .hover((s) => s.bg(th.hover))
       .child(cell)
       .child(div().flex_1().min_w(0).truncate().text_color(th.foreground).child(commit.subject))
@@ -788,6 +809,38 @@ export class Scm {
         .text_color(label.kind === "tag" ? th.ansi3 : th.ansi5)
         .child(label.name)))
       .child(div().flex_none().max_w(88).truncate().text_size(type.meta).text_color(th.dim).child(commit.author));
+    return HoverCard.new(`scm-graph-tip-${commit.short}`)
+      .anchor(above ? "bottom_center" : "top_center").open_delay(300).close_delay(150)
+      .trigger(row)
+      .content(this.commitCard(commit, th));
+  }
+
+  // The commit's message and where it came from. Described on every layout pass
+  // of the visible rows whether the card is open or not, so the body is capped
+  // and nothing is drawn twice.
+  commitCard(commit, th) {
+    const body = commitBodyPreview(commit.body);
+    const paragraphs = body ? body.shown.split(/\r?\n\s*\r?\n/).map((p) => p.split(/\r?\n/).join(" ").trim()).filter(Boolean) : [];
+    const email = commit.email ? ` <${commit.email}>` : "";
+    const meta = [commit.when, commit.date].filter(Boolean).join(" · ");
+    const refBadge = (ref) => div().flex_none().h(15).px(5).flex().items_center().rounded(radius.tiny).text_size(type.meta)
+      .bg((ref.kind === "tag" ? th.ansi3 : ref.kind === "remote" ? th.muted : th.ansi5) + "22")
+      .text_color(ref.kind === "tag" ? th.ansi3 : ref.kind === "remote" ? th.muted : th.ansi5)
+      .child(`${ref.head ? "HEAD → " : ""}${ref.name}`);
+    const refs = commit.refs ?? [];
+    const tail = [commit.short, (commit.parents?.length ?? 0) > 1 ? t("mergeParents", { count: commit.parents.length }) : ""].filter(Boolean).join(" · ");
+    return v_flex().max_w(320).gap(space.sm).px(space.md).py(space.sm).rounded(radius.control)
+      .border_1().border_color(th.border).bg(th.chrome).shadow_md().text_size(type.meta).text_color(th.foreground)
+      .child(div().font_semibold().child(commit.subject ?? ""))
+      .when(paragraphs.length > 0, (el) => el.child(v_flex().gap(space.xs).children(paragraphs.map((p) => div().text_color(th.muted).child(p)))))
+      .when(Boolean(body) && body.more > 0, (el) => el.child(div().text_color(th.dim).child(t("moreLines", { count: body.more }))))
+      .child(div().text_color(th.muted).child(`${commit.author ?? ""}${email}`))
+      .when(Boolean(meta), (el) => el.child(div().text_color(th.dim).child(meta)))
+      .when(Boolean(commit.committer) && commit.committer !== commit.author,
+        (el) => el.child(div().text_color(th.dim).child(t("committedBy", { name: commit.committer }))))
+      .child(h_flex().flex_wrap().gap(space.xs).items_center()
+        .children(refs.map(refBadge))
+        .child(div().text_color(th.dim).child(tail)));
   }
 
   // The action's error, at the foot of the panel. Git hints run to 20 lines, so

@@ -12,7 +12,7 @@ const hostState = {
 };
 // The right panel's width, as the layout block reports it: the rows read it.
 let layoutTree = {};
-const { Scm, nodeOf } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/parts/scm.js", {
+const { Scm, nodeOf, commitBodyPreview } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/parts/scm.js", {
   spaces: () => [activeSpace],
   layout: () => layoutTree,
   panes: () => hostState.panes,
@@ -31,6 +31,17 @@ function panel() {
   part.init({}, cx);
   return { part, cx };
 }
+
+test("a long commit body is capped in the card and says how many lines are left out", () => {
+  const body = Array.from({ length: 15 }, (_unused, i) => `line ${i}`).join("\n");
+  const preview = commitBodyPreview(body);
+  assert.equal(preview.shown.split("\n").length, 10);
+  assert.equal(preview.more, 5);
+  assert.equal(commitBodyPreview(""), null);
+  const wide = commitBodyPreview("x".repeat(600));
+  assert.equal(wide.shown.length, 500);
+  assert.equal(wide.more, 1, "a line cut mid-way counts as one more line");
+});
 
 test("the panel stacks its parts as siblings, not inside each other", () => {
   const { part, cx } = panel();
@@ -214,6 +225,63 @@ test("the graph section lists commits with their lanes, refs and a way into Hist
   assert.equal(sharedMap["herdr-ade.diffTarget"].tab, "history");
 });
 
+test("each graph row's hover card shows the commit message and details", () => {
+  const { part, cx } = panel();
+  part.root = "/repo";
+  part.on = null;
+  const rich = {
+    hash: "aaa111", short: "aaa111", subject: "Refresh README and docs wording", author: "Ada",
+    email: "ada@example.com", date: "2026-01-02T03:04:05+02:00", committer: "Grace", when: "1 hour ago",
+    parents: ["bbb222", "ccc333"], body: "First paragraph.\n\nSecond paragraph.",
+    refs: [{ name: "main", kind: "branch", head: true }, { name: "v1", kind: "tag", head: false }, { name: "origin/main", kind: "remote", head: false }],
+    lane: 0, cols: 1, joins: [], lines: [],
+  };
+  const plain = {
+    hash: "bbb222", short: "bbb222", subject: "Plain commit", author: "Ada", email: "",
+    date: "", committer: "Ada", when: "2 hours ago", parents: [], body: "", refs: [],
+    lane: 0, cols: 1, joins: [], lines: [],
+  };
+  part.commits = [rich, plain];
+  const found = walk(nodeOf, part.render(cx));
+  const tipOf = (all, short) => all.find((entry) => entry.node.id === `scm-graph-tip-${short}`).node;
+  const textOf = (node) => {
+    const out = [];
+    const visit = (n) => { for (const child of n.children) { if (typeof child === "string") out.push(child); else visit(nodeOf(child)); } };
+    visit(node);
+    return out.join("\n");
+  };
+
+  // Each row is a HoverCard whose trigger is the row itself and whose content is the card.
+  const tip = tipOf(found, "aaa111");
+  assert.equal(tip.tag, "hover_card");
+  assert.equal(tip.calls.find(([m]) => m === "open_delay")?.[1]?.[0], 300);
+  assert.equal(children(nodeOf, tip)[0].id, "scm-graph-aaa111", "the trigger keeps the row id, so clicks still resolve");
+  const card = textOf(children(nodeOf, tip)[1]);
+  assert.ok(card.includes("Refresh README and docs wording"), "the subject is in the card");
+  assert.ok(card.includes("First paragraph.") && card.includes("Second paragraph."), "body paragraphs are in the card");
+  assert.ok(card.includes("Ada <ada@example.com>"), "author and email");
+  assert.ok(card.includes("1 hour ago · 2026-01-02T03:04:05+02:00"), "relative and absolute date");
+  assert.ok(card.includes("Committed by Grace"), "a committer different from the author is named");
+  assert.ok(card.includes("HEAD → main") && card.includes("v1") && card.includes("origin/main"), "one badge per ref");
+  assert.ok(card.includes("aaa111 · Merge of 2 parents"), "short hash and merge line");
+  assert.ok(!card.includes("Not pushed"), "the card does not repeat the dot's tooltip");
+
+  // A commit with no body draws no body block and no committer line.
+  const bare = textOf(children(nodeOf, tipOf(found, "bbb222"))[1]);
+  assert.ok(bare.includes("Plain commit"));
+  assert.ok(!bare.includes("Committed by"), "no committer line when committer equals author");
+  assert.ok(!bare.includes("Merge of"), "no merge line on a single-parent commit");
+
+  // With six rows the first two open the card downward, the last four upward.
+  part.commits = Array.from({ length: 6 }, (_unused, i) => ({ ...plain, hash: `h00000${i}`, short: `h00000${i}`, subject: `Commit ${i}` }));
+  const six = walk(nodeOf, part.render(cx));
+  const anchorOf = (short) => tipOf(six, short).calls.find(([m]) => m === "anchor")?.[1]?.[0];
+  assert.equal(anchorOf("h000000"), "top_center");
+  assert.equal(anchorOf("h000001"), "top_center");
+  assert.equal(anchorOf("h000002"), "bottom_center", "the last four visible rows open the card upward");
+  assert.equal(anchorOf("h000005"), "bottom_center");
+});
+
 // The dot and the header count come from one set: the shown commits no remote has.
 const cellOf = (found, short) => children(nodeOf, found.find((entry) => entry.node.id === `scm-graph-${short}`).node)[0];
 // The dot is the cell's last child; a hollow one is drawn with a border.
@@ -373,7 +441,7 @@ test("SSH/WSL spaces refresh immediately on CLI branch switch, command completio
     if (args.includes("--show-toplevel")) return { code: 0, stdout: "/repo/.git\n/repo\n", stderr: "" };
     if (args.includes("log")) {
       logCalls++;
-      return { code: 0, stdout: `aaa111\x1faaa111\x1f\x1fAda\x1f1m ago\x1fHEAD -> ${currentBranch}\x1fcommit on ${currentBranch}\n`, stderr: "" };
+      return { code: 0, stdout: `aaa1110\x1faaa111\x1f\x1fAda\x1fada@example.com\x1f2026-01-02T03:04:05+02:00\x1fAda\x1f1m ago\x1fHEAD -> ${currentBranch}\x1fcommit on ${currentBranch}\x1e`, stderr: "" };
     }
     return { code: 0, stdout: "", stderr: "" };
   };
@@ -446,7 +514,7 @@ test("local spaces debounce watchFolder events and refresh", async (t) => {
     if (args.includes("--show-toplevel")) return { code: 0, stdout: "/repo/.git\n/repo\n", stderr: "" };
     if (args.includes("log")) {
       logCalls++;
-      return { code: 0, stdout: "bbb222\x1fbbb222\x1f\x1fAda\x1f1m ago\x1fHEAD -> main\x1flocal commit\n", stderr: "" };
+      return { code: 0, stdout: "bbb2220\x1fbbb222\x1f\x1fAda\x1fada@example.com\x1f2026-01-02T03:04:05+02:00\x1fAda\x1f1m ago\x1fHEAD -> main\x1flocal commit\x1e", stderr: "" };
     }
     return { code: 0, stdout: "", stderr: "" };
   };
@@ -517,7 +585,7 @@ test("optimistic stage/unstage updates UI synchronously, serializes clicks, and 
     }
     if (args.includes("status")) return Promise.resolve({ code: 0, stdout: statusPayload, stderr: "" });
     if (args.includes("rev-parse") && args.includes("HEAD")) return Promise.resolve({ code: 0, stdout: "abc\n", stderr: "" });
-    if (args.includes("log")) return Promise.resolve({ code: 0, stdout: "aaa\x1faaa\x1f\x1fAda\x1f1m\x1fHEAD -> main\x1finit\n", stderr: "" });
+    if (args.includes("log")) return Promise.resolve({ code: 0, stdout: "aaaaaa1\x1faaaaaa1\x1f\x1fAda\x1fada@example.com\x1f2026-01-02T03:04:05+02:00\x1fAda\x1f1m\x1fHEAD -> main\x1finit\x1e", stderr: "" });
     return Promise.resolve({ code: 0, stdout: "", stderr: "" });
   };
 
