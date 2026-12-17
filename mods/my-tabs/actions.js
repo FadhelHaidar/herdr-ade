@@ -49,6 +49,19 @@ function tip(hot, t, id, label, trigger, { action, hint, below, delay = 150 } = 
       .when(Boolean(hint), (el) => el.child(div().text_color(t.muted).child(hint))));
 }
 
+// Where the action runs. A copy of open-vscode's `folderOf`, which a mod cannot import:
+// a file tab's pane is a mod pane with no folder and `f.cwd` is not a terminal's there.
+function folderOf(f, space, all) {
+  const pane = f?.pane ? all.find((p) => p.pane === f.pane) : null;
+  const tabs = new Set((space?.tabs ?? []).map((t) => t.id));
+  return pane?.cwd
+    || (f?.terminal ? f.cwd : null)
+    || all.find((p) => p.tab === f?.tab && p.cwd)?.cwd
+    || all.find((p) => tabs.has(p.tab) && p.cwd)?.cwd
+    || space?.folder
+    || "";
+}
+
 export function runAction(a) {
   const s = state();
   if (s.last !== a.id) setShared(KEY, { ...s, last: a.id });
@@ -58,7 +71,7 @@ export function runAction(a) {
   const cwd = a.cwd && local && (a.cwd === "~" || a.cwd.startsWith("~/") || a.cwd.startsWith("~\\"))
     ? home() + a.cwd.slice(1)
     : a.cwd;
-  const folder = cwd || f?.cwd || panes().find((p) => p.tab === f?.tab && p.cwd)?.cwd || sp?.folder;
+  const folder = cwd || folderOf(f, sp, panes());
   const argv = local && window()?.platform === "windows"
     ? ["powershell.exe", "-NoProfile", "-Command", a.command]
     : ["sh", "-c", a.command];

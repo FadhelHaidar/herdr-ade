@@ -31,6 +31,19 @@ const editor = (id) => openOverlay({ mod: MOD, kind: "dialog", width: 440, heigh
 // With no press to read (assistive tech clicks without one), the app's default: the pointer.
 const underBar = (press) => press && { x: press.x - 8, y: 42 * (Number(settings()?.zoom) || 1) };
 
+// Where the action runs. A copy of open-vscode's `folderOf`, which a mod cannot import:
+// a file tab's pane is a mod pane with no folder and `f.cwd` is not a terminal's there.
+function folderOf(f, space, all) {
+  const pane = f?.pane ? all.find(p => p.pane === f.pane) : null;
+  const tabs = new Set((space?.tabs ?? []).map(t => t.id));
+  return pane?.cwd
+    || (f?.terminal ? f.cwd : null)
+    || all.find(p => p.tab === f?.tab && p.cwd)?.cwd
+    || all.find(p => tabs.has(p.tab) && p.cwd)?.cwd
+    || space?.folder
+    || "";
+}
+
 function runAction(a) {
   const s = state();
   if (s.last !== a.id) setShared(KEY, { ...s, last: a.id });
@@ -41,7 +54,7 @@ function runAction(a) {
   const cwd = a.cwd && local && (a.cwd === "~" || a.cwd.startsWith("~/") || a.cwd.startsWith("~\\"))
     ? home() + a.cwd.slice(1)
     : a.cwd;
-  const folder = cwd || f?.cwd || panes().find(p => p.tab === f?.tab && p.cwd)?.cwd || sp?.folder;
+  const folder = cwd || folderOf(f, sp, panes());
   // On local Windows, use PowerShell instead of sh -c; on Unix / WSL / SSH, use sh -c.
   const argv = local && window()?.platform === "windows"
     ? ["powershell.exe", "-NoProfile", "-Command", a.command]

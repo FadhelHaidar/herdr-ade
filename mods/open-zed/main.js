@@ -5,8 +5,8 @@
 // Run it with `mod.open {name: "open-zed"}`: from a key, or a button of yours.
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { appHome, closeOverlay, exec, focused, hc, props, readTextFile, spaces, theme, window as appWindow, checking } from "herdr";
-import { cliArgs, resolveHost, zedUrl } from "./uri.js";
+import { appHome, closeOverlay, exec, focused, hc, panes, props, readTextFile, spaces, theme, window as appWindow, checking } from "herdr";
+import { cliArgs, folderOf, resolveHost, zedUrl } from "./uri.js";
 
 // A single-quoted PowerShell string (doubling ASCII ' and typographic quotes PowerShell treats as delimiters).
 const ps = (s) => `'${String(s).replace(/['‘’‚‛]/g, "$&$&")}'`;
@@ -61,7 +61,7 @@ export default class OpenZed extends View {
     this.handle.focus();
     const f = focused();
     const space = spaces().find((s) => s.id === f?.space) ?? spaces().find((s) => s.active);
-    this.folder = f?.cwd || space?.folder || "";
+    this.folder = folderOf(f, space, panes());
     this.machine = space?.machine ?? null;
     this.error = this.folder ? null : "This space has no folder yet.";
     if (this.error || checking()) return;

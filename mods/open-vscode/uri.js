@@ -47,6 +47,21 @@ export function protocolUrl(folder, target) {
   return auth ? `vscode://vscode-remote/${auth}${uriPath(folder)}` : `vscode://file${uriPath(folder)}`;
 }
 
+// Where to open. A terminal pane's live folder first. A file tab's pane is a mod pane with no
+// folder and `f.cwd` is not a terminal's there (`focused().terminal` is null), so fall back to
+// a terminal in the same tab, then the space's first live folder, then where the space was made
+// (often home) — never the mod pane's own `cwd`.
+export function folderOf(f, space, all = []) {
+  const pane = f?.pane ? all.find((p) => p.pane === f.pane) : null;
+  const tabs = new Set((space?.tabs ?? []).map((t) => t.id));
+  return pane?.cwd
+    || (f?.terminal ? f.cwd : null)
+    || all.find((p) => p.tab === f?.tab && p.cwd)?.cwd
+    || all.find((p) => tabs.has(p.tab) && p.cwd)?.cwd
+    || space?.folder
+    || "";
+}
+
 // What ssh should be given for a machine, from `hc machine ls` and hosts.json.
 // Returns a host, or null when the machine has none VS Code could use.
 export function resolveHost(name, machines, overrides) {
