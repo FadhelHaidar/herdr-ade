@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/FadhelHaidar/herdr-ade/compare/v0.2.0...v0.2.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* detect WSL distro from hc machine target and init ade-actions menu ([5c54ed4](https://github.com/FadhelHaidar/herdr-ade/commit/5c54ed4ab83b44b5a722f694f3c2275a9879fb1b))
+
 ## [0.2.0](https://github.com/FadhelHaidar/herdr-ade/compare/v0.1.0...v0.2.0) (2026-12-19)
 
 
