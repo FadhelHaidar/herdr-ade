@@ -32,6 +32,16 @@
         "id": "panel"
       },
       "words": "git index stage commit"
+    },
+    {
+      "title": "Herdr ADE: Navigate Back",
+      "command": "herdr-ade.navBack",
+      "words": "history back previous jump"
+    },
+    {
+      "title": "Herdr ADE: Navigate Forward",
+      "command": "herdr-ade.navForward",
+      "words": "history forward next jump"
     }
   ]
 }

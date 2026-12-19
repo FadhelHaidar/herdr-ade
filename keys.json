@@ -54,7 +54,9 @@
     "cmd-g": "herdr-ade.diff",
     "shift-enter": "send:\n",
     "alt-left": "send:\u001bb",
-    "alt-right": "send:\u001bf"
+    "alt-right": "send:\u001bf",
+    "alt-[": "herdr-ade.navBack",
+    "alt-]": "herdr-ade.navForward"
   },
   "mod:herdr-ade": {
     "cmd-s": "herdr-ade.save",
@@ -66,6 +68,8 @@
     "cmd-/": "herdr-ade.toggleComment",
     "ctrl-/": "herdr-ade.toggleComment",
     "ctrl-shift-o": "herdr-ade.splitRight",
-    "cmd-shift-o": "herdr-ade.splitRight"
+    "cmd-shift-o": "herdr-ade.splitRight",
+    "ctrl-p": "herdr-ade.find",
+    "cmd-p": "herdr-ade.find"
   }
 }

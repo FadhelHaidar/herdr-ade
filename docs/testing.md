@@ -17,11 +17,11 @@ and an unbalanced brace in a JSON layout.
 | Suite | Coverage |
 |---|---|
 | `remoteFs.test.mjs` | Tests the save protocol against real files through the real POSIX shell: hash mismatch, missing file, Unicode, chunk limits, size cap, mode preservation |
-| `scm.test.mjs` | Tests staging, unstaging, index-only commit, index against worktree diffs, `--` and leading-dash guards, against real checkouts |
+| `scm.test.mjs` | Tests staging, unstaging, per-hunk stage/unstage/discard, Git stash push/list/apply/pop/drop, index-only commit, index against worktree diffs, `--` and leading-dash guards, against real checkouts |
 | `scmStatus.test.mjs` | Tests the `X`/`Y` parser: both sides kept, unmerged codes first, literal NUL paths untrimmed |
 | `graph.test.mjs` | Tests the graph's log parsing (`parseLog` records and their bodies, refs), `assignLanes`, and the local-only set behind the empty dots against real checkouts: merges, a lane cap, a windowed history, a remote-tracking ref, a detached HEAD |
 | `repoCache.test.mjs` | Tests one `git status` per checkout, one scan at a time, faster while an agent works, none while the window is away |
-| `search.test.mjs` | Tests `rg --vimgrep` and `git grep` output, grouping, and which tool answers when `rg` is absent or refuses |
+| `search.test.mjs` | Tests `rg --vimgrep` and `git grep` output, grouping, literal/case flags, `replaceInText`/`previewSegments`, safe `replaceInFiles` (dirty skip + conflict check), and fallback when `rg` is absent or refuses |
 | `checkouts.test.mjs` | Tests `ade-sidebar`'s ref-only checkout reads against real repositories: unborn, upstream, detached and linked worktrees, non-git folders |
 | `projectIcons.test.mjs` | Tests the repo-logo fallback against real checkouts: only a shallow raster logo wins; SVG, empty and vanished files are not drawn |
 | `panelHarness.mjs` + `filesPanel` / `scmPanel` / `searchPanel` / `drawerTabs` / `brand` | Tests the panel element trees, headless |
@@ -41,6 +41,7 @@ and an unbalanced brace in a JSON layout.
 | `i18n.test.mjs` | Tests that `en` and `zh` state the same things: no missing key, no duplicate, matching `{placeholders}` |
 | `platform.test.mjs` | Tests that a remote POSIX space keeps its own file operations on a Windows host. Windows creation quotes literal paths. |
 | `auditFixes.test.mjs` | Tests regression guards from the layout audit: scroll containers, runtime crash guards, host command dedup, editor ID uniqueness |
+| `dxFeatures.test.mjs` | Tests Finder `:line:col` & recents, Diff hunk chips & Viewed marks, SCM Stash UI, Search & Replace panel, File Duplicate, sidebar Agent Unread, and Back/Forward `NavHistory` / `Host` dispatch |
 | `test_sync.py` | Tests `sync.py` (and `sync.sh` wrapper) primary/dev app-home selection, key merge & migration, backups, stale-file pruning, `--check`, `--clean-legacy`, `--uninstall`, `--dev` isolation, and `--launch` checks |
 
 ## The Panel Harness
@@ -66,6 +67,7 @@ In the dev window (see [`index.md`](index.md)), on a temporary space over a temp
 4. In a Windows-local space: operate the three window controls. Make and rename a temporary file whose name has a space and an apostrophe.
 5. Open a changed image in both the editor and the diff.
 6. In a WSL terminal, `Ctrl+Click` an existing `./path/to/file:12:3` link and check that it jumps to the correct position, both when the file is closed and when its tab is already open.
+7. Test Finder `path:line:col` & empty-query recent files, Diff hunk Stage/Unstage/Discard + Viewed auto-reset, SCM Stash push/apply/pop/drop, Search & Replace (with live preview and one dirty tab skipped), Files Duplicate, sidebar Agent Unread toggle + auto-clear on `working`, and `Alt+[` / `Alt+]` navigation.
 
 ## Screenshots in the README
 

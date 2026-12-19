@@ -309,10 +309,40 @@ export function requestEditorJump({ space = null, path, on = null, line, column 
 // line/column. It needs no view context; a tab it creates claims itself when
 // its editor starts (see adoptEditorTab). Returns { tab, created, space }, with
 // `tab` null when Herdr has not listed the new tab yet.
+const RECENT_KEY = "herdr-ade.recentFiles";
+const RECENT_MAX = 20;
+const normSlash = (p) => String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+
+export function recentFiles(root, on = null) {
+  if (!root) return [];
+  const all = shared(RECENT_KEY);
+  const key = `${on ?? ""}\u0000${normSlash(root)}`;
+  const list = all && typeof all === "object" ? all[key] : null;
+  return Array.isArray(list) ? list : [];
+}
+
+export function recordRecentFile(root, on = null, path = null) {
+  if (!root || typeof path !== "string" || !path) return;
+  const r = normSlash(root), p = normSlash(path);
+  const rel = p.startsWith(r + "/") ? p.slice(r.length + 1) : null;
+  if (!rel) return;
+  const all = shared(RECENT_KEY);
+  const map = all && typeof all === "object" ? { ...all } : {};
+  const key = `${on ?? ""}\u0000${r}`;
+  const prev = Array.isArray(map[key]) ? map[key] : [];
+  if (prev[0] === rel) return;
+  map[key] = [rel, ...prev.filter((x) => x !== rel)].slice(0, RECENT_MAX);
+  // Keep at most 16 roots in shared state so it stays bounded.
+  const keys = Object.keys(map);
+  if (keys.length > 16) delete map[keys[0]];
+  setShared(RECENT_KEY, map);
+}
+
 export function openEditor({ space = null, path, on = null, root = null, line = null, column = null }) {
   if (typeof path !== "string" || !path) return null;
   const targetSpace = spaceFor(space, on);
   if (!targetSpace) return null;
+  if (root) recordRecentFile(root, on, path);
   const target = jumpPosition(line, column);
   const tab = findEditorTab(targetSpace, path, on);
   if (tab) {

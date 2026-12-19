@@ -53,6 +53,24 @@ export async function rename(from, to, on) {
   ok(await sh('[ ! -e "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2"', [from, to], on));
 }
 
+export function suggestCopyName(name, dir = false) {
+  const base = String(name ?? "").trim();
+  if (!base) return "copy";
+  if (dir) return `${base} copy`;
+  const dot = base.lastIndexOf(".");
+  if (dot > 0) return `${base.slice(0, dot)} copy${base.slice(dot)}`;
+  return `${base} copy`;
+}
+
+export async function duplicatePath(from, to, on) {
+  if (localWindows(on)) return powershell(`param($from, $to)
+    if (Test-Path -LiteralPath $to) { throw 'already exists' }
+    $parent = [IO.Path]::GetDirectoryName($to)
+    if ($parent) { [void] [IO.Directory]::CreateDirectory($parent) }
+    Copy-Item -LiteralPath $from -Destination $to -Recurse`, [from, to]);
+  ok(await sh('[ ! -e "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && cp -R -- "$1" "$2"', [from, to], on));
+}
+
 // Moves or copies a batch into one folder in a single call: the folder is "$1"
 // and every path follows as a positional argument, so no name is shell text.
 // A name already sitting in the folder is skipped, never overwritten.

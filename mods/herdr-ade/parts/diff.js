@@ -7,8 +7,8 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, 
 import { props, theme, settings, shared, setShared, openOverlay, closeOverlay, spaces, checking } from "herdr";
 import { t } from "../lib/i18n.js";
 import { git, here } from "../lib/git.js";
-import { fileDiff, commitFileDiff, unifiedRows, splitRows, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
-import { fileDiff as scmFileDiff, commitPicked } from "../lib/scm.js";
+import { fileDiff, commitFileDiff, unifiedRows, splitRows, buildHunkPatch, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
+import { fileDiff as scmFileDiff, commitPicked, stageHunk, unstageHunk, discardHunk } from "../lib/scm.js";
 import { openFile as openEditorFile, adoptDiffTab, diffTabs } from "../lib/editor.js";
 import { readChangesCached, invalidate, paused } from "../lib/repoCache.js";
 import { isImage, imageVersions, imageSize, fit } from "../lib/images.js";
@@ -27,6 +27,26 @@ export function setReviewList(root, list) {
   const all = { ...(shared("herdr-ade.review") ?? {}) };
   if (list.length) all[root] = list; else delete all[root];
   setShared("herdr-ade.review", all);
+}
+
+export function viewedKey(root, path) {
+  return `${root ?? ""}\0${path ?? ""}`;
+}
+export function viewedMap() {
+  const all = shared("herdr-ade.diffViewed");
+  return all && typeof all === "object" ? all : {};
+}
+export function isFileViewed(root, path, diffHash) {
+  if (!root || !path || !diffHash) return false;
+  return viewedMap()[viewedKey(root, path)] === diffHash;
+}
+export function setFileViewed(root, path, diffHash, viewed) {
+  if (!root || !path) return;
+  const next = { ...viewedMap() };
+  const key = viewedKey(root, path);
+  if (viewed && diffHash) next[key] = diffHash;
+  else delete next[key];
+  setShared("herdr-ade.diffViewed", next);
 }
 
 export class Diff {
@@ -49,6 +69,7 @@ export class Diff {
     this.view = localStorage.getItem("view") === "split" ? "split" : "unified";
     this.files = []; this.excluded = new Set(); this.commits = []; this.commit = null; this.commitFiles = [];
     this.file = null; this.rows = []; this.split = []; this.maxRowWidth = 400; this.note = null; this.images = null; this.sel = null;
+    this.patchHeader = []; this.rawHunks = []; this.diffHash = ""; this.activeHunk = 0; this.confirmHunk = null;
     this.ahead = { count: 0, upstream: null };
     this.hadSummary = false;
     this.summary = null;
@@ -269,6 +290,20 @@ export class Diff {
 
   showFile(f) {
     this.file = f; this.rows = []; this.split = []; this.maxRowWidth = 400; this.note = null; this.images = null; this.sel = null;
+    this.patchHeader = []; this.rawHunks = []; this.diffHash = ""; this.activeHunk = 0; this.confirmHunk = null;
+  }
+
+  canActOnHunks() {
+    return Boolean(
+      !this.commit &&
+      this.root &&
+      this.file &&
+      !this.file.fresh &&
+      this.patchHeader.length &&
+      this.rawHunks.length &&
+      this.patchHeader.some((l) => l.startsWith("--- ")) &&
+      this.patchHeader.some((l) => l.startsWith("+++ ")),
+    );
   }
 
   async openFile(f, cx) {
@@ -292,6 +327,14 @@ export class Diff {
           : await fileDiff(this.root, this.on, f, this.hasHead);
       if (this.file !== f || this.commit !== commit) return;
       this.images = images.before || images.after ? images : null;
+      this.patchHeader = d.patchHeader ?? [];
+      this.rawHunks = d.rawHunks ?? [];
+      this.diffHash = d.diffHash ?? "";
+      // Auto-reset stale Viewed marks if the file's diff changed since it was checked.
+      if (!commit && this.root && f.path && this.diffHash) {
+        const saved = viewedMap()[viewedKey(this.root, f.path)];
+        if (saved && saved !== this.diffHash) setFileViewed(this.root, f.path, this.diffHash, false);
+      }
       if (d.lines) {
         this.rows = unifiedRows(d.lines).map((r, idx) => ({ ...r, idx }));
         this.split = this.view === "split" ? splitRows(this.rows) : [];
@@ -373,11 +416,46 @@ export class Diff {
     this.act(cx, () => push(this.root, this.on, this.ahead.upstream), "pushFailed");
   }
 
-  // Line selection: click a line, shift-click to extend.
+  doHunk(action, hunkIndex, cx) {
+    if (this.busy || !this.root || !this.file || !this.canActOnHunks()) return;
+    const hunk = this.rawHunks[hunkIndex];
+    if (!hunk) return;
+    if (action === "discard" && this.confirmHunk !== hunkIndex) {
+      this.confirmHunk = hunkIndex;
+      cx.notify();
+      return;
+    }
+    this.confirmHunk = null;
+    const patch = buildHunkPatch(this.patchHeader, hunk.raw);
+    const currentFile = this.file;
+    this.act(cx, async () => {
+      if (action === "stage") await stageHunk(this.root, this.on, patch);
+      else if (action === "unstage") await unstageHunk(this.root, this.on, patch);
+      else await discardHunk(this.root, this.on, patch);
+      if (currentFile?.path) this.askedFile = currentFile.path;
+      this.showFile(null);
+    }, "hunkFailed");
+  }
+
+  toggleViewed(cx) {
+    if (this.commit || !this.root || !this.file?.path || !this.diffHash) return;
+    const next = !isFileViewed(this.root, this.file.path, this.diffHash);
+    setFileViewed(this.root, this.file.path, this.diffHash, next);
+    cx.notify();
+  }
+
+  // Line selection: click a line, shift-click to extend; click a `@@` row to pick that hunk.
   selectKey(key, cx) {
     const [kind, n] = key.split(":"), i = Number(n);
-    const row = kind === "u" ? this.rows[i] : (this.split[i]?.right ?? this.split[i]?.left);
-    if (row) this.select(row, cx);
+    const row = kind === "u" ? this.rows[i] : (this.split[i]?.hunk ?? this.split[i]?.right ?? this.split[i]?.left);
+    if (!row) return;
+    if (row.kind === "@" && row.hunkIndex !== undefined && this.canActOnHunks()) {
+      this.activeHunk = row.hunkIndex;
+      this.confirmHunk = null;
+      cx.notify();
+      return;
+    }
+    this.select(row, cx);
   }
 
   select(row, cx) {
@@ -415,8 +493,53 @@ export class Diff {
 
   // ---- drawing ----
 
+  hunkRow(r, th) {
+    const idx = r.kind === "@" ? r.hunkIndex : undefined;
+    const interactive = idx !== undefined && this.canActOnHunks() && Boolean(this.rawHunks[idx]);
+    if (!interactive) return div().w_full().px(space.md).h(ROW).flex_none().truncate().bg(th.raised).text_color(th.dim).child(r.text);
+    const selected = this.activeHunk === idx;
+    return h_flex().w_full().px(space.md).h(ROW).flex_none().gap(space.sm).items_center().cursor_pointer()
+      .bg(selected ? th.accent + "18" : th.raised)
+      .hover((s) => s.bg(selected ? th.accent + "24" : th.hover))
+      .child(div().flex_1().min_w(0).truncate().text_color(selected ? th.foreground : th.dim).child(r.text))
+      .child(div().flex_none().px(space.sm).rounded(radius.tiny)
+        .text_size(type.meta).text_color(selected ? th.accent : th.dim)
+        .child(t("hunkOf", { current: idx + 1, total: this.rawHunks.length })));
+  }
+
+  hunkActionBar(th) {
+    const total = this.rawHunks.length;
+    const idx = Math.max(0, Math.min(this.activeHunk, total - 1));
+    const hunk = this.rawHunks[idx];
+    if (!hunk) return null;
+    const arming = this.confirmHunk === idx;
+    const chip = (id, label, danger, click) => div().id(id).h(20).px(space.md).flex_none().flex().items_center().rounded(radius.tiny).cursor_pointer()
+      .border_1().border_color(danger && arming ? th.ansi1 : th.input)
+      .bg(danger && arming ? th.ansi1 + "18" : th.background)
+      .text_size(type.meta).text_color(danger ? th.ansi1 : th.foreground)
+      .hover((s) => s.bg(th.hover))
+      .on_click((_e, cx) => click(cx))
+      .child(label);
+    return h_flex().id(`diff-hunk-bar-${this.uid}`).h(28).flex_none().px(space.xl).gap(space.sm).items_center().border_b(1).border_color(th.border).bg(th.raised + "80")
+      .when(total > 1, (el) => el
+        .child(div().id(`hunk-prev-${this.uid}`).size(20).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer()
+          .text_color(th.dim).hover((s) => s.bg(th.hover).text_color(th.foreground))
+          .on_click((_e, cx) => { this.activeHunk = (idx + total - 1) % total; this.confirmHunk = null; cx.notify(); })
+          .child(icon("chevron-left", iconSize.inline)))
+        .child(div().id(`hunk-next-${this.uid}`).size(20).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer()
+          .text_color(th.dim).hover((s) => s.bg(th.hover).text_color(th.foreground))
+          .on_click((_e, cx) => { this.activeHunk = (idx + 1) % total; this.confirmHunk = null; cx.notify(); })
+          .child(icon("chevron-right", iconSize.inline))))
+      .child(div().flex_none().text_size(type.meta).font_semibold().text_color(th.accent).child(t("hunkOf", { current: idx + 1, total })))
+      .child(div().flex_1().min_w(0).truncate().text_size(type.meta).text_color(th.dim).child(hunk.header))
+      .when(this.staged === true, (el) => el.child(chip(`hunk-unstage-${this.uid}-${idx}`, t("unstageHunk"), false, (cx) => this.doHunk("unstage", idx, cx))))
+      .when(this.staged !== true, (el) => el
+        .child(chip(`hunk-stage-${this.uid}-${idx}`, t("stageHunk"), false, (cx) => this.doHunk("stage", idx, cx)))
+        .child(chip(`hunk-discard-${this.uid}-${idx}`, arming ? t("discardConfirm") : t("discardHunk"), true, (cx) => this.doHunk("discard", idx, cx))));
+  }
+
   lineRow(r, th, selected) {
-    if (r.kind === "@" || r.kind === "") return div().w_full().px(space.md).h(ROW).flex_none().truncate().bg(th.raised).text_color(th.dim).child(r.text);
+    if (r.kind === "@" || r.kind === "") return this.hunkRow(r, th);
     return h_flex().w_full().h(ROW).flex_none().gap(space.lg).cursor_pointer()
       .when(r.kind === "+", (e) => e.bg(th.ansi2 + "18")).when(r.kind === "-", (e) => e.bg(th.ansi1 + "18"))
       .when(selected, (e) => e.bg(th.selection))
@@ -453,7 +576,7 @@ export class Diff {
       .when(!this.note, (el) => el.child(div().flex_1().min_w(0).min_h(0).relative().font_family(font).text_size(type.body)
         .child(this.view === "split"
           ? v_virtual_list(splitId, this.split.length, ROW, (i) => `s:${i}`, (range) => this.split.slice(range.start, range.end).map((x) =>
-            x.hunk ? div().w_full().px(space.md).h(ROW).flex_none().truncate().bg(th.raised).text_color(th.dim).child(x.hunk.text)
+            x.hunk ? this.hunkRow(x.hunk, th)
               : h_flex().w_full().h(ROW).flex_none().child(this.splitCell(x.left, "left", th, inSel(x.left))).child(div().w(1).h_full().bg(th.border)).child(this.splitCell(x.right, "right", th, inSel(x.right))))).on_item_click((key, cx) => this.selectKey(key, cx)).absolute().inset_0()
           // Avoid overflow_x_scrollbar() wrapper which breaks absolute().inset_0() definite height for v_virtual_list,
           // and use overflow_scroll() + vertical wheel stop_propagation on the inner wrapper so GPUI doesn't map
@@ -480,6 +603,9 @@ export class Diff {
 
   fileRow(f, th, { selectable }) {
     const parts = f.path.split("/"), name = parts.pop(), active = this.file?.path === f.path, arming = this.confirm === f.path;
+    const viewed = !this.commit && Boolean(this.root) && (active && this.diffHash
+      ? isFileViewed(this.root, f.path, this.diffHash)
+      : Boolean(viewedMap()[viewedKey(this.root, f.path)]));
     return h_flex().id(`f-${this.uid}-${f.path}`).h(30).flex_none().mx(space.sm).px(space.md).gap(space.lg).items_center().rounded(radius.control).cursor_pointer()
       .bg(active ? th.selected : th.background).hover((s) => s.bg(th.hover))
       .on_click((_e, cx) => cx.spawn(async (cx) => { await this.openFile(f, cx); }))
@@ -490,8 +616,9 @@ export class Diff {
         if (this.hoverRow !== prevHover || this.confirm !== prevConfirm) cx.notify();
       })
       .when(selectable, (el) => el.child(checkbox(`inc-${this.uid}-${f.path}`, !this.excluded.has(f.path), th, (cx) => { if (this.excluded.has(f.path)) this.excluded.delete(f.path); else this.excluded.add(f.path); cx.notify(); })))
-      .child(div().flex_none().max_w(170).truncate().text_color(th.foreground).child(name))
+      .child(div().flex_none().max_w(170).truncate().text_color(viewed ? th.muted : th.foreground).child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(type.meta).text_color(th.dim).child(f.from ? `← ${f.from}` : parts.join("/")))
+      .when(viewed, (el) => el.child(icon("check", iconSize.inline).text_color(th.accent)))
       .child(div().flex_none().text_size(type.meta).text_color(th.ansi2).child(f.add ? `+${f.add}` : ""))
       .child(div().flex_none().text_size(type.meta).text_color(th.ansi1).child(f.del ? `-${f.del}` : ""))
       .when(selectable && (this.hoverRow === f.path || arming), (el) => el.child(div().id(`d-${this.uid}-${f.path}`).h(18).px(arming ? space.md : space.xs).flex().items_center().rounded(radius.tiny)
@@ -574,7 +701,7 @@ export class Diff {
       this.wakeTask ??= cx.timer.after(0, (nextCx) => this.wake(nextCx));
       return div().id(`diff-dialog-${this.uid}`).size_full().bg(th.background);
     }
-    shared("herdr-ade.locale"); shared("herdr-ade.review");
+    shared("herdr-ade.locale"); shared("herdr-ade.review"); shared("herdr-ade.diffViewed");
     const inTab = this.mode === "tab";
     const showList = !inTab || this.tab === "history";
     const queued = this.root ? reviewList(this.root).length : 0;
@@ -607,10 +734,25 @@ export class Diff {
             .child(badge(f.status, th)).child(div().flex_1().min_w(0).truncate().text_size(type.body).child(f.from ? `${f.from} → ${f.path}` : f.path))
             .when(this.staged !== null && !this.commit, (el) => el.child(div().px(space.md).py(space.xs).rounded(radius.tiny).bg(th.raised).text_size(type.meta).text_color(th.dim).child(this.staged ? t("stagedChanges") : t("unstagedChanges"))))
             .child(div().text_size(type.meta).text_color(th.ansi2).child(`+${f.add}`)).child(div().text_size(type.meta).text_color(th.ansi1).child(`-${f.del}`))
+            .when(Boolean(!this.commit && this.root && this.diffHash), (el) => {
+              const viewed = isFileViewed(this.root, f.path, this.diffHash);
+              return el.child(h_flex().id(`diff-viewed-${this.uid}`).h(22).px(space.md).gap(space.xs).items_center().rounded(radius.tiny).cursor_pointer()
+                .border_1().border_color(viewed ? th.accent : th.border)
+                .bg(viewed ? th.accent + "18" : th.raised)
+                .text_size(type.meta).text_color(viewed ? th.accent : th.muted)
+                .hover((s) => s.bg(th.hover))
+                .on_click((_e, cx) => this.toggleViewed(cx))
+                .when(viewed, (e) => e.child(icon("check", iconSize.inline)))
+                .child(t("viewed")));
+            })
             .when(Boolean(this.root && f.status !== "D"), (el) => el.child(div().id("diff-open-file").size(24).flex().items_center().justify_center().rounded(radius.tiny).cursor_pointer()
               .text_color(th.dim).hover((s) => s.bg(th.hover).text_color(th.foreground)).tooltip(t("open"))
               .on_click((_e, cx) => openEditorFile(cx, { space: this.space, path: `${this.root}/${f.path}`, on: this.on, root: this.root }))
               .child(icon("file", iconSize.inline))))))
+          .when(this.canActOnHunks(), (el) => {
+            const bar = this.hunkActionBar(th);
+            return bar ? el.child(bar) : el;
+          })
           .child(this.diffBody(th))))
       .when(Boolean(this.error), (el) => el.child(div().px(space.xl).py(space.lg).border_t(1).border_color(th.border).text_size(type.body).text_color(th.ansi1).child(this.error)));
   }

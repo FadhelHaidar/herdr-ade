@@ -9,7 +9,9 @@
 // an option.
 import { exec, readTextFile, hc } from "herdr";
 import { READ } from "./git.js";
-import { countLines, hunks } from "./changes.js";
+import { countLines, hashDiff, hunks } from "./changes.js";
+import { base64Text, payloadChunks } from "./remoteFs.js";
+import { localWindows, powershell } from "./powershell.js";
 
 const run = (root, on, args, timeout) =>
   exec("git", [...READ, ...args], { cwd: root, on, ...(timeout ? { timeout } : {}) });
@@ -90,7 +92,10 @@ export async function fileDiff(root, on, file, { staged = false } = {}) {
     const text = await readTextFile(`${root}/${file.path}`, { on }).catch(() => null);
     if (text === null) return { note: "unreadable" };
     if (text.includes("\0")) return { note: "binary" };
-    return { lines: [`@@ -0,0 +1,${countLines(text)} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 3000).map((l) => `+${l}`)] };
+    return {
+      lines: [`@@ -0,0 +1,${countLines(text)} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 3000).map((l) => `+${l}`)],
+      diffHash: hashDiff(text),
+    };
   }
   const paths = file.from ? [file.from, file.path] : [file.path];
   const r = await run(root, on, ["diff", ...(staged ? ["--cached"] : []), "--find-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--", ...paths]);
@@ -109,6 +114,58 @@ export async function discardWorktree(root, on, file) {
     ? ["clean", "-f", "-q", "--", ...paths]
     : ["restore", "--worktree", "--", ...paths]));
 }
+
+const APPLY_HUNK_SH = [
+  "mode=$1; shift",
+  'if printf QQ== | base64 -d >/dev/null 2>&1; then dec="base64 -d"',
+  'elif printf QQ== | base64 -D >/dev/null 2>&1; then dec="base64 -D"',
+  'else echo "no base64 decoder on this machine" >&2; exit 4',
+  "fi",
+  'case "$mode" in',
+  '  stage) printf "%s" "$@" | $dec | git apply --unidiff-zero --whitespace=nowarn --cached - ;;',
+  '  unstage) printf "%s" "$@" | $dec | git apply --unidiff-zero --whitespace=nowarn --cached --reverse - ;;',
+  '  discard) printf "%s" "$@" | $dec | git apply --unidiff-zero --whitespace=nowarn --reverse - ;;',
+  '  *) echo "invalid hunk mode" >&2; exit 2 ;;',
+  "esac",
+].join("\n");
+
+const APPLY_HUNK_PS = [
+  "param($mode, $b64)",
+  "$tmp = [IO.Path]::GetTempFileName()",
+  "try {",
+  "  [IO.File]::WriteAllBytes($tmp, [Convert]::FromBase64String($b64))",
+  "  $ga = @('apply', '--unidiff-zero', '--whitespace=nowarn')",
+  "  if ($mode -eq 'stage') { $ga += '--cached' }",
+  "  elseif ($mode -eq 'unstage') { $ga += @('--cached', '--reverse') }",
+  "  elseif ($mode -eq 'discard') { $ga += '--reverse' }",
+  "  else { throw 'invalid hunk mode' }",
+  "  $ga += $tmp",
+  "  & git @ga",
+  "  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+  "} finally {",
+  "  Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue",
+  "}",
+].join("; ");
+
+export async function applyHunk(root, on, patchText, { cached = false, reverse = false } = {}) {
+  const patch = String(patchText ?? "");
+  if (!patch.trim()) throw new Error("empty hunk patch");
+  const mode = cached && reverse ? "unstage" : cached ? "stage" : reverse ? "discard" : null;
+  if (!mode) throw new Error("invalid hunk mode");
+  if (localWindows(on)) {
+    const b64 = base64Text(patch);
+    if (b64.length > 24_000) throw new Error("hunk patch is too large for Windows command line");
+    await powershell(APPLY_HUNK_PS, [mode, b64], { cwd: root });
+    return;
+  }
+  const chunks = payloadChunks(patch);
+  if (!chunks.length) throw new Error("empty hunk patch");
+  ok(await exec("sh", ["-c", APPLY_HUNK_SH, "herdr-ade", mode, ...chunks], { cwd: root, on }));
+}
+
+export const stageHunk = (root, on, patchText) => applyHunk(root, on, patchText, { cached: true });
+export const unstageHunk = (root, on, patchText) => applyHunk(root, on, patchText, { cached: true, reverse: true });
+export const discardHunk = (root, on, patchText) => applyHunk(root, on, patchText, { reverse: true });
 
 /** How far the branch is from its upstream; all zeroes when it has none. */
 export async function aheadBehind(root, on) {
@@ -149,6 +206,41 @@ export async function deleteBranch(root, on, name) {
   const branch = String(name ?? "").trim();
   if (!branch || branch.startsWith("-")) throw new Error("a branch needs a valid name");
   ok(await run(root, on, ["branch", "-d", "--", branch]));
+}
+
+const STASH_REF = /^stash@\{\d+\}$/;
+const validStashRef = (ref) => {
+  const s = String(ref ?? "").trim();
+  if (!STASH_REF.test(s)) throw new Error("invalid stash reference");
+  return s;
+};
+
+/** Lists stashes newest-first: `[{ ref, message, when }]`. */
+export async function listStashes(root, on) {
+  const r = await run(root, on, ["stash", "list", "--format=%gd%x1f%gs%x1f%cr"]);
+  if (r.code !== 0) return [];
+  return r.stdout.split("\n").filter(Boolean).map((line) => {
+    const [ref = "", message = "", when = ""] = line.split("\x1f");
+    return { ref, message, when };
+  }).filter((s) => STASH_REF.test(s.ref));
+}
+
+/** Stashes tracked and untracked working-tree changes (`git stash push -u`). */
+export async function stashPush(root, on, message = "") {
+  const msg = String(message ?? "").trim();
+  ok(await run(root, on, ["stash", "push", "--include-untracked", ...(msg ? [`--message=${msg}`] : [])]));
+}
+
+export async function stashApply(root, on, ref) {
+  ok(await run(root, on, ["stash", "apply", validStashRef(ref)]));
+}
+
+export async function stashPop(root, on, ref) {
+  ok(await run(root, on, ["stash", "pop", validStashRef(ref)]));
+}
+
+export async function stashDrop(root, on, ref) {
+  ok(await run(root, on, ["stash", "drop", validStashRef(ref)]));
 }
 
 /**

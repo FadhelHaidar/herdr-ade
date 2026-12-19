@@ -12,6 +12,7 @@ import { test } from "node:test";
 const mock = "data:text/javascript," + encodeURIComponent(`
   export const exec = (...args) => globalThis.adeCacheHost.exec(...args);
   export const readTextFile = (...args) => globalThis.adeCacheHost.readTextFile(...args);
+  export const writeTextFile = (...args) => globalThis.adeCacheHost.writeTextFile?.(...args);
   export const hc = (...args) => globalThis.adeCacheHost.hc(...args);
   export const agents = () => globalThis.adeCacheHost.agents();
   export const window = () => globalThis.adeCacheHost.window();

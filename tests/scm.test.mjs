@@ -14,6 +14,8 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const exec = (...args) => globalThis.adeScmHost.exec(...args);
   export const hc = (...args) => globalThis.adeScmHost.hc(...args);
   export const readTextFile = (...args) => globalThis.adeScmHost.readTextFile(...args);
+  export const writeTextFile = (...args) => globalThis.adeScmHost.writeTextFile?.(...args);
+  export const window = () => globalThis.adeScmHost.window?.() ?? { platform: "linux" };
   export const spaces = () => [];
   export const panes = () => [];
   export const focused = () => null;
@@ -21,8 +23,10 @@ const mock = "data:text/javascript," + encodeURIComponent(`
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
 const {
   stage, stageAll, unstage, unstageAll, commitStaged, commitPicked, fileDiff, discardWorktree,
+  stageHunk, unstageHunk, discardHunk, listStashes, stashPush, stashApply, stashPop, stashDrop,
   aheadBehind, fetch, pull, push, createBranch, deleteBranch, sendToAgent,
 } = await import("../mods/herdr-ade/lib/scm.js");
+const { parseRawPatch, buildHunkPatch, hashDiff, unifiedRows } = await import("../mods/herdr-ade/lib/changes.js");
 hook.deregister();
 
 const run = (cmd, args, { cwd, timeout } = {}) => new Promise((resolve, reject) => {
@@ -412,4 +416,111 @@ test("review notes go to the agent's own terminal", async () => {
   useHost({ hc: async () => ({ code: 1, stdout: "", stderr: "no such terminal" }) });
   await assert.rejects(sendToAgent("wsl/t7", "x"), /no such terminal/);
   await assert.rejects(sendToAgent("", "x"), /no agent/);
+});
+
+test("hunk actions stage, unstage, and discard individual hunks in a real repository", posix, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ade-hunk-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => run("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd: root });
+  const ok = async (...args) => { const r = await git(...args); assert.equal(r.code, 0, r.stderr || r.stdout); return r; };
+  await ok("init", "-q", "-b", "main");
+  await ok("config", "user.name", "Fixture");
+  await ok("config", "user.email", "test@example.invalid");
+  const baseLines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
+  await writeFile(join(root, "notes.txt"), `${baseLines.join("\n")}\n`);
+  await ok("add", "-A");
+  await ok("commit", "-qm", "init");
+
+  const edited = [...baseLines];
+  edited[1] = "line 2 edited";
+  edited[18] = "line 19 edited";
+  await writeFile(join(root, "notes.txt"), `${edited.join("\n")}\n`);
+
+  useHost();
+  const d1 = await fileDiff(root, null, { path: "notes.txt", status: "M" }, { staged: false });
+  assert.equal(d1.rawHunks.length, 2);
+  assert.ok(d1.patchHeader.some((l) => l.startsWith("--- a/notes.txt")));
+  assert.ok(d1.diffHash);
+  const rows = unifiedRows(d1.lines).filter((r) => r.kind === "@");
+  assert.deepEqual(rows.map((r) => r.hunkIndex), [0, 1]);
+
+  await stageHunk(root, null, buildHunkPatch(d1.patchHeader, d1.rawHunks[0].raw));
+  const stagedAfter = await fileDiff(root, null, { path: "notes.txt", status: "M" }, { staged: true });
+  const unstagedAfter = await fileDiff(root, null, { path: "notes.txt", status: "M" }, { staged: false });
+  assert.equal(stagedAfter.rawHunks.length, 1);
+  assert.equal(unstagedAfter.rawHunks.length, 1);
+  assert.notEqual(d1.diffHash, unstagedAfter.diffHash);
+
+  await unstageHunk(root, null, buildHunkPatch(stagedAfter.patchHeader, stagedAfter.rawHunks[0].raw));
+  const stagedEmpty = await fileDiff(root, null, { path: "notes.txt", status: "M" }, { staged: true });
+  assert.equal(stagedEmpty.note, "empty");
+
+  const d2 = await fileDiff(root, null, { path: "notes.txt", status: "M" }, { staged: false });
+  assert.equal(d2.rawHunks.length, 2);
+  await discardHunk(root, null, buildHunkPatch(d2.patchHeader, d2.rawHunks[1].raw));
+  const finalContent = await readFile(join(root, "notes.txt"), "utf8");
+  assert.ok(finalContent.includes("line 2 edited"));
+  assert.ok(finalContent.includes("line 19\n"));
+  assert.ok(!finalContent.includes("line 19 edited"));
+});
+
+test("parseRawPatch and hashDiff handle empty input and Windows applyHunk invokes PowerShell temp file", async () => {
+  assert.deepEqual(parseRawPatch(""), { headerLines: [], hunks: [] });
+  assert.equal(hashDiff(""), "");
+  assert.notEqual(hashDiff("a"), hashDiff("b"));
+
+  const recorded = [];
+  globalThis.adeScmHost = {
+    window: () => ({ platform: "windows" }),
+    exec: async (cmd, args, opts) => { recorded.push([cmd, args, opts]); return { code: 0, stdout: "", stderr: "" }; },
+    hc: async () => ({ code: 0, stdout: "", stderr: "" }),
+    readTextFile: async () => null,
+  };
+  await stageHunk("C:/repo", null, "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n");
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0][0], "powershell.exe");
+  assert.ok(recorded[0][1].join(" ").includes("GetTempFileName"));
+  assert.ok(recorded[0][1].join(" ").includes("LASTEXITCODE"));
+});
+
+test("stash push (with untracked), list, apply, pop, drop, and invalid ref validation", posix, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ade-stash-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => run("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd: root });
+  const ok = async (...args) => { const r = await git(...args); assert.equal(r.code, 0, r.stderr || r.stdout); return r; };
+  await ok("init", "-q", "-b", "main");
+  await ok("config", "user.name", "Fixture");
+  await ok("config", "user.email", "test@example.invalid");
+  await writeFile(join(root, "a.txt"), "one\n");
+  await ok("add", "-A");
+  await ok("commit", "-qm", "init");
+
+  useHost();
+  assert.deepEqual(await listStashes(root, null), []);
+
+  await writeFile(join(root, "a.txt"), "two\n");
+  await writeFile(join(root, "new.txt"), "untracked\n");
+  await stashPush(root, null, "-wip-test");
+  assert.equal(await readFile(join(root, "a.txt"), "utf8"), "one\n");
+  assert.equal(await readFile(join(root, "new.txt"), "utf8").catch(() => null), null);
+
+  const listed = await listStashes(root, null);
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].ref, "stash@{0}");
+  assert.ok(listed[0].message.includes("-wip-test"));
+
+  await stashApply(root, null, "stash@{0}");
+  assert.equal(await readFile(join(root, "a.txt"), "utf8"), "two\n");
+  assert.equal((await listStashes(root, null)).length, 1);
+
+  await stashDrop(root, null, "stash@{0}");
+  assert.deepEqual(await listStashes(root, null), []);
+
+  await stashPush(root, null, "second");
+  await stashPop(root, null, "stash@{0}");
+  assert.equal(await readFile(join(root, "a.txt"), "utf8"), "two\n");
+  assert.deepEqual(await listStashes(root, null), []);
+
+  await assert.rejects(() => stashDrop(root, null, "--all"), /invalid stash/);
+  await assert.rejects(() => stashApply(root, null, "stash@{0};id"), /invalid stash/);
 });

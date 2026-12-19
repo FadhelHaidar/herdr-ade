@@ -173,13 +173,58 @@ export async function readChanges(root, on, limit = 1000, knownStatus = null) {
   return { files, hasHead, limited };
 }
 
+export function hashDiff(text) {
+  const s = String(text ?? "");
+  if (!s) return "";
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${s.length.toString(16)}-${(h >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function parseRawPatch(diffText) {
+  const raw = String(diffText ?? "");
+  if (!raw) return { headerLines: [], hunks: [] };
+  const body = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
+  const lines = body.split("\n");
+  const first = lines.findIndex((l) => /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(l));
+  if (first < 0) return { headerLines: [], hunks: [] };
+  const headerLines = lines.slice(0, first);
+  const parsed = [];
+  let cur = null;
+  for (let i = first; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(line)) {
+      if (cur) parsed.push({ index: parsed.length, header: cur[0], raw: `${cur.join("\n")}\n` });
+      cur = [line];
+    } else if (cur) {
+      cur.push(line);
+    }
+  }
+  if (cur) parsed.push({ index: parsed.length, header: cur[0], raw: `${cur.join("\n")}\n` });
+  return { headerLines, hunks: parsed };
+}
+
+export function buildHunkPatch(headerLines, hunkRaw) {
+  if (!Array.isArray(headerLines) || !headerLines.length || !hunkRaw) {
+    throw new Error("missing patch header or hunk");
+  }
+  const body = hunkRaw.endsWith("\n") ? hunkRaw : `${hunkRaw}\n`;
+  return `${headerLines.join("\n")}\n${body}`;
+}
+
 // A changed file's unified diff lines (from the first hunk), or a note.
 export async function fileDiff(root, on, file, hasHead) {
   if (file.fresh || (!hasHead && file.status === "A")) {
     const text = await readTextFile(`${root}/${file.path}`, { on }).catch(() => null);
     if (text === null) return { note: "unreadable" };
     if (text.includes("\0")) return { note: "binary" };
-    return { lines: [`@@ -0,0 +1,${countLines(text)} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 3000).map((l) => `+${l}`)] };
+    return {
+      lines: [`@@ -0,0 +1,${countLines(text)} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 3000).map((l) => `+${l}`)],
+      diffHash: hashDiff(text),
+    };
   }
   const paths = file.from ? [file.from, file.path] : [file.path];
   const r = await exec("git", [...READ, "diff", ...(hasHead ? ["HEAD"] : []), "--find-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--", ...paths], { cwd: root, on });
@@ -196,17 +241,24 @@ export async function commitFileDiff(root, on, hash, file) {
 }
 
 export function hunks(text, binary) {
+  const diffHash = hashDiff(text);
   const all = text.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
-  if (first < 0) return { note: binary || /^Binary files /m.test(text) ? "binary" : "empty" };
-  return { lines: all.slice(first, first + 3000).map((l) => (l.length > 4000 ? l.slice(0, 4000) + "…" : l)) };
+  if (first < 0) return { note: binary || /^Binary files /m.test(text) ? "binary" : "empty", diffHash };
+  const parsed = parseRawPatch(text);
+  return {
+    lines: all.slice(first, first + 3000).map((l) => (l.length > 4000 ? l.slice(0, 4000) + "…" : l)),
+    patchHeader: parsed.headerLines,
+    rawHunks: parsed.hunks,
+    diffHash,
+  };
 }
 
-// Unified rows: { kind: "@" | "+" | "-" | " ", old?, new?, text }.
+// Unified rows: { kind: "@" | "+" | "-" | " ", old?, new?, text, hunkIndex? }.
 export function unifiedRows(lines) {
-  let o = 0, n = 0;
+  let o = 0, n = 0, hunkIndex = 0;
   return lines.map((line) => {
     const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
-    if (m) { o = +m[1]; n = +m[2]; return { kind: "@", text: line }; }
+    if (m) { o = +m[1]; n = +m[2]; return { kind: "@", text: line, hunkIndex: hunkIndex++ }; }
     const kind = line[0], text = untab(line.slice(1)) || " ";
     if (kind === "-") return { kind, old: o++, text };
     if (kind === "+") return { kind, new: n++, text };

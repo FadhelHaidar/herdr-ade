@@ -6,10 +6,18 @@ import { registerHooks } from "node:module";
 
 const kit = `
 const node = (tag) => ({ tag, id: null, bg: null, onClick: null, calls: [], children: [] });
+const FORBIDDEN_IN_VLIST = new Set([
+  "on_click", "on_hover", "on_mouse_down", "on_mouse_up", "on_mouse_move",
+  "on_key_down", "on_key_up", "on_scroll_wheel", "on_focus", "on_blur",
+  "on_drop", "on_drag_move", "on_size_change", "on_window_mouse_move", "on_window_mouse_up",
+]);
 const proxy = (n) => new Proxy({}, {
   get(_target, prop) {
     if (prop === "then") return undefined;
     if (prop === "__node") return n;
+    if (globalThis.__adeInVirtualList > 0 && FORBIDDEN_IN_VLIST.has(String(prop))) {
+      throw new Error(String(prop) + " is not allowed inside v_virtual_list item renderer");
+    }
     if (prop === "when") return (cond, fn) => { if (cond) fn(proxy(n)); return proxy(n); };
     if (prop === "child") return (child) => { n.children.push(child); return proxy(n); };
     if (prop === "children") return (list) => { n.children.push(...list); return proxy(n); };
@@ -76,8 +84,13 @@ export const v_virtual_list = (id, itemCount, _sizes, getKey, render) => {
   el.__node.itemCount = itemCount;
   el.__node.getKey = getKey;
   if (typeof render === "function" && itemCount > 0) {
-    const items = render({ start: 0, end: itemCount }, { notify() { throw new Error("cx.notify() is not allowed inside v_virtual_list"); } }) ?? [];
-    for (const item of items) el.__node.children.push(item);
+    globalThis.__adeInVirtualList = (globalThis.__adeInVirtualList ?? 0) + 1;
+    try {
+      const items = render({ start: 0, end: itemCount }, { notify() { throw new Error("cx.notify() is not allowed inside v_virtual_list"); } }) ?? [];
+      for (const item of items) el.__node.children.push(item);
+    } finally {
+      globalThis.__adeInVirtualList--;
+    }
   }
   return el;
 };

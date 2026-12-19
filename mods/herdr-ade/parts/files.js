@@ -650,7 +650,7 @@ export class Files {
 
   menu(entry, path) {
     const activeSpace = spaces().find((s) => s.active)?.id;
-    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: entry.dir ? 300 : 330, props: { part: "fileMenu", path: `${this.root}/${path}`, dir: entry.dir, root: this.root, on: this.on, space: activeSpace, selected: [...this.selected] } });
+    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: entry.dir ? 328 : 358, props: { part: "fileMenu", path: `${this.root}/${path}`, dir: entry.dir, root: this.root, on: this.on, space: activeSpace, selected: [...this.selected] } });
   }
 
   // Right-click on the empty space below the tree: new file or folder in the root.

@@ -3,10 +3,11 @@
 // Editor, Diff, Review, Finder, FileMenu, DrawerTabs, and the 0px Host) live
 // here and the layout picks a part with `props.part`.
 import { View, div } from "gpui-kit";
-import { props, nextCommand, run, setShared, checking, openOverlay, window, layout, spaces } from "herdr";
+import { props, nextCommand, run, setShared, shared, checking, openOverlay, window, layout, spaces, panes, focused } from "herdr";
 import { resolveLocale } from "./lib/i18n.js";
 import { here } from "./lib/git.js";
-import { openDiffTab, pruneEditors } from "./lib/editor.js";
+import { openDiffTab, openFile, pruneEditors, editorTabs, diffTabs, fileKey } from "./lib/editor.js";
+import { NavHistory, navEntryKey } from "./lib/navHistory.js";
 import { pruneImageCache } from "./lib/images.js";
 import { find } from "./lib/ui.js";
 import { Diff } from "./parts/diff.js";
@@ -25,9 +26,13 @@ import { Brand } from "./parts/brand.js";
 // Diff, Search), locale detection, and tab pruning keep working even
 // when the right panel is hidden.
 class Host {
-  static COMMANDS = ["newTerminal", "focusSidebar", "find", "diff", "search"];
+  static COMMANDS = ["newTerminal", "focusSidebar", "find", "diff", "search", "navBack", "navForward"];
 
   init(_p, cx) {
+    this.nav = new NavHistory();
+    this.suppressFromKey = null;
+    this.suppressTarget = null;
+    this.suppressUntil = 0;
     if (cx.spawn && !checking()) {
       cx.spawn(async () => { await resolveLocale(); });
       cx.spawn(async () => { await pruneImageCache(); });
@@ -48,7 +53,132 @@ class Host {
     this.pruneTimer = null;
   }
 
-  command(name) {
+  currentLocation() {
+    const allSpaces = spaces();
+    const allPanes = panes();
+    const focus = focused();
+    // Prefer the space/tab marked active: `focused()` can lag on mod tabs
+    // (editor/diff) or keep pointing at the last focused terminal pane.
+    const sp = allSpaces.find((s) => s.active)
+      ?? (focus?.space ? allSpaces.find((s) => s.id === focus.space) : null)
+      ?? null;
+    const tab = (sp?.tabs ?? []).find((t) => t.active)
+      ?? (focus?.tab ? (sp?.tabs ?? []).find((t) => t.id === focus.tab) : null)
+      ?? null;
+    // Only attach a pane id when it actually belongs to this tab AND the tab
+    // has multiple split panes; otherwise `tab.select` is the exact target and
+    // a stale cross-tab pane id can never bounce focus back to another tab.
+    let pane = null;
+    if (tab && focus?.pane) {
+      const tabPanes = allPanes.filter((p) => p.tab === tab.id);
+      if (tabPanes.length > 1 && tabPanes.some((p) => p.pane === focus.pane)) {
+        pane = focus.pane;
+      }
+    } else if (!tab && focus?.pane) {
+      pane = focus.pane;
+    }
+    if (!tab && !pane) return null;
+    const ed = tab ? editorTabs()[tab.id] : null;
+    if (ed?.path) {
+      const jump = shared("herdr-ade.editorJump")?.[fileKey(ed.path, ed.on ?? null)];
+      return {
+        kind: "editor",
+        space: sp?.id ?? ed.space ?? null,
+        tab: tab.id,
+        pane,
+        path: ed.path,
+        root: ed.root ?? sp?.folder ?? null,
+        on: ed.on ?? sp?.on ?? null,
+        line: jump?.line ?? null,
+        column: jump?.column ?? null,
+      };
+    }
+    const df = tab ? diffTabs()[tab.id] : null;
+    if (df) {
+      return {
+        kind: "diff",
+        space: sp?.id ?? df.space ?? null,
+        tab: tab.id,
+        pane,
+        root: df.root ?? sp?.folder ?? null,
+        on: df.on ?? sp?.on ?? null,
+      };
+    }
+    return { kind: "tab", space: sp?.id ?? null, tab: tab?.id ?? null, pane };
+  }
+
+  recordCurrent() {
+    const entry = this.currentLocation();
+    if (!entry) return;
+    if (this.suppressTarget && Date.now() < this.suppressUntil) {
+      const entryKey = navEntryKey(entry);
+      const sameTarget = entryKey === navEntryKey(this.suppressTarget)
+        || Boolean(this.suppressTarget.tab && entry.tab === this.suppressTarget.tab && !this.suppressTarget.pane)
+        || Boolean(this.suppressTarget.path && entry.path === this.suppressTarget.path);
+      if (sameTarget) {
+        if (this.suppressTarget.path && entry.tab) this.suppressTarget.tab = entry.tab;
+        if (entry.path && !this.suppressTarget.path) this.suppressTarget.path = entry.path;
+        this.suppressTarget = null;
+        this.suppressFromKey = null;
+        this.suppressUntil = 0;
+        return;
+      }
+      // Still on the previous tab waiting for `tab.select` to land: ignore.
+      if (entryKey === this.suppressFromKey) return;
+      // Landed on a brand new user-selected location: stop suppressing and record it.
+    }
+    this.suppressTarget = null;
+    this.suppressFromKey = null;
+    this.suppressUntil = 0;
+    this.nav.push(entry);
+  }
+
+  navigate(dir, cx) {
+    const suppressing = Boolean(this.suppressTarget && Date.now() < this.suppressUntil);
+    if (!suppressing) this.recordCurrent();
+    const allSpaces = spaces();
+    const allPanes = panes();
+    const liveSpaces = new Set(allSpaces.map((s) => s.id));
+    const liveTabs = new Set(allSpaces.flatMap((s) => (s.tabs ?? []).map((t) => t.id)));
+    const paneTab = new Map(allPanes.map((p) => [p.pane, p.tab]));
+    const isLive = (entry) => Boolean(
+      (entry.tab && liveTabs.has(entry.tab) && (!entry.pane || paneTab.get(entry.pane) === entry.tab))
+      || (!entry.tab && entry.pane && paneTab.has(entry.pane)),
+    );
+    const fromKey = navEntryKey(this.nav.current());
+    const target = this.nav.step(dir, isLive, fromKey);
+    if (!target) return false;
+    this.suppressFromKey = fromKey;
+    this.suppressTarget = target;
+    this.suppressUntil = Date.now() + 600;
+    const activeSpace = allSpaces.find((s) => s.active)?.id ?? null;
+    if (target.space && liveSpaces.has(target.space) && target.space !== activeSpace) {
+      run("space.select", { id: target.space });
+    }
+    if (target.tab && liveTabs.has(target.tab)) {
+      run("tab.select", { id: target.tab });
+      if (target.pane && paneTab.get(target.pane) === target.tab) run("pane.focus", { pane: target.pane });
+      return true;
+    }
+    if (target.pane && paneTab.has(target.pane)) {
+      run("pane.focus", { pane: target.pane });
+      return true;
+    }
+    if (target.path) {
+      openFile(cx, {
+        space: target.space && liveSpaces.has(target.space) ? target.space : activeSpace,
+        path: target.path,
+        on: target.on,
+        root: target.root,
+        line: target.line,
+        column: target.column,
+      });
+      return true;
+    }
+    return false;
+  }
+
+  command(name, cx) {
     if (name === "newTerminal") {
       const { space, cwd } = here();
       run("tab.new", { ...(space?.id ? { space: space.id } : {}), ...(cwd ? { folder: cwd } : {}) });
@@ -56,7 +186,7 @@ class Host {
       run("layout.show", { id: "sidebar" });
     } else if (name === "find") {
       const { space, cwd, on } = here();
-      if (cwd) openOverlay({ mod: "herdr-ade", kind: "dialog", width: 640, height: 0.6, props: { part: "finder", space: space?.id, cwd, on } });
+      if (cwd) openOverlay({ mod: "herdr-ade", kind: "dialog", width: 920, height: 0.65, props: { part: "finder", space: space?.id, cwd, on } });
     } else if (name === "diff") {
       const { space, cwd, on } = here();
       if (!openDiffTab({ space: space?.id, root: cwd, on })) {
@@ -68,10 +198,15 @@ class Host {
         run("layout.select", { stack: "panel-body", child: "search" });
       }
       setShared("herdr-ade.command", { name: "search", nonce: `${Date.now()}:${++commandSeq}` });
+    } else if (name === "navBack") {
+      this.navigate(-1, cx);
+    } else if (name === "navForward") {
+      this.navigate(1, cx);
     }
   }
 
   render() {
+    this.recordCurrent();
     return div();
   }
 }

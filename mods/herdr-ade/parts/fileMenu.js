@@ -6,7 +6,7 @@ import { props, theme, setShared, closeOverlay, openOverlay, window, notify, pic
 import { t } from "../lib/i18n.js";
 import { reveal } from "../lib/os.js";
 import { openFile, requestEditor, baseName } from "../lib/editor.js";
-import { createFile, createFolder, rename, removeMany, removeManyPermanently, copyInto, moveInto, openDefault, parentOf } from "../lib/fileops.js";
+import { createFile, createFolder, rename, duplicatePath, suggestCopyName, removeMany, removeManyPermanently, copyInto, moveInto, openDefault, parentOf } from "../lib/fileops.js";
 import { icon, button } from "../lib/ui.js";
 import { iconSize, radius, space, type } from "../lib/tokens.js";
 
@@ -43,6 +43,7 @@ export class FileMenu {
       ["plus", t("newFile"), dialog("filePrompt", { mode: "file", folder })],
       ["folder", t("newFolder"), dialog("filePrompt", { mode: "folder", folder })],
       ["square-pen", t("rename"), dialog("filePrompt", { mode: "rename", path })],
+      ["copy", t("duplicate"), dialog("filePrompt", { mode: "duplicate", path, dir })],
       ["copy", t("copyRelativePath"), (cx) => cx.write_to_clipboard(rel)],
       ["copy", t("copyAbsolutePath"), (cx) => cx.write_to_clipboard(path)],
       ["undo", t("refresh"), () => refresh()],
@@ -92,13 +93,17 @@ export class FileMenu {
   }
 }
 
-// New file, new folder or rename: one name field.
+// New file, new folder, rename, or duplicate: one name field.
 export class FilePrompt {
   init(p, cx) {
     this.p = p;
-    const current = p.mode === "rename" ? p.path.split("/").pop() : "";
+    const base = p.path ? p.path.split(/[\\/]/).pop() : "";
+    const current = p.mode === "rename" ? base : p.mode === "duplicate" ? suggestCopyName(base, Boolean(p.dir)) : "";
     this.input = InputState.new({ value: current, placeholder: t(p.mode === "folder" ? "folderNamePlaceholder" : "fileNamePlaceholder") });
-    if (current) this.input.set_selected_range({ start: 0, end: current.includes(".") ? current.lastIndexOf(".") : current.length });
+    if (current) {
+      const dot = p.dir ? -1 : current.lastIndexOf(".");
+      this.input.set_selected_range({ start: 0, end: dot > 0 ? dot : current.length });
+    }
     this.input.on("submit", (_e, cx) => this.go(cx));
     this.input.focus();
     this.focusTask = cx.timer.after(300, () => { this.focusTask = null; this.input?.focus(); });
@@ -117,7 +122,11 @@ export class FilePrompt {
     cx.spawn(async (cx) => {
       try {
         if (mode === "rename") await rename(this.p.path, `${parentOf(this.p.path)}/${name}`, on);
-        else if (mode === "folder") await createFolder(`${this.p.folder}/${name}`, on);
+        else if (mode === "duplicate") {
+          const dest = `${parentOf(this.p.path)}/${name}`;
+          await duplicatePath(this.p.path, dest, on);
+          if (!this.p.dir) await openFile(cx, { path: dest, on, root });
+        } else if (mode === "folder") await createFolder(`${this.p.folder}/${name}`, on);
         else {
           const path = `${this.p.folder}/${name}`;
           await createFile(path, on);
@@ -133,14 +142,14 @@ export class FilePrompt {
   render() {
     const th = theme(), mode = this.p.mode;
     return v_flex().size_full().p(space.xxl).gap(space.lg).bg(th.popover).text_color(th.foreground).text_size(type.body)
-      .child(div().text_size(type.title).font_semibold().child(t(mode === "rename" ? "rename" : mode === "folder" ? "newFolder" : "newFile")))
-      .child(div().text_size(type.meta).text_color(th.dim).truncate().child(mode === "rename" ? this.p.path : this.p.folder))
+      .child(div().text_size(type.title).font_semibold().child(t(mode === "rename" ? "rename" : mode === "duplicate" ? "duplicate" : mode === "folder" ? "newFolder" : "newFile")))
+      .child(div().text_size(type.meta).text_color(th.dim).truncate().child(mode === "rename" || mode === "duplicate" ? this.p.path : this.p.folder))
       .child(div().px(space.md).rounded(radius.control).border_1().border_color(th.accent).bg(th.background).child(Input.new(this.input).h(32).text_size(type.primary).text_color(th.foreground)))
       .when(Boolean(this.error), (el) => el.child(div().text_size(type.body).text_color(th.ansi1).child(this.error)))
       .child(div().flex_1())
       .child(h_flex().gap(space.lg).justify_end()
         .child(button("cancel", th, t("cancel"), () => closeOverlay(props().overlay)))
-        .child(button("ok", th, t(mode === "rename" ? "rename" : "create"), (_e, cx) => this.go(cx), { primary: true, disabled: this.busy })));
+        .child(button("ok", th, t(mode === "rename" ? "rename" : mode === "duplicate" ? "duplicate" : "create"), (_e, cx) => this.go(cx), { primary: true, disabled: this.busy })));
   }
 }
 

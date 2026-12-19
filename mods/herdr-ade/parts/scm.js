@@ -11,7 +11,7 @@ import { t, locale } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { readStatus, readDiffStat, readGraphCached, readLocalOnlyCached, readAheadBehind, invalidate, paused, poll } from "../lib/repoCache.js";
 import { assignLanes } from "../lib/graph.js";
-import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, fetch, pull, push } from "../lib/scm.js";
+import { stage, stageAll, unstage, unstageAll, commitStaged, discardWorktree, fetch, pull, push, listStashes, stashPush, stashApply, stashPop, stashDrop } from "../lib/scm.js";
 import { here, repoOf } from "../lib/git.js";
 import { openFile, openDiffTab } from "../lib/editor.js";
 import { icon, badge, find } from "../lib/ui.js";
@@ -102,6 +102,7 @@ export class Scm {
   init(p, cx) {
     this.visibilityCheck = p?.isVisible ?? null;
     this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
+    this.stashes = []; this.stashesOpen = stored("scmStashesOpen", "1") !== "0"; this.confirmStash = null;
     this.hasHead = true; this.limited = false; this.sync = { upstream: null, ahead: 0, behind: 0 };
     this.stats = { add: 0, del: 0 };
     this.commits = [];
@@ -273,12 +274,14 @@ export class Scm {
   viewSnapshot() {
     const rowsSig = (list) => list.map((e) => `${e.status}:${e.path}:${e.from ?? ""}`).join("\0");
     const commitsSig = this.commits.map((c) => `${c.hash}:${c.refs.map((r) => `${r.name}${r.head ? "*" : ""}`).join(",")}`).join("\0");
+    const stashesSig = this.stashes.map((s) => `${s.ref}:${s.message}:${s.when}`).join("\0");
     // Membership over the shown rows, and the set's size for the `+` in `↑30+`.
     const localSig = this.local ? `${this.commits.map((c) => (this.local.has(c.hash) ? "1" : "0")).join("")}|${this.local.size}` : "-";
     return JSON.stringify([
       this.root ?? "", this.on ?? "", this.branch ?? "", Boolean(this.hasHead), Boolean(this.limited),
       this.error ?? "", this.note ?? "", this.graphError ?? "", Boolean(this.loading && !this.root), Boolean(this.busy),
       rowsSig(this.conflicts), rowsSig(this.staged), rowsSig(this.unstaged), rowsSig(this.untracked),
+      Boolean(this.stashesOpen), stashesSig,
       this.sync.upstream ?? "", this.sync.ahead, this.sync.behind,
       this.stats.add, this.stats.del, Boolean(this.graphOpen), commitsSig, localSig,
     ]);
@@ -301,8 +304,8 @@ export class Scm {
       this.context = context; this.root = null; this.repoKnown = false; this.on = on;
       this.watchFailed = null; this.queue = []; this.mutationGen++;
       this.branch = branch; this.paneBusy = this.snapshotPanes(space); this.pendingRefresh = false;
-      this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = [];
-      this.error = null; this.graphError = null; this.note = null; this.confirm = null; this.commits = []; this.local = null;
+      this.staged = []; this.unstaged = []; this.untracked = []; this.conflicts = []; this.stashes = [];
+      this.error = null; this.graphError = null; this.note = null; this.confirm = null; this.confirmStash = null; this.commits = []; this.local = null;
       this.sync = { upstream: null, ahead: 0, behind: 0 };
       this.stats = { add: 0, del: 0 };
       this.shown = null; this.graphNeedsRefresh = !this.graphOpen;
@@ -353,6 +356,14 @@ export class Scm {
             this.stats = stats;
             this.notifyIfChanged(cx);
           });
+        const stashesDone = listStashes(top, on)
+          .catch(() => [])
+          .then((stashes) => {
+            if (contextKey() !== context || this.refreshGen !== rGen) return;
+            this.stashes = stashes;
+            if (this.confirmStash && !stashes.some((s) => s.ref === this.confirmStash)) this.confirmStash = null;
+            this.notifyIfChanged(cx);
+          });
         if (!this.graphOpen) this.graphNeedsRefresh = true;
         else this.graphNeedsRefresh = false;
         const graphDone = this.graphOpen
@@ -364,7 +375,7 @@ export class Scm {
             this.notifyIfChanged(cx);
           })
           : null;
-        await Promise.all([statusDone, syncDone, statsDone, ...(graphDone ? [graphDone] : [])]);
+        await Promise.all([statusDone, syncDone, statsDone, stashesDone, ...(graphDone ? [graphDone] : [])]);
       } catch (e) {
         if (contextKey() === context && this.refreshGen === rGen) {
           this.error = String(e?.message ?? e);
@@ -456,6 +467,70 @@ export class Scm {
         cx.notify();
       }
     });
+  }
+
+  toggleStashes(cx) {
+    this.stashesOpen = !this.stashesOpen;
+    store("scmStashesOpen", this.stashesOpen ? "1" : "0");
+    this.notifyIfChanged(cx);
+  }
+
+  doStashPush(cx) {
+    if (!this.root || this.busy) return;
+    if (!(this.staged.length + this.unstaged.length + this.untracked.length)) return;
+    const msg = this.summaryState?.value().trim() ?? "";
+    this.act(cx, async () => {
+      await stashPush(this.root, this.on, msg);
+      if (msg && this.summaryState) {
+        this.summaryState.set_value("");
+        this.summary = "";
+      }
+    });
+  }
+
+  doStash(kind, ref, cx) {
+    if (!this.root || this.busy) return;
+    if (kind === "drop" && this.confirmStash !== ref) {
+      this.confirmStash = ref;
+      cx.notify();
+      return;
+    }
+    this.confirmStash = null;
+    this.act(cx, async () => {
+      if (kind === "apply") await stashApply(this.root, this.on, ref);
+      else if (kind === "pop") await stashPop(this.root, this.on, ref);
+      else await stashDrop(this.root, this.on, ref);
+    });
+  }
+
+  stashesHeader(th) {
+    return h_flex().id("scm-stashes-header").h(26).flex_none().px(space.md).gap(space.sm).items_center().cursor_pointer()
+      .hover((s) => s.bg(th.hover))
+      .on_click((_e, cx) => this.toggleStashes(cx))
+      .child(icon(this.stashesOpen ? "chevron-down" : "chevron-right", iconSize.inline).text_color(th.dim))
+      .child(div().flex_1().min_w(0).truncate().text_size(type.meta).font_semibold().text_color(th.dim)
+        .child(`${t("stashes").toUpperCase()} · ${this.stashes.length}`));
+  }
+
+  stashRow(stash, th) {
+    const arming = this.confirmStash === stash.ref;
+    const action = (id, label, danger, click) => div().id(id).h(18).px(space.sm).flex_none().flex().items_center().rounded(radius.tiny).cursor_pointer()
+      .text_size(type.meta).text_color(danger ? (arming ? th.ansi1 : th.dim) : th.muted)
+      .when(danger && arming, (e) => e.bg(th.ansi1 + "18"))
+      .hover((s) => s.bg(th.raised).text_color(danger ? th.ansi1 : th.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); click(cx); })
+      .child(label);
+    return h_flex().id(`scm-stash-${stash.ref}`).h(26).flex_none().mx(space.sm).px(space.sm).gap(space.sm).items_center().rounded(radius.control)
+      .hover((s) => s.bg(th.hover))
+      .on_hover((h, cx) => {
+        if (!h && this.confirmStash === stash.ref) { this.confirmStash = null; cx.notify(); }
+      })
+      .child(div().flex_none().text_size(type.meta).text_color(th.dim).child(stash.ref))
+      .child(div().flex_1().min_w(0).truncate().text_color(th.foreground).tooltip(`${stash.message}${stash.when ? ` · ${stash.when}` : ""}`).child(stash.message))
+      .when(Boolean(stash.when) && !arming, (el) => el.child(div().flex_none().max_w(64).truncate().text_size(type.meta).text_color(th.dim).child(stash.when)))
+      .child(action(`scm-stash-apply-${stash.ref}`, t("stashApply"), false, (cx) => this.doStash("apply", stash.ref, cx)))
+      .child(action(`scm-stash-pop-${stash.ref}`, t("stashPop"), false, (cx) => this.doStash("pop", stash.ref, cx)))
+      .child(action(`scm-stash-drop-${stash.ref}`, arming ? t("stashDropConfirm") : t("stashDrop"), true, (cx) => this.doStash("drop", stash.ref, cx)));
   }
 
   enqueue(cx, work) {
@@ -888,6 +963,11 @@ export class Scm {
     if (working) groups.push({ title: t("unstagedChanges"), entries: [...this.unstaged, ...this.untracked], section: "worktree" });
     const rowOpts = { narrow, dark };
     const rows = groups.flatMap((group) => [this.groupHeader(group, th), ...group.entries.map((entry) => this.entryRow(entry, group.section, th, rowOpts))]);
+    if (this.stashes.length) {
+      rows.push(this.stashesHeader(th));
+      if (this.stashesOpen) rows.push(...this.stashes.map((stash) => this.stashRow(stash, th)));
+    }
+    const canStash = Boolean(this.root && !this.busy && (staged + working > 0));
 
     const header = h_flex().h(36).flex_none().px(space.md).gap(space.lg).items_center().border_b(1).border_color(th.border)
       .child(icon("git-commit", iconSize.inline).text_color(th.muted))
@@ -896,6 +976,11 @@ export class Scm {
         .child(div().text_size(type.meta).text_color(th.ansi2).child(`+${this.stats.add}`))
         .child(div().text_size(type.meta).text_color(th.ansi1).child(`-${this.stats.del}`)))
       .child(div().text_size(type.meta).text_color(th.dim).child(`${staged}/${staged + working}`))
+      .when(Boolean(this.root), (el) => el.child(div().id("scm-stash-push").h(20).px(space.sm).flex_none().flex().items_center().rounded(radius.tiny)
+        .border_1().border_color(th.input).bg(th.background).text_size(type.meta).text_color(canStash ? th.foreground : th.dim)
+        .tooltip(t("stashChanges"))
+        .when(canStash, (b) => b.cursor_pointer().hover((s) => s.bg(th.hover)).on_click((_e, cx) => this.doStashPush(cx)))
+        .child(t("stash"))))
       .child(glyph("scm-open-diff", th, "maximize", t("viewDiffRow"), () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", tab: "changes" } })));
 
     const syncRow = h_flex().h(30).flex_none().px(space.md).gap(space.sm).items_center().border_b(1).border_color(th.border)

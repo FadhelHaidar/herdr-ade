@@ -75,14 +75,14 @@ It also moves a broken `keys.json` aside.
 
 | Area | Content |
 |---|---|
-| Left sidebar (268 px) | `ade-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (note, live ports), worktree notes, and a footer with the agent count. |
-| Center workspace | Pill tab bar (`ade-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`ade-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `ade-pane` headers. Bottom status bar, 28 px (`ade-status` and `ade-ports`). |
-| Right panel (368 px, fixed; a narrow window squeezes it to 220) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
+| Left sidebar (268 px) | `ade-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents (right-click or hover button to mark agents unread; auto-clears when they start working), hover cards (note, live ports), worktree notes, and a footer with the agent and unread counts. |
+| Center workspace | Pill tab bar (`ade-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`ade-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs (with per-hunk stage/unstage/discard and auto-resetting Viewed marks) with `ade-pane` headers. Bottom status bar, 28 px (`ade-status` and `ade-ports`). |
+| Right panel (368 px, fixed; a narrow window squeezes it to 220) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, Stashes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`, `Aa` Match Case, collapsible safe Replace with live inline preview). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 
-The Files tree works by right-click: a row gives New File, New Folder, Rename, Delete, copy path, open and reveal; the empty space below the tree gives New File and New Folder in the workspace root. A row click opens a file; once the tree holds the keyboard, `↑`/`↓` move a highlight and `Enter` opens it.
+The Files tree works by right-click: a row gives New File, New Folder, Rename, Duplicate, Delete, copy path, open and reveal; the empty space below the tree gives New File and New Folder in the workspace root. A row click opens a file; once the tree holds the keyboard, `↑`/`↓` move a highlight and `Enter` opens it.
 
 A 0 px command host is always mounted.
-Thus the global commands (`newTerminal`, `find`, `diff`, `search`, `focusSidebar`) operate even when the right panel is hidden.
+Thus the global commands (`newTerminal`, `find`, `diff`, `search`, `focusSidebar`, `navBack`, `navForward`) operate even when the right panel is hidden.
 
 A project's sidebar icon is the GitHub owner's avatar once it downloads, else a raster logo in the repository (`logo.png`, `public/favicon.png`; not an SVG, which can be a template glyph and draw nothing), else a coloured tile with the project's initial.
 A space menu closes the hover card and the `ade-ports` popup, so neither is left underneath the Project settings dialog.
@@ -99,8 +99,9 @@ A folder on another machine opens through that editor's own remote support, so t
 | `Ctrl+F` / `Ctrl+G` | Find in the file (Enter for next, `Shift+Enter` for previous) / go to `line[:column]` |
 | `Ctrl+/` | Comment or uncomment the lines the selection touches (one line at the caret) |
 | `Ctrl+Shift+O` | Open the current file beside its terminal |
-| `Ctrl+Shift+K` | Find a file |
-| `Ctrl+Shift+F` | Search the project |
+| `Ctrl+Shift+K` (`Ctrl+P` in ADE views) | Find a file with live side-by-side preview (recent files first when empty; supports `path:line[:col]`) |
+| `Ctrl+Shift+F` | Search & Replace across the project (`Aa` Match Case, live inline replace preview, skips unsaved dirty tabs) |
+| `Alt+[` / `Alt+]` | Navigate Back / Forward across tabs, editors, diffs, and terminals (reopens closed files) |
 | `Ctrl+Shift+G` / `Ctrl+Shift+B` | Show or hide the right drawer (Source Control) |
 | `Ctrl+Shift+D` | Open the diff dialog (select lines, add review comments, send to an agent) |
 | `Ctrl+Shift+T` | Open a new terminal |
