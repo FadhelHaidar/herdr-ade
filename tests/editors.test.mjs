@@ -34,8 +34,10 @@ test("the probe reads what the script printed, and prints only editor ids", () =
   assert.deepEqual(editorsFrom("zed\n"), { vscode: false, zed: true });
   assert.deepEqual(editorsFrom(""), { vscode: false, zed: false });
   // /bin/sh, not "sh": the emptied PATH is what proves nothing is found.
-  const printed = execFileSync("/bin/sh", ["-c", probeScript(false)], { encoding: "utf8", env: { ...process.env, PATH: "/nonexistent" } });
-  for (const line of printed.split("\n").filter(Boolean)) assert.ok(EDITORS.some((e) => e.id === line.trim()), line);
+  if (process.platform !== "win32") {
+    const printed = execFileSync("/bin/sh", ["-c", probeScript(false)], { encoding: "utf8", env: { ...process.env, PATH: "/nonexistent" } });
+    for (const line of printed.split("\n").filter(Boolean)) assert.ok(EDITORS.some((e) => e.id === line.trim()), line);
+  }
   assert.match(probeScript(true), /HKEY_CLASSES_ROOT\\zed/);
 });
 
@@ -53,7 +55,7 @@ function sandbox(main) {
 
 // A Flatpak or Snap install registers the URL scheme and no CLI: the row must still work.
 // Skipped on macOS, where /Applications can answer whatever PATH holds.
-test("a scheme-only editor is found on Linux, and only its id reaches stdout", { skip: process.platform === "darwin" }, () => {
+test("a scheme-only editor is found on Linux, and only its id reaches stdout", { skip: process.platform === "darwin" || process.platform === "win32" }, () => {
   sandbox((bin, home) => {
     const asked = join(bin, "asked");
     writeFileSync(join(bin, "xdg-mime"), [
@@ -69,7 +71,7 @@ test("a scheme-only editor is found on Linux, and only its id reaches stdout", {
 });
 
 // The responsiveness claim, in writing: a machine that answers with its CLIs forks no xdg-mime.
-test("the scheme is not queried when the CLI already answered", { skip: process.platform === "darwin" }, () => {
+test("the scheme is not queried when the CLI already answered", { skip: process.platform === "darwin" || process.platform === "win32" }, () => {
   sandbox((bin, home) => {
     const asked = join(bin, "asked");
     for (const name of ["code", "zed"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });

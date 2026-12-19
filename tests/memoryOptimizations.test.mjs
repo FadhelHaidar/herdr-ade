@@ -118,7 +118,10 @@ test("Drawer lazy-initializes tabs, avoids render-phase child init, stops watche
 
 test("EditorPart releases find inputs, avoids duplicate recovery strings, and hibernates only clean background tabs", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "ade-ed-mem-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  t.after(async () => {
+    await flush();
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  });
   let tabActive = true;
   let reads = 0;
   const sharedMap = { "herdr-ade.editors": { "tab-1": { path: "/repo/app.js", on: null, space: "s1" } } };
@@ -195,7 +198,10 @@ test("EditorPart releases find inputs, avoids duplicate recovery strings, and hi
 
 test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview scroll across unmounts", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "ade-ed-scroll-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  t.after(async () => {
+    await flush();
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  });
   let tabActive = true;
   let activePath = "/repo/README.md";
   const sharedMap = { "herdr-ade.editors": { "tab-md": { path: "/repo/README.md", on: null, space: "s1" } } };

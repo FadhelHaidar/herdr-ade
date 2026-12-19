@@ -6,8 +6,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("../mods/herdr-ade/", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../mods/herdr-ade/", import.meta.url));
 
 function sources(dir = ROOT) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
