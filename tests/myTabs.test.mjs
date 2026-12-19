@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const { loadPanel } = await import("./panelHarness.mjs");
-const { default: Tabs } = await loadPanel("../mods/my-tabs/main.js");
+const { default: Tabs } = await loadPanel("../mods/ade-tabs/main.js");
 
 // Herdr gives the mod a global localStorage; Node does not.
 const store = new Map();
@@ -52,7 +52,7 @@ test("a stale tab id cannot bring the panel back", () => {
 });
 
 const { context, walk } = await import("./panelHarness.mjs");
-const { nodeOf } = await loadPanel("../mods/my-tabs/main.js");
+const { nodeOf } = await loadPanel("../mods/ade-tabs/main.js");
 
 // Press-to-select: a click must switch on mouse-down (like a shortcut), not on release.
 function pressHarness() {

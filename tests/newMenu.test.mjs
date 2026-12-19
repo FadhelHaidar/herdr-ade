@@ -18,7 +18,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("a malformed agent list leaves the popup usable and says the load failed", async () => {
   const written = [];
-  const { default: NewMenu, nodeOf } = await loadPanel("../mods/my-new-menu/main.js?garbage=1", {
+  const { default: NewMenu, nodeOf } = await loadPanel("../mods/ade-new-menu/main.js?garbage=1", {
     keys: () => [],
     spaces: SPACES,
     shared: () => "not a map",
@@ -41,10 +41,10 @@ test("a well-formed list renders one row per agent, installed first with digits"
     { key: "codex", name: "Codex", installed: true, icon: "icons/codex.svg", tint: true, run: ["codex"] },
     { key: "gem", name: "Gemini", installed: false, icon: "icons/gem.svg", tint: true, run: ["gem"] },
   ];
-  const { default: NewMenu, nodeOf } = await loadPanel("../mods/my-new-menu/main.js?list=1", {
+  const { default: NewMenu, nodeOf } = await loadPanel("../mods/ade-new-menu/main.js?list=1", {
     keys: () => [],
     spaces: SPACES,
-    shared: (key) => (key === "new-menu.agents" ? { "": agents } : undefined),
+    shared: (key) => (key === "ade.new-menu.agents" ? { "": agents } : undefined),
     setShared: () => null,
     knownAgents: async () => agents,
     exec: async () => ({ code: 1, stdout: "", stderr: "" }),

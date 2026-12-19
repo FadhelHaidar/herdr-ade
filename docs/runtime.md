@@ -16,13 +16,13 @@ Almost each rule below exists because one of those three is absent.
 
 Cross-mod communication is one-way in practice:
 publish state with `setShared` and read it with `shared`.
-This is how `live-ports` sends its scan to `my-status`,
-how `project-settings` reaches `better-sidebar` and `new-worktree`,
+This is how `ade-ports` sends its scan to `ade-status`,
+how `ade-project-settings` reaches `ade-sidebar` and `ade-new-worktree`,
 and how the panel receives `{ name, nonce }` on `shared("herdr-ade.command")`.
 
 An overlay mod copy also gets `View.close()` when the host closes its overlay
 (Esc, a press beside it, `closeOverlay`), which `herdr.d.ts` does not say. A mod
-that opens its own popup uses it to forget the popup: see `mods/live-ports/main.js`.
+that opens its own popup uses it to forget the popup: see `mods/ade-ports/main.js`.
 
 ## A Hidden Part Receives No `nextCommand()`
 

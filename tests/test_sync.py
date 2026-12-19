@@ -4,6 +4,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
@@ -21,20 +22,31 @@ class SyncTest(unittest.TestCase):
         self.env = {**os.environ, "HOME": str(self.user), "USERPROFILE": str(self.user)}
         self.env.pop("HERDR_APP_HOME", None)
 
-    def sync(self, *args, home=None, succeed=True):
+    def sync(self, *args, home=None, succeed=True, env_extra=None):
         env = dict(self.env)
         if home is not None:
             env["HERDR_APP_HOME"] = str(home)
-        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", *args], env=env,
+        if env_extra:
+            env.update(env_extra)
+        run = subprocess.run([sys.executable, str(ROOT / "scripts/sync.py"), *args], env=env,
                              capture_output=True, text=True, timeout=20)
         self.assertEqual(run.returncode == 0, succeed, run.stdout + run.stderr)
         return run
 
     def expected_assets(self):
-        names = ["layouts/herdr-ade.json", "mods/herdr-ade/main.js",
-                 "mods/herdr-ade/NOTICE", "mods/better-sidebar/main.js", "mods/my-tabs/main.js",
-                 "mods/my-pane/main.js", "themes/herdr-ade-dark.json", "themes/herdr-ade-light.json",
-                 "themes/herdr-ade-modern-dark.json", "themes/herdr-ade-modern-light.json"]
+        names = [
+            "layouts/herdr-ade.json",
+            "mods/herdr-ade/main.js",
+            "mods/herdr-ade/NOTICE",
+            "mods/ade-sidebar/main.js",
+            "mods/ade-tabs/main.js",
+            "mods/ade-pane/main.js",
+            "mods/ade-status/main.js",
+            "themes/herdr-ade-dark.json",
+            "themes/herdr-ade-light.json",
+            "themes/herdr-ade-modern-dark.json",
+            "themes/herdr-ade-modern-light.json",
+        ]
         if (ROOT / "preview.png").is_file():
             names.append("preview.png")
         return names
@@ -82,7 +94,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(cached.read_text(), "unsaved work")
         self.assertEqual([p.read_bytes() for p in self.dev.glob("keys.json.bak-*")], [original])
 
-    def test_migrates_legacy_better_sidebar_bindings_preserving_custom_overrides(self):
+    def test_migrates_legacy_bindings_preserving_custom_overrides(self):
         self.dev.mkdir(parents=True)
         keys = self.dev / "keys.json"
         old = {
@@ -90,9 +102,13 @@ class SyncTest(unittest.TestCase):
                 "ctrl-shift-b": "my-custom.panel-toggle",
                 "cmd-shift-b": "better-sidebar.toggle-panel",
                 "ctrl-alt-]": "better-sidebar.next-space",
-                "ctrl-alt-[": "better-sidebar.prev-space",
+                "ctrl-alt-[": "my-tabs.prev-space",
                 "ctrl-]": "better-sidebar.next-agent",
-                "ctrl-[": "better-sidebar.prev-agent",
+                "ctrl-[": "my-tabs.prev-agent",
+                "cmd-w": "my-tabs.close-tab",
+                "cmd-shift-w": "my-tabs.close-pane",
+                "cmd-n": "mod.open:new-worktree",
+                "cmd-shift-n": "mod.open:new-project",
             }
         }
         original = json.dumps(old).encode("utf-8")
@@ -104,15 +120,108 @@ class SyncTest(unittest.TestCase):
         ade = merged["layout:herdr-ade"]
         self.assertEqual(ade["ctrl-shift-b"], "my-custom.panel-toggle")
         self.assertEqual(ade["cmd-shift-b"], {"command": "layout.toggle", "args": {"id": "panel"}})
-        self.assertEqual(ade["ctrl-alt-]"], "my-tabs.next-space")
-        self.assertEqual(ade["ctrl-alt-["], "my-tabs.prev-space")
-        self.assertEqual(ade["ctrl-]"], "my-tabs.next-agent")
-        self.assertEqual(ade["ctrl-["], "my-tabs.prev-agent")
+        self.assertEqual(ade["ctrl-alt-]"], "ade-tabs.next-space")
+        self.assertEqual(ade["ctrl-alt-["], "ade-tabs.prev-space")
+        self.assertEqual(ade["ctrl-]"], "ade-tabs.next-agent")
+        self.assertEqual(ade["ctrl-["], "ade-tabs.prev-agent")
+        self.assertEqual(ade["cmd-w"], "ade-tabs.close-tab")
+        self.assertEqual(ade["cmd-shift-w"], "ade-tabs.close-pane")
+        self.assertEqual(ade["cmd-n"], "mod.open:ade-new-worktree")
+        self.assertEqual(ade["cmd-shift-n"], "mod.open:ade-new-project")
         self.assertEqual([p.read_bytes() for p in self.dev.glob("keys.json.bak-*")], [original])
-        # Second sync is idempotent and creates no extra backup.
         self.sync("--dev")
         self.assertEqual(keys.read_bytes(), deployed)
         self.assertEqual(len(list(self.dev.glob("keys.json.bak-*"))), 1)
+
+    def test_prunes_stale_files_while_preserving_generated_and_cache(self):
+        stale = self.dev / "mods/ade-pane/obsolete/old.js"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("export default 1;\n")
+        dts = self.dev / "mods/herdr-ade/herdr.d.ts"
+        dts.parent.mkdir(parents=True)
+        dts.write_text("declare module 'herdr' {}\n")
+        runtime = self.dev / "mods/herdr-ade/runtime.json"
+        runtime.write_text("{}\n")
+        cache = self.dev / "mods/herdr-ade/.cache/state.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_text("{}\n")
+
+        run = self.sync("--dev")
+        self.assertIn("1 stale removed", run.stdout)
+        self.assertFalse(stale.exists())
+        self.assertFalse(stale.parent.exists())
+        self.assertTrue(dts.exists())
+        self.assertTrue(runtime.exists())
+        self.assertTrue(cache.exists())
+
+    def test_check_flag_stages_all_mods_and_aborts_before_writing_on_failure(self):
+        if os.name == "nt":
+            self.skipTest("POSIX stub script")
+        stub = self.user / "herdr-app-stub"
+        log = self.user / "checked.txt"
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$2" >> "$ADE_CHECK_LOG"\n')
+        stub.chmod(0o755)
+        self.sync("--dev", "--check", env_extra={"HERDR_APP_EXE": str(stub), "ADE_CHECK_LOG": str(log)})
+        checked = [Path(line).name for line in log.read_text().splitlines()]
+        self.assertIn("herdr-ade", checked)
+        self.assertIn("ade-sidebar", checked)
+        self.assertEqual(len(checked), 15)
+
+        bad_home = self.user / "bad-dev"
+        fail_stub = self.user / "herdr-app-fail"
+        fail_stub.write_text('#!/bin/sh\necho "boom" >&2\nexit 1\n')
+        fail_stub.chmod(0o755)
+        run = self.sync("--dev", "--check", home=bad_home, succeed=False, env_extra={"HERDR_APP_EXE": str(fail_stub)})
+        self.assertIn("herdr-app check failed", run.stderr)
+        self.assertFalse(bad_home.exists())
+
+    def test_legacy_folders_kept_by_default_and_removed_with_clean_legacy(self):
+        legacy = self.dev / "mods/better-sidebar"
+        legacy.mkdir(parents=True)
+        (legacy / "main.js").write_text("// old\n")
+        run = self.sync("--dev")
+        self.assertIn("--clean-legacy", run.stdout)
+        self.assertTrue(legacy.is_dir())
+        run = self.sync("--dev", "--clean-legacy")
+        self.assertIn("1 legacy removed", run.stdout)
+        self.assertFalse(legacy.exists())
+
+    def test_uninstall_removes_owned_assets_and_default_keys_only(self):
+        self.sync("--dev")
+        unrelated = self.dev / "mods/user-custom/main.js"
+        unrelated.parent.mkdir(parents=True)
+        unrelated.write_text("// keep\n")
+        keys = self.dev / "keys.json"
+        data = json.loads(keys.read_text())
+        data["global"] = {"alt-x": "custom.cmd"}
+        data["layout:herdr-ade"]["ctrl-shift-k"] = "user.find"
+        keys.write_text(json.dumps(data, indent=2) + "\n")
+
+        self.sync("--dev", "--uninstall")
+        self.assertFalse((self.dev / "mods/herdr-ade").exists())
+        self.assertFalse((self.dev / "mods/ade-sidebar").exists())
+        self.assertFalse((self.dev / "layouts/herdr-ade.json").exists())
+        self.assertEqual(list((self.dev / "themes").glob("herdr-ade-*.json")), [])
+        self.assertFalse((self.dev / "preview.png").exists())
+        self.assertTrue(unrelated.exists())
+        remaining = json.loads(keys.read_text())
+        self.assertEqual(remaining["global"], {"alt-x": "custom.cmd"})
+        self.assertEqual(remaining["layout:herdr-ade"], {"ctrl-shift-k": "user.find"})
+        self.assertNotIn("mod:herdr-ade", remaining)
+
+        # Non-matching preview.png (owned by another layout) is preserved.
+        self.sync("--dev")
+        (self.dev / "preview.png").write_bytes(b"different-preview")
+        self.sync("--dev", "--uninstall")
+        self.assertEqual((self.dev / "preview.png").read_bytes(), b"different-preview")
+
+    def test_sync_sh_wrapper_delegates_to_sync_py(self):
+        if os.name == "nt" or not shutil.which("sh"):
+            self.skipTest("POSIX sh wrapper test")
+        run = subprocess.run(["sh", str(ROOT / "scripts/sync.sh"), "--dev"], env=self.env,
+                             capture_output=True, text=True, timeout=20)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertTrue((self.dev / "mods/herdr-ade/main.js").is_file())
 
     def test_dev_refuses_primary_and_default_ignores_herdr_app_home(self):
         self.primary.mkdir(parents=True)
@@ -157,13 +266,15 @@ class SyncTest(unittest.TestCase):
         self.assertTrue((self.dev / "mods/herdr-ade/main.js").is_file())
 
     def test_launch_requires_dev(self):
+        if os.name == "nt":
+            self.skipTest("POSIX stub script")
         self.primary.mkdir(parents=True)
         stub = self.user / "app stub"
         marker = self.user / "ran.txt"
         stub.write_text('#!/bin/sh\necho ran > "$ADE_MARKER"\n')
         stub.chmod(0o755)
         env = {**self.env, "HERDR_APP_EXE": str(stub), "ADE_MARKER": str(marker)}
-        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--launch"], env=env,
+        run = subprocess.run([sys.executable, str(ROOT / "scripts/sync.py"), "--launch"], env=env,
                              capture_output=True, text=True, timeout=20)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("--launch requires --dev", run.stderr)
@@ -171,14 +282,14 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(list(self.primary.iterdir()), [])
 
     def test_launch_starts_one_window_on_that_app_home(self):
-        # The stub stands in for herdr-app: what matters is the environment the
-        # window gets, since that is what separates it from the daily one.
+        if os.name == "nt":
+            self.skipTest("POSIX stub script")
         stub = self.user / "app stub"
         report = self.user / "launch.txt"
         stub.write_text('#!/bin/sh\nprintf "%s\\n%s\\n" "$HERDR_APP_HOME" "$WSLENV" > "$ADE_REPORT"\n')
         stub.chmod(0o755)
         env = {**self.env, "HERDR_APP_EXE": str(stub), "ADE_REPORT": str(report)}
-        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--dev", "--launch"], env=env,
+        run = subprocess.run([sys.executable, str(ROOT / "scripts/sync.py"), "--dev", "--launch"], env=env,
                              capture_output=True, text=True, timeout=20)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("Launched", run.stdout)
@@ -200,8 +311,8 @@ class SyncTest(unittest.TestCase):
             self.assertIn("HERDR_APP_HOME", wslenv.split(":"))
 
     def test_launch_without_an_app_says_which_variable_to_set(self):
-        # Provide a minimal PATH that has sh/python3 (and wslpath if present)
-        # so herdr-app is guaranteed absent even if installed on the host.
+        if os.name == "nt":
+            self.skipTest("POSIX minimal PATH check")
         minimal = self.user / "bin"
         minimal.mkdir()
         for tool in ("sh", "dirname", "python3", "wslpath"):
@@ -210,8 +321,7 @@ class SyncTest(unittest.TestCase):
                 (minimal / tool).symlink_to(found)
         env = {**self.env, "PATH": str(minimal)}
         env.pop("HERDR_APP_EXE", None)
-        run = subprocess.run(["sh", ROOT / "scripts/sync.sh", "--dev", "--launch"], env=env,
+        run = subprocess.run([sys.executable, str(ROOT / "scripts/sync.py"), "--dev", "--launch"], env=env,
                              capture_output=True, text=True, timeout=20)
         self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("HERDR_APP_EXE", run.stderr)
-

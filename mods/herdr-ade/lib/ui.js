@@ -33,7 +33,7 @@ export function button(id, t, label, onClick, { primary = false, disabled = fals
 }
 
 // A square icon button: the brand strip's search and sidebar toggles. Same hit
-// box, glyph size, hover and tooltip as the right panel's toggle in my-tabs.
+// box, glyph size, hover and tooltip as the right panel's toggle in ade-tabs.
 export function iconButton(id, th, name, label, onClick, { active = false } = {}) {
   return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(radius.control)
     .text_color(active ? th.foreground : th.dim).cursor_pointer()

@@ -8,70 +8,60 @@ and the single **`herdr-ade`** mod fills it with the IDE (right panel, editor, d
 
 Only **6** mod blocks are mounted at rest by `layouts/herdr-ade.json` (down from 14), keeping QuickJS VM overhead near plain Herdr while preserving every feature:
 - `brand` → `herdr-ade` (`part: "brand"`: the Herdr mark, the picker, and the hide-sidebar toggle)
-- `spaces` → `better-sidebar` (space list + inline agents + embedded footer)
-- `tabs` → `my-tabs` (pill tab bar + compact Actions control + right-panel toggle & OS window controls)
+- `spaces` → `ade-sidebar` (space list + inline agents + embedded footer)
+- `tabs` → `ade-tabs` (pill tab bar + compact Actions control + right-panel toggle & OS window controls)
 - `drawer` → `herdr-ade` (`part: "drawer"`, combining `drawerTabs` and lazy-mounted active `files`/`scm`/`search`)
-- `status` → `my-status` (branch/palette commands + compact live-ports button/scanner + machine status)
+- `status` → `ade-status` (branch/palette commands + compact live-ports button/scanner + machine status)
 - `ade-host` → `herdr-ade` (`part: "host"`, 0 px global command host)
 
-All popups, context menus, and dialogs (`my-menu`, `my-new-menu`, `my-worktree`, `new-project`, `new-worktree`, `open-vscode`, `open-zed`, `project-settings`, `t3-actions` menu/editor, `live-ports` popup, and `better-sidebar` hover card/groups/note) stay separate and open only on demand.
+All popups, context menus, and dialogs (`ade-menu`, `ade-new-menu`, `ade-worktree`, `ade-new-project`, `ade-new-worktree`, `ade-open-vscode`, `ade-open-zed`, `ade-project-settings`, `ade-actions` menu/editor, `ade-ports` popup, and `ade-sidebar` hover card/groups/note) stay separate and open only on demand.
 Thus an edit to an on-demand mod shows nothing until you open it.
 
 **Drawn by the layout:**
 
 | Mod | Block | Function |
 |---|---|---|
-| `better-sidebar` | `spaces` | Shows machines, folders, projects, worktrees, inline agents under their space, embedded footer, hover cards, and notes |
-| `my-tabs` | `tabs` | Shows pill tab bar, window controls, dirty dots, unsaved-close confirmation, worktree-space close, compact run-actions button, right-panel toggle, and a sidebar toggle while the sidebar is hidden |
-| `my-pane` | pane `header` | Shows pane frames and headers: program icon, agent name, header actions |
-| `my-status` | `status` | Shows status bar: focused folder, branch, palette hint, and compact live-ports button |
+| `ade-sidebar` | `spaces` | Shows machines, folders, projects, worktrees, inline agents under their space, embedded footer, hover cards, and notes |
+| `ade-tabs` | `tabs` | Shows pill tab bar, window controls, dirty dots, unsaved-close confirmation, worktree-space close, compact run-actions button, right-panel toggle, and a sidebar toggle while the sidebar is hidden |
+| `ade-pane` | pane `header` | Shows pane frames and headers: program icon, agent name, header actions |
+| `ade-status` | `status` | Shows status bar: focused folder, branch, palette hint, and compact live-ports button |
 
 **Opened on demand, never mounted in the layout:**
 
 | Mod | Opened By | As |
 |---|---|---|
-| `t3-actions` | Actions button in `my-tabs` | popup menu & action editor dialog |
-| `live-ports` | Ports button in `my-status` | popup port list |
-| `my-menu` | `better-sidebar` space context menu | popup |
-| `my-new-menu` | the `+` in `my-tabs` | popup |
-| `my-worktree` | `my-menu`, and `my-tabs` when it closes a linked worktree space | dialog |
-| `new-worktree` | `better-sidebar` new-worktree button, `my-menu` | dialog |
-| `new-project` | `my-new-menu` | `run("mod.open", …)` |
-| `open-vscode` | `my-new-menu` | `run("mod.open", …)` |
-| `open-zed` | `my-new-menu` | `run("mod.open", …)` |
-| `project-settings` | `my-menu` → "Project settings…" | dialog |
+| `ade-actions` | Actions button in `ade-tabs` | popup menu & action editor dialog |
+| `ade-ports` | Ports button in `ade-status` | popup port list |
+| `ade-menu` | `ade-sidebar` space context menu | popup |
+| `ade-new-menu` | the `+` in `ade-tabs` | popup |
+| `ade-worktree` | `ade-menu`, and `ade-tabs` when it closes a linked worktree space | dialog |
+| `ade-new-worktree` | `ade-sidebar` new-worktree button, `ade-menu` | dialog |
+| `ade-new-project` | `ade-new-menu` | `run("mod.open", …)` |
+| `ade-open-vscode` | `ade-new-menu` | `run("mod.open", …)` |
+| `ade-open-zed` | `ade-new-menu` | `run("mod.open", …)` |
+| `ade-project-settings` | `ade-menu` → "Project settings…" | dialog |
 
-They share state through `shared()`, never through imports.
+They share state through `shared()` under `ade.*` keys (with fallback reads from legacy keys for persisted user data), never through imports.
 See [`runtime.md`](runtime.md).
-`project-settings` → `better-sidebar` / `new-worktree`, and `live-ports` → `my-status`, are the two important pairs.
-The Orca mods are adapted from Herdr shipped `menu`, `new-menu`, `pane`, `tabs`, `worktree` and `workspace-status` mods (see each `mod.json` `cloned_from`).
-Those shipped mods stay in the app home, unused.
+`ade-project-settings` → `ade-sidebar` / `ade-new-worktree`, and `ade-ports` → `ade-status`, are the two important pairs.
+The `ade-*` shell mods were originally adapted from `VladTemp27/herdr-orca` and Herdr shipped mods (see [`NOTICE`](../NOTICE)); their manifests intentionally omit `cloned_from` so `herdr-pkg` treats them as adoptable package mods instead of local clones.
 
 ## Dependencies That Do Not Ship Here
 
-`mods/` in this checkout contains **only** the ADE mods.
-Herdr shipped mods are in the app home and are called by name:
+`mods/` in this checkout contains all ADE mods and all UI chrome icons.
+Only three Herdr Desktop host dialogs are invoked by name:
 
 | Stock Mod | Called As | From |
 |---|---|---|
-| `workspace-chrome` | 9 icon files | each shell mod by `mods/workspace-chrome/*.svg` path |
 | `picker` | `run("mod.open", { name: "picker" })` | the `brand` part's search button |
-| `confirm` | `openOverlay({ mod: "confirm", kind: "dialog", … })` | `t3-actions` (delete an action), `my-tabs` (close an unsaved tab) |
-| `machine-add` | `run("mod.open", { name: "machine-add" })` | `better-sidebar` footer "Add machine" |
+| `confirm` | `openOverlay({ mod: "confirm", kind: "dialog", … })` | `ade-actions` (delete an action), `ade-tabs` (close an unsaved tab) |
+| `machine-add` | `run("mod.open", { name: "machine-add" })` | `ade-sidebar` footer "Add machine" |
 
-The icon paths are `spinner`, `chevron-down`, `plus`, `settings`, `folder`, `folder-plus`, `branch`, `git-branch`, `file-text`.
-
-`sync.sh` neither copies nor removes these files.
-Herdr installs them.
-Thus a home that never completed Herdr first run shows missing icons.
-No file in this repo can correct that.
-
-Three icon sets, three functions:
+Two bundled icon sets, all inside `mods/herdr-ade/icons/` (plus each `ade-*` mod's own icons):
 
 | Path | Source | Use |
 |---|---|---|
-| `mods/workspace-chrome/*.svg` | Herdr Desktop (stock) | Shell chrome: spinners, chevrons, brand sidebar/settings/folder glyphs |
-| `mods/herdr-ade/icons/*.svg` | Lucide, ISC (`icons/LICENSE-Lucide.txt`) | The IDE mod buttons, through `ICON` in `lib/ui.js` |
+| `mods/herdr-ade/icons/*.svg` | Lucide (ISC, `icons/LICENSE-Lucide.txt`) and shell glyphs (Apache-2.0) | IDE buttons and shared shell chrome (spinners, chevrons, settings, branch, folders, close) |
 | `mods/herdr-ade/icons/files/` | Material Icon Theme, MIT (`icons/files/LICENSE-material-icon-theme.txt`) | File-tree type icons, from the map in `lib/fileIcons.js` |
 
 The `lib/fileIcons.js` header names the generator that made its map (`scripts/build-file-icons.mjs`).
@@ -142,12 +132,12 @@ body
       ├─ main-frame → main (flush pane: no padding, no radius, no border, border-coloured focus ring)
       └─ panel (368 px, resizable: false; min 220 when a narrow window squeezes it, flush to the window edge)
          → drawer (part "drawer": drawer-header 42 px + active files/scm/search)
-status-row (28 px) → status (my-status: commands + live-ports button + machine)
+status-row (28 px) → status (ade-status: commands + live-ports button + machine)
 ade-host (0 px)    → part "host", always mounted
 ```
 
 `keys.json` contains the source bindings.
-`sync.sh` merges only the missing `layout:herdr-ade` / `mod:herdr-ade` entries into an app home.
+`sync.py` (wrapped by `sync.sh`) merges only the missing `layout:herdr-ade` / `mod:herdr-ade` entries into an app home and migrates legacy bindings.
 It makes a backup of the existing file first.
 
 ## Rules That Keep It Coherent

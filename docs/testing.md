@@ -22,7 +22,7 @@ and an unbalanced brace in a JSON layout.
 | `graph.test.mjs` | Tests the graph's log parsing (`parseLog` records and their bodies, refs), `assignLanes`, and the local-only set behind the empty dots against real checkouts: merges, a lane cap, a windowed history, a remote-tracking ref, a detached HEAD |
 | `repoCache.test.mjs` | Tests one `git status` per checkout, one scan at a time, faster while an agent works, none while the window is away |
 | `search.test.mjs` | Tests `rg --vimgrep` and `git grep` output, grouping, and which tool answers when `rg` is absent or refuses |
-| `checkouts.test.mjs` | Tests better-sidebar's ref-only checkout reads against real repositories: unborn, upstream, detached and linked worktrees, non-git folders |
+| `checkouts.test.mjs` | Tests `ade-sidebar`'s ref-only checkout reads against real repositories: unborn, upstream, detached and linked worktrees, non-git folders |
 | `projectIcons.test.mjs` | Tests the repo-logo fallback against real checkouts: only a shallow raster logo wins; SVG, empty and vanished files are not drawn |
 | `panelHarness.mjs` + `filesPanel` / `scmPanel` / `searchPanel` / `drawerTabs` / `brand` | Tests the panel element trees, headless |
 | `fileSelection.test.mjs` | Tests Files row selection: one click, ctrl-click, shift range, a drag onto a folder, and rows that disappear |
@@ -41,7 +41,7 @@ and an unbalanced brace in a JSON layout.
 | `i18n.test.mjs` | Tests that `en` and `zh` state the same things: no missing key, no duplicate, matching `{placeholders}` |
 | `platform.test.mjs` | Tests that a remote POSIX space keeps its own file operations on a Windows host. Windows creation quotes literal paths. |
 | `auditFixes.test.mjs` | Tests regression guards from the layout audit: scroll containers, runtime crash guards, host command dedup, editor ID uniqueness |
-| `test_sync.py` | Tests `sync.sh` primary/dev app-home selection, key merge, backups, `--dev` isolation, and `--launch` checks |
+| `test_sync.py` | Tests `sync.py` (and `sync.sh` wrapper) primary/dev app-home selection, key merge & migration, backups, stale-file pruning, `--check`, `--clean-legacy`, `--uninstall`, `--dev` isolation, and `--launch` checks |
 
 ## The Panel Harness
 

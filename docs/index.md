@@ -11,14 +11,14 @@ Read those rules first, then return here for background data.
 | [`architecture.md`](architecture.md) | The mod map, the layout geometry, and the rules that keep the parts coherent |
 | [`remote-files.md`](remote-files.md) | The single write path, the SHA-256 save protocol, size limits, image decoding |
 | [`testing.md`](testing.md) | Test suites, the headless panel harness, the live smoke checklist |
-| [`release.md`](release.md) | App homes, `sync.sh` flags (`--dev`, `--launch`), promotion of a verified dev build |
+| [`release.md`](release.md) | App homes, `sync.py`/`sync.sh` flags (`--dev`, `--launch`, `--check`, `--clean-legacy`, `--uninstall`), Release Please |
 
 ## Prerequisites
 
 - Install Herdr.
   On Windows/WSL the UI runs as `herdr-app.exe` while spaces are on `wsl` or SSH hosts.
   Set `HERDR_APP_EXE` when the app is not on `PATH`.
-- Install `bash` and `python3` for `scripts/sync.sh` and the Python tests.
+- Install `python3` (3.8+) for `scripts/sync.py` and the Python tests (`scripts/sync.sh` wraps it on POSIX).
   Install `node` for the `.mjs` tests.
 - For editor type hints: copy `herdr.d.ts` and `gpui-kit.d.ts` from your installed app home into `mods/herdr-ade/`.
   They are version-specific.
@@ -30,8 +30,8 @@ Always develop in this checkout.
 Sync into a **detached** app home:
 
 ```sh
-./scripts/sync.sh --dev            # sync mods, layout, themes, keys -> herdr-app-dev
-./scripts/sync.sh --dev --launch   # sync, then start the detached dev window
+python3 scripts/sync.py --dev      # sync mods, layout, themes, keys -> herdr-app-dev
+./scripts/sync.sh --dev --launch   # POSIX wrapper: sync, then start the detached dev window
 ```
 
 The dev window is a second app home (`.config/herdr-app-dev`).
@@ -119,16 +119,12 @@ layouts/herdr-ade.json     the 3-column layout, the 0 px ade-host block
 themes/herdr-ade-*.json    four themes: classic and modern, dark and light
 keys.json                  the source bindings sync.sh merges into an app home
 mods/herdr-ade/            the IDE mod: main.js, parts/, lib/, icons/, .d.ts
-mods/<13 orca mods>/       the shell, adapted from VladTemp27/herdr-orca
-mods/open-zed/            opens a folder in Zed; open-vscode's shape
-scripts/sync.sh            deploy to a detached or primary app home
+mods/<14 ade-* mods>/      the shell mods, all chrome icons bundled locally
+scripts/sync.py            cross-platform deployer (Windows, macOS, Linux)
+scripts/sync.sh            thin POSIX wrapper around scripts/sync.py
 tests/                     node --test suites + the panel harness, Python sync tests
 plans/                     planning notes (historical)
 ```
 
-`mods/` here contains **only** the ADE mods.
-The app home also contains Herdr shipped mods (`workspace-chrome`, `menu`, `new-menu`, `pane`, `tabs`, `worktree`, `workspace-status`, …).
-They are not in this repo and sync does not copy them.
-They are still necessary:
-the shell mods load 10 of `workspace-chrome`'s SVGs and the brand strip's search button opens Herdr's `picker`.
+All UI chrome icons are bundled inside this repo. Only Herdr's host dialogs (`picker`, `confirm`, `machine-add`) are opened by name.
 See [`architecture.md`](architecture.md).

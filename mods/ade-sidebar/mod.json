@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "ADE Sidebar",
+  "settings": {
+    "git": {
+      "retry_after": "15s"
+    }
+  }
+}

@@ -6,9 +6,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { EDITORS, editorsFrom, probeScript } from "../mods/my-new-menu/editors.js";
-import { cliArgs, folderOf as folderOfZed, resolveHost, uriPath, zedUrl } from "../mods/open-zed/uri.js";
-import { folderOf as folderOfVscode } from "../mods/open-vscode/uri.js";
+import { EDITORS, editorsFrom, probeScript } from "../mods/ade-new-menu/editors.js";
+import { cliArgs, folderOf as folderOfZed, resolveHost, uriPath, zedUrl } from "../mods/ade-open-zed/uri.js";
+import { folderOf as folderOfVscode } from "../mods/ade-open-vscode/uri.js";
 
 test("zed links and cli arguments for local, ssh and wsl folders", () => {
   assert.equal(uriPath("C:\\Users\\dev\\my app"), "/C:/Users/dev/my%20app");
@@ -104,7 +104,7 @@ for (const [name, folderOf] of [["open-zed", folderOfZed], ["open-vscode", folde
 
 // The action mods carry their own copy (a mod never imports a sibling mod): keep them on it.
 test("the run actions resolve their folder through folderOf", () => {
-  for (const file of ["mods/t3-actions/main.js", "mods/my-tabs/actions.js"]) {
+  for (const file of ["mods/ade-actions/main.js", "mods/ade-tabs/actions.js"]) {
     const text = readFileSync(join(import.meta.dirname, "..", file), "utf8");
     assert.match(text, /const folder = cwd \|\| folderOf\(f, sp, panes\(\)\);/, file);
     assert.doesNotMatch(text, /f\?\.cwd \|\|/, file);

@@ -13,7 +13,7 @@ const aside = (status) => ({
 });
 
 async function header(status) {
-  const { default: Pane, nodeOf } = await loadPanel(`../mods/my-pane/main.js?${status}`, {
+  const { default: Pane, nodeOf } = await loadPanel(`../mods/ade-pane/main.js?${status}`, {
     props: () => ({ pane: "p1" }),
     panes: () => [aside(status)],
     home: () => "/home/dev",

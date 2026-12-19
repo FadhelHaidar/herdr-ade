@@ -4,7 +4,7 @@
 // lines, comment, collect them, copy them for an agent.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
-import { props, theme, settings, shared, setShared, openOverlay, closeOverlay, spaces } from "herdr";
+import { props, theme, settings, shared, setShared, openOverlay, closeOverlay, spaces, checking } from "herdr";
 import { t } from "../lib/i18n.js";
 import { git, here } from "../lib/git.js";
 import { fileDiff, commitFileDiff, unifiedRows, splitRows, discard, ahead, push, history, commitFiles } from "../lib/changes.js";
@@ -65,8 +65,9 @@ export class Diff {
     this.wakeTask = null;
     // A re-target arrives while render() runs, and the host drops any task
     // started from there, so this loop, started in init, applies it instead.
-    this.targetTask = this.mode === "tab" ? cx.timer.every(150, (cx) => this.tickTab(cx)) : null;
+    this.targetTask = (this.mode === "tab" && !checking()) ? cx.timer.every(150, (cx) => this.tickTab(cx)) : null;
     if (this.mode === "tab" && this.space) adoptDiffTab(cx, { space: this.space, root: p.root ?? null, on: this.on });
+    if (checking()) return;
     const knownBranch = (this.space == null || current.space?.id === this.space) ? current.branch : null;
     cx.spawn(async (cx) => {
       if (p.root) {

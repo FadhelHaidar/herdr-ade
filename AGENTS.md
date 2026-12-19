@@ -8,16 +8,16 @@ editor, main-panel `diff`, `review`, `finder`, `fileMenu`, `link.js`, and the 0 
 
 Two things about the mod set that bite:
 
-- Only 4 of the 13 shell mods are drawn by the layout (`better-sidebar`, `my-tabs`,
-  `my-pane`, `my-status`, plus the IDE's own `brand` and `drawer` blocks); the other 9
-  (`t3-actions`, `live-ports`, `my-menu`, `my-new-menu`, `my-worktree`, `new-project`,
-  `new-worktree`, `open-vscode`, `project-settings`) open as overlays or popups, and so
-  does `open-zed`, a copy of `open-vscode` for Zed. A change there
-  shows up only when you trigger it — see the tables in
+- Only 4 of the 14 `ade-*` shell mods are drawn by the layout (`ade-sidebar`, `ade-tabs`,
+  `ade-pane`, `ade-status`, plus the IDE's own `brand` and `drawer` blocks); the other 10
+  (`ade-actions`, `ade-ports`, `ade-menu`, `ade-new-menu`, `ade-worktree`, `ade-new-project`,
+  `ade-new-worktree`, `ade-open-vscode`, `ade-open-zed`, `ade-project-settings`) open as overlays
+  or popups. A change there shows up only when you trigger it — see the tables in
   [`docs/architecture.md`](docs/architecture.md).
-- The shell mods load their icons from **`mods/workspace-chrome/`**, which is a
-  stock Herdr mod and is not in this repo. Do not "fix" those paths or copy the
-  icons in; the IDE mod's own icons live in `mods/herdr-ade/icons/`.
+- All UI chrome icons are bundled inside this repo (`mods/herdr-ade/icons/` and each
+  `ade-*` mod's folder). Do not reintroduce references to stock `mods/workspace-chrome/`
+  or `mods/pane/` SVGs — `tests/auditFixes.test.mjs` enforces this and `cloned_from`-free
+  `mod.json` files for `herdr-pkg` compatibility.
 
 ## Documentation map
 
@@ -29,7 +29,7 @@ Two things about the mod set that bite:
 | [`docs/architecture.md`](docs/architecture.md) | you touch a part, a lib, the layout, or shared state |
 | [`docs/remote-files.md`](docs/remote-files.md) | you touch saving, reading, or images |
 | [`docs/testing.md`](docs/testing.md) | you add a panel, a test, or run the smoke test |
-| [`docs/release.md`](docs/release.md) | you run `sync.sh` or promote a build |
+| [`docs/release.md`](docs/release.md) | you run `sync.py`/`sync.sh`, promote a build, or release with Release Please |
 | `plans/` | history only: planning notes. Do not edit or reorganize. |
 
 `$HERDR_APP_HOME/AGENTS.md` is a **different file**: Herdr's own installed guide to
@@ -86,6 +86,7 @@ python3 -c 'import json, glob; [json.load(open(f)) for f in glob.glob("**/*.json
 ```
 
 Develop in this repo and sync to the detached app home
-(`./scripts/sync.sh --dev --launch`; omit `--dev` only when promoting to the
-primary config). Passing tests does not replace the live smoke test in
+(`python3 scripts/sync.py --dev --launch` or `./scripts/sync.sh --dev --launch`; omit `--dev`
+only when promoting to the primary config, add `--check` to run `herdr-app check` across all 15
+mods before writing). Passing tests does not replace the live smoke test in
 [`docs/testing.md`](docs/testing.md).

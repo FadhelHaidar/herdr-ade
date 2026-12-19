@@ -14,7 +14,7 @@
     14,
     12
   ],
-  "terminal_menu": "my-menu",
+  "terminal_menu": "ade-menu",
   "preview": "preview.png",
   "children": [
     {
@@ -63,7 +63,7 @@
                   },
                   "min": 90,
                   "content": {
-                    "mod": "better-sidebar"
+                    "mod": "ade-sidebar"
                   }
                 }
               ]
@@ -88,7 +88,7 @@
                   "type": "block",
                   "window_drag": true,
                   "content": {
-                    "mod": "my-tabs"
+                    "mod": "ade-tabs"
                   }
                 }
               ]
@@ -114,7 +114,7 @@
                         "pane": {
                           "header": {
                             "content": {
-                              "mod": "my-pane"
+                              "mod": "ade-pane"
                             },
                             "reveal": "always",
                             "height": 30,
@@ -174,7 +174,7 @@
           "id": "status",
           "type": "block",
           "content": {
-            "mod": "my-status"
+            "mod": "ade-status"
           }
         }
       ]

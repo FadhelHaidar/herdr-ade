@@ -17,19 +17,49 @@ To build, test, or change a mod, read **[`docs/`](docs/index.md)**.
 
 ## Install
 
+Requires **Herdr Desktop**, **Python 3.8+**, and **`git`** (optional: `rg` for faster search, `gh` for PR/issue worktree lookup and higher GitHub API limits with `herdr-pkg`).
+
+### Standalone installer (`scripts/sync.py` / `scripts/sync.sh`)
+
 ```sh
-./scripts/sync.sh            # install into your ~/.config/herdr-app
-./scripts/sync.sh --dev      # into ~/.config/herdr-app-dev (a second window)
+# macOS / Linux / WSL
+./scripts/sync.sh                  # install into ~/.config/herdr-app
+./scripts/sync.sh --check          # run `herdr-app check` on all 15 staged mods first
+./scripts/sync.sh --dev            # install into ~/.config/herdr-app-dev (a second window)
+
+# Native Windows (PowerShell or CMD)
+python scripts/sync.py             # install into %USERPROFILE%\.config\herdr-app
+python scripts/sync.py --check
+python scripts/sync.py --dev
 ```
 
-`sync.sh` copies these files:
+The installer copies these files:
 
-- `mods/` (the 13 Orca shell mods, `open-zed` and `herdr-ade`)
-- `themes/herdr-ade-*.json` and `layouts/herdr-ade.json`
+- `mods/` (`herdr-ade` and the 14 `ade-*` shell mods, with all chrome icons bundled locally)
+- `themes/herdr-ade-*.json`, `layouts/herdr-ade.json`, and `preview.png`
 - The `layout:herdr-ade` / `mod:herdr-ade` bindings in `keys.json`
+
+Upgrades automatically migrate legacy `better-sidebar.*` / `my-tabs.*` key bindings and prune deleted files inside owned mod folders while preserving `*.d.ts`, `jsconfig.json`, `runtime.json`, and `.cache/`.
+Old unprefixed folders from earlier releases (if present) are left untouched by default so any separate `herdr-orca` install keeps working; pass `--clean-legacy` to remove them.
+To uninstall cleanly (removing only unmodified default bindings and matching `preview.png`), run `python scripts/sync.py --uninstall` (add `--dev` for the dev home).
 
 The script makes a backup of `keys.json` before it changes it.
 Then press `Ctrl+Shift+L` and select `herdr-ade`.
+
+### With `herdr-pkg`
+
+```sh
+P=~/.config/herdr-app/mods/pkg/pkg.py
+python3 "$P" install FadhelHaidar/herdr-ade --yes
+# Or pin a release tag:
+python3 "$P" install FadhelHaidar/herdr-ade --ref v1.0.0 --yes
+```
+
+Notes for `herdr-pkg` users:
+
+- All 14 shell mods use the `ade-*` prefix (and have no `cloned_from`), so installing alongside `herdr-orca` or community mods never clashes.
+- If you installed via `sync.py`/`sync.sh` first, `herdr-pkg`'s auto-adopt only searches the top 300 repos per GitHub topic, so adopt explicitly with `--from FadhelHaidar/herdr-ade` (one name per call).
+- `herdr-pkg` manages `mods/`, `layouts/`, and `keys.json` only; copy `themes/herdr-ade-*.json` manually if you want the bundled ADE themes.
 
 For `--dev`, add `--launch` to start the detached window.
 Or set `HERDR_APP_HOME` to the same folder.
@@ -45,8 +75,8 @@ It also moves a broken `keys.json` aside.
 
 | Area | Content |
 |---|---|
-| Left sidebar (268 px) | Orca `better-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (note, live ports), worktree notes, and a footer with the agent count. |
-| Center workspace | Pill tab bar (`my-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`t3-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `my-pane` headers. Bottom status bar, 28 px (`my-status` and `live-ports`). |
+| Left sidebar (268 px) | `ade-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (note, live ports), worktree notes, and a footer with the agent count. |
+| Center workspace | Pill tab bar (`ade-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`ade-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs with `ade-pane` headers. Bottom status bar, 28 px (`ade-status` and `ade-ports`). |
 | Right panel (368 px, fixed; a narrow window squeezes it to 220) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 
 The Files tree works by right-click: a row gives New File, New Folder, Rename, Delete, copy path, open and reveal; the empty space below the tree gives New File and New Folder in the workspace root. A row click opens a file; once the tree holds the keyboard, `↑`/`↓` move a highlight and `Enter` opens it.
@@ -55,7 +85,7 @@ A 0 px command host is always mounted.
 Thus the global commands (`newTerminal`, `find`, `diff`, `search`, `focusSidebar`) operate even when the right panel is hidden.
 
 A project's sidebar icon is the GitHub owner's avatar once it downloads, else a raster logo in the repository (`logo.png`, `public/favicon.png`; not an SVG, which can be a template glyph and draw nothing), else a coloured tile with the project's initial.
-A space menu closes the hover card and the live-ports popup, so neither is left underneath the Project settings dialog.
+A space menu closes the hover card and the `ade-ports` popup, so neither is left underneath the Project settings dialog.
 
 The `+` menu opens the focused folder in VS Code or in Zed.
 A row reads *not installed* while this computer has neither that editor's CLI nor its URL scheme.
@@ -232,5 +262,5 @@ Data about build, test and ship operations is in [`docs/`](docs/index.md).
 MIT © 2026 Fadhel Haidar — see [`LICENSE`](LICENSE).
 That covers this repo's own code, layouts, themes and docs.
 Files derived from other projects keep their own terms:
-the Orca shell mods and the IDE parts taken from Herdr's shipped mods are Apache-2.0, the Lucide icons are ISC, the Material file icons are MIT and `mods/open-zed/zed.svg` is AGPL-3.0-or-later.
+the Orca-derived shell mods and the IDE parts taken from Herdr's shipped mods are Apache-2.0, the Lucide icons are ISC, the Material file icons are MIT and `mods/ade-open-zed/zed.svg` is AGPL-3.0-or-later.
 [`NOTICE`](NOTICE) and [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE) name each upstream, with the full texts in [`licenses/`](licenses), [`mods/herdr-ade/LICENSE-Herdr.txt`](mods/herdr-ade/LICENSE-Herdr.txt) and beside the icons.

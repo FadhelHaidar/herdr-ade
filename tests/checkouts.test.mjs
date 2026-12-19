@@ -1,4 +1,4 @@
-// Ref-only checkout reads in better-sidebar/git/checkouts.js: 0 `git status`
+// Ref-only checkout reads in ade-sidebar/git/checkouts.js: 0 `git status`
 // spawns, normal branches with/without upstream, unborn branches, detached HEAD,
 // linked worktrees, non-git directories, and `includeAheadBehind: false`.
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ const mock = "data:text/javascript," + encodeURIComponent(`
   export const exec = (...args) => globalThis.adeCheckoutsHost.exec(...args);
 `);
 const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url: mock, shortCircuit: true } : next(id, ctx) });
-const { readCheckout } = await import("../mods/better-sidebar/git/checkouts.js");
+const { readCheckout } = await import("../mods/ade-sidebar/git/checkouts.js");
 hook.deregister();
 
 const run = (cmd, args, { cwd } = {}) => new Promise((resolve, reject) => {

@@ -5,13 +5,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadPanel, context, walk } from "./panelHarness.mjs";
 
-const KEY = "live-ports.popup";
+const KEY = "ade.ports.popup";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function button(seed) {
   const store = {};
   const calls = [];
-  const { default: LivePorts, nodeOf } = await loadPanel("../mods/live-ports/main.js", {
+  const { default: LivePorts, nodeOf } = await loadPanel("../mods/ade-ports/main.js", {
     shared: (k) => store[k],
     setShared: (k, v) => { store[k] = v; },
     openOverlay: (spec) => { calls.push({ open: spec }); return `ov${calls.length}`; },
@@ -90,7 +90,7 @@ test("a popup closed by something else opens again on the next press", async () 
 
 test("the popup forgets itself when the host closes it", async () => {
   let wrote = null;
-  const { default: LivePorts } = await loadPanel("../mods/live-ports/main.js?popup=close", {
+  const { default: LivePorts } = await loadPanel("../mods/ade-ports/main.js?popup=close", {
     props: () => ({ view: "popup", overlay: "ov5" }),
     setShared: (k, v) => { wrote = [k, v]; },
   });
@@ -103,7 +103,7 @@ test("the popup forgets itself when the host closes it", async () => {
 
 test("the button's own copy leaves the popup flag alone when it closes", async () => {
   let wrote = 0;
-  const { default: LivePorts } = await loadPanel("../mods/live-ports/main.js?button=close", {
+  const { default: LivePorts } = await loadPanel("../mods/ade-ports/main.js?button=close", {
     setShared: () => { wrote++; },
   });
   const panel = new LivePorts();
@@ -145,7 +145,7 @@ test("a stray terminal in another checkout does not steal that project's ports",
     cwds: { 77: "/work/recon" },
     git: { "/work/ppt": "/work/ppt", "/work/recon": "/work/recon" },
   });
-  const { scanPorts, resetToolCache } = await loadPanel("../mods/live-ports/scan.js?stray=1", { exec });
+  const { scanPorts, resetToolCache } = await loadPanel("../mods/ade-ports/scan.js?stray=1", { exec });
   resetToolCache();
   const spaces = [
     { id: "ppt", name: "ppt-master", machine: null, folder: "/work/ppt", tabs: [{ id: "t1" }, { id: "t2" }] },
@@ -168,7 +168,7 @@ test("a project whose own folder is the checkout keeps it over a space made ther
     cwds: { 77: "/work/recon" },
     git: { "/work/ppt": "/work/ppt", "/work/recon": "/work/recon" },
   });
-  const { scanPorts, resetToolCache } = await loadPanel("../mods/live-ports/scan.js?made=1", { exec });
+  const { scanPorts, resetToolCache } = await loadPanel("../mods/ade-ports/scan.js?made=1", { exec });
   resetToolCache();
   const spaces = [
     { id: "ppt", name: "ppt-master", machine: null, folder: "/work/recon", tabs: [{ id: "t1" }] },
@@ -189,7 +189,7 @@ test("a process that changes folder takes its port with it", async (t) => {
     cwds: { 42: "/work/ppt" },
     git: { "/work/ppt": "/work/ppt", "/work/recon": "/work/recon" },
   });
-  const { scanPorts, resetToolCache } = await loadPanel("../mods/live-ports/scan.js?chdir=1", { exec });
+  const { scanPorts, resetToolCache } = await loadPanel("../mods/ade-ports/scan.js?chdir=1", { exec });
   resetToolCache();
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const spaces = [

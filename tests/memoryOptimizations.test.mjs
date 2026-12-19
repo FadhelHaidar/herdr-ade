@@ -13,6 +13,13 @@ globalThis.localStorage = {
 };
 
 const flush = () => new Promise((r) => setTimeout(r, 15));
+async function waitFor(predicate, timeoutMs = 1000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error("waitFor timed out");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
 
 test("Drawer lazy-initializes tabs, avoids render-phase child init, stops watchers on hide, and evicts Search hits after 60s", async () => {
   store.clear();
@@ -299,7 +306,7 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
   // Markdown tab allocates only mdScroll and renders top-level blocks as direct children of md-${id}.
   const md = new EditorPart();
   md.init({ path: activePath, on: null, root: "/repo", space: "s1" }, cx);
-  await flush();
+  await waitFor(() => md.kind === "markdown");
   assert.ok(md.mdScroll, "markdown allocates mdScroll");
   assert.equal(md.mermaidScroll, null, "markdown does not allocate mermaidScroll");
   assert.equal(md.imageScroll, null, "markdown does not allocate imageScroll");
@@ -426,7 +433,7 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
   // Standalone .mmd allocates only mermaidScroll; .svg allocates only imageScroll; plain .js allocates none.
   const mmd = new EditorPart();
   mmd.init({ path: "/repo/diagram.mmd", on: null, root: "/repo", space: "s1" }, cx);
-  await flush();
+  await waitFor(() => mmd.kind === "mermaid");
   assert.equal(mmd.mdScroll, null);
   assert.ok(mmd.mermaidScroll);
   assert.equal(mmd.imageScroll, null);
@@ -436,7 +443,7 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
 
   const svgPart = new EditorPart();
   svgPart.init({ path: "/repo/logo.svg", on: null, root: "/repo", space: "s1" }, cx);
-  await flush();
+  await waitFor(() => svgPart.kind === "svg");
   assert.equal(svgPart.mdScroll, null);
   assert.equal(svgPart.mermaidScroll, null);
   assert.ok(svgPart.imageScroll);
@@ -446,7 +453,7 @@ test("EditorPart retains a per-kind ScrollHandle and restores Markdown preview s
 
   const jsPart = new EditorPart();
   jsPart.init({ path: "/repo/index.js", on: null, root: "/repo", space: "s1" }, cx);
-  await flush();
+  await waitFor(() => jsPart.kind === "text");
   assert.equal(jsPart.mdScroll, null);
   assert.equal(jsPart.mermaidScroll, null);
   assert.equal(jsPart.imageScroll, null);
@@ -531,11 +538,11 @@ test("Diff defers inputs & split rows, skips dialog targetTask, virtualizes comm
   tab.close();
 });
 
-test("my-tabs consolidates tabs, actions, panel-toggle, window buttons, and commands", async () => {
+test("ade-tabs consolidates tabs, actions, panel-toggle, window buttons, and commands", async () => {
   const runs = [];
   const sharedMap = {
-    "t3-actions": { list: [{ id: "a1", name: "Dev", command: "npm run dev", icon: "play", place: "tab" }], last: "a1" },
-    "better-sidebar.space-order": ["s1", "s2"],
+    "ade.actions": { list: [{ id: "a1", name: "Dev", command: "npm run dev", icon: "play", place: "tab" }], last: "a1" },
+    "ade.space-order": ["s1", "s2"],
   };
   let nextCmdResolve;
   const host = {
@@ -550,7 +557,7 @@ test("my-tabs consolidates tabs, actions, panel-toggle, window buttons, and comm
     run: (name, args) => { runs.push([name, args]); },
     nextCommand: () => new Promise((r) => { nextCmdResolve = r; }),
   };
-  const { default: Tabs, nodeOf } = await loadPanel("../mods/my-tabs/main.js?consolidated=1", host);
+  const { default: Tabs, nodeOf } = await loadPanel("../mods/ade-tabs/main.js?consolidated=1", host);
   globalThis.__adePanelHost = host;
   const cx = context();
   const tabs = new Tabs();
@@ -561,7 +568,7 @@ test("my-tabs consolidates tabs, actions, panel-toggle, window buttons, and comm
     assert.ok(ids.includes(id), `consolidated top bar renders #${id}`);
   }
 
-  // Test command handling hosted in my-tabs.
+  // Test command handling hosted in ade-tabs.
   nextCmdResolve("toggle-panel");
   await flush();
   assert.deepEqual(runs.pop(), ["layout.toggle", { id: "panel" }]);
@@ -572,11 +579,11 @@ test("my-tabs consolidates tabs, actions, panel-toggle, window buttons, and comm
 
   nextCmdResolve("delete-action:a1");
   await flush();
-  assert.deepEqual(sharedMap["t3-actions"].list, []);
+  assert.deepEqual(sharedMap["ade.actions"].list, []);
   tabs.close();
 });
 
-test("my-status consolidates status bar and runs adaptive live-ports cadence", async () => {
+test("ade-status consolidates status bar and runs adaptive ade-ports cadence", async () => {
   const sharedMap = {};
   let nonAgentPane = null;
   let execCalls = 0;
@@ -592,7 +599,7 @@ test("my-status consolidates status bar and runs adaptive live-ports cadence", a
     setShared: (k, v) => { sharedMap[k] = v; },
     exec: async () => { execCalls++; return { code: 0, stdout: "", stderr: "" }; },
   };
-  const { default: WorkspaceStatus, nodeOf } = await loadPanel("../mods/my-status/main.js?consolidated=1", host);
+  const { default: WorkspaceStatus, nodeOf } = await loadPanel("../mods/ade-status/main.js?consolidated=1", host);
   globalThis.__adePanelHost = host;
   const cx = {
     ...context(),
@@ -622,7 +629,7 @@ test("my-status consolidates status bar and runs adaptive live-ports cadence", a
   status.close();
 });
 
-test("better-sidebar Spaces embeds Footer reusing agents.view and drops 500ms loop", async () => {
+test("ade-sidebar Spaces embeds Footer reusing agents.view and drops 500ms loop", async () => {
   const everyIntervals = [];
   const host = {
     spaces: () => [{ id: "s1", name: "app", active: true, folder: "/repo", tabs: [{ id: "t1", name: "Claude" }] }],
@@ -630,7 +637,7 @@ test("better-sidebar Spaces embeds Footer reusing agents.view and drops 500ms lo
     agents: () => [{ address: "t1", space: "s1", tab: "t1", pane: "p1", status: "blocked", focused: true, program: { name: "Claude" } }],
     terminals: () => [{ address: "t1", state: "live" }],
   };
-  const { Spaces, nodeOf } = await loadPanel("../mods/better-sidebar/views/spaces.js?embeddedfooter=1", host);
+  const { Spaces, nodeOf } = await loadPanel("../mods/ade-sidebar/views/spaces.js?embeddedfooter=1", host);
   globalThis.__adePanelHost = host;
   const cx = {
     ...context(),

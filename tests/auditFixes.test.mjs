@@ -5,9 +5,9 @@ import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { loadPanel, context, walk } from "./panelHarness.mjs";
-import { folderUri, uriPath } from "../mods/open-vscode/uri.js";
-import { yamlScript, hookEnv } from "../mods/new-worktree/hooks.js";
-import { yamlScript as psYamlScript, hookEnv as psHookEnv } from "../mods/project-settings/hooks.js";
+import { folderUri, uriPath } from "../mods/ade-open-vscode/uri.js";
+import { yamlScript, hookEnv } from "../mods/ade-new-worktree/hooks.js";
+import { yamlScript as psYamlScript, hookEnv as psHookEnv } from "../mods/ade-project-settings/hooks.js";
 
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 
@@ -189,7 +189,7 @@ test("Files, Review, Finder, Spaces, and ProjectSettings render native scroll + 
   assert.ok(finPopNodes.some((x) => x.node.id === "finder-list" && x.node.tag === "v_virtual_list"));
   assert.ok(finPopNodes.some((x) => x.node.tag === "scrollbar" && x.node.id === "vertical:finder-list"));
 
-  const { Spaces, nodeOf: spNode } = await loadPanel("../mods/better-sidebar/views/spaces.js?scroll=1", {
+  const { Spaces, nodeOf: spNode } = await loadPanel("../mods/ade-sidebar/views/spaces.js?scroll=1", {
     spaces: () => [{ id: "s1", name: "app", active: true, folder: "/repo", tabs: [] }],
   });
   const spacesView = new Spaces();
@@ -198,7 +198,7 @@ test("Files, Review, Finder, Spaces, and ProjectSettings render native scroll + 
   assert.ok(spNodes.some((x) => x.node.id === "spaces-list" && x.node.calls.some(([m]) => m === "overflow_y_scroll")));
   assert.ok(spNodes.some((x) => x.node.tag === "scrollbar" && x.node.id === "vertical:spaces-list"));
 
-  const { default: ProjectSettings, nodeOf: psNode } = await loadPanel("../mods/project-settings/main.js?scroll=1", {
+  const { default: ProjectSettings, nodeOf: psNode } = await loadPanel("../mods/ade-project-settings/main.js?scroll=1", {
     props: () => ({ folder: "/repo", overlay: "ov1" }),
   });
   const psView = new ProjectSettings();
@@ -242,7 +242,7 @@ test("hooks.js yamlScript ignores nested setup: keys and normalizes Windows slas
 });
 
 test("new-worktree/git.js tilde respects path boundaries and indexPRsByIssue indexes PR links", async () => {
-  const { tilde, indexPRsByIssue } = await loadPanel("../mods/new-worktree/git.js?util=1", {});
+  const { tilde, indexPRsByIssue } = await loadPanel("../mods/ade-new-worktree/git.js?util=1", {});
   assert.equal(tilde("/home/alice/repo", "/home/alice"), "~/repo");
   assert.equal(tilde("/home/alice2/repo", "/home/alice"), "/home/alice2/repo");
   assert.equal(tilde("C:\\Users\\alice\\repo", "C:\\Users\\alice"), "~/repo");
@@ -272,7 +272,7 @@ test("better-sidebar Spaces click-to-select and drag-to-reorder survive capture-
     { id: "s1", name: "proj-a", active: true, folder: "/repo-a", tabs: [] },
     { id: "s2", name: "proj-b", active: false, folder: "/repo-b", tabs: [] },
   ];
-  const { Spaces, nodeOf } = await loadPanel("../mods/better-sidebar/views/spaces.js?select=1", {
+  const { Spaces, nodeOf } = await loadPanel("../mods/ade-sidebar/views/spaces.js?select=1", {
     spaces: () => spaceList,
     panes: () => [],
     run: (name, args) => { runs.push([name, args]); },
@@ -358,7 +358,7 @@ test("my-tabs drag-to-reorder survives capture-phase on_window_mouse_up", async 
       ],
     },
   ];
-  const { default: Tabs, nodeOf } = await loadPanel("../mods/my-tabs/main.js?drag=1", {
+  const { default: Tabs, nodeOf } = await loadPanel("../mods/ade-tabs/main.js?drag=1", {
     spaces: () => spaceList,
     panes: () => [],
     run: (name, args) => { runs.push([name, args]); },
@@ -418,7 +418,7 @@ test("my-tabs drag-to-reorder survives capture-phase on_window_mouse_up", async 
 });
 
 test("better-sidebar renders Orca-style unified bordered hover/active cards for spaces and agents", async () => {
-  const { withAlpha } = await loadPanel("../mods/better-sidebar/views/ui.js?orca=1", {});
+  const { withAlpha } = await loadPanel("../mods/ade-sidebar/views/ui.js?orca=1", {});
   assert.equal(withAlpha("#fff", "24"), "#ffffff24");
   assert.equal(withAlpha("#fafafa", "33"), "#fafafa33");
   assert.equal(withAlpha("#ffffff1a", "24"), "#ffffff24");
@@ -431,7 +431,7 @@ test("better-sidebar renders Orca-style unified bordered hover/active cards for 
     { address: "t1", space: "s1", tab: "t1", pane: "p1", status: "idle", focused: true, program: { name: "Antigravity" } },
   ];
 
-  const { Spaces, nodeOf: spNode } = await loadPanel("../mods/better-sidebar/views/spaces.js?orca=1", {
+  const { Spaces, nodeOf: spNode } = await loadPanel("../mods/ade-sidebar/views/spaces.js?orca=1", {
     spaces: () => spaceList,
     panes: () => [{ id: "p1", tab: "t1", cwd: "/repo" }],
     agents: () => agentList,
@@ -534,54 +534,54 @@ test("popup overlays with absolute scroll areas set explicit heights so they do 
 
   const cx = context();
 
-  // 1. live-ports popup
-  const { default: LivePorts, nodeOf: lpNode } = await loadPanel("../mods/live-ports/main.js?popup=1", {
+  // 1. ade-ports popup
+  const { default: LivePorts, nodeOf: lpNode } = await loadPanel("../mods/ade-ports/main.js?popup=1", {
     props: () => ({ view: "popup", overlay: "ov-ports", height: 290 }),
     spaces: () => [{ id: "s1", name: "herdr-ade", active: true }],
-    shared: (k) => k === "live-ports" ? {
+    shared: (k) => k === "ade.ports" ? {
       bySpace: { s1: [{ pid: 100, port: 3000, name: "node", address: "127.0.0.1:3000", machine: null }] },
       external: [],
     } : undefined,
   });
   const lp = new LivePorts();
   lp.init({}, cx);
-  assertScrollHasSizedAncestor(lpNode, lp.render(cx), "ports-list", "live-ports");
+  assertScrollHasSizedAncestor(lpNode, lp.render(cx), "ports-list", "ade-ports");
 
-  // 2. better-sidebar Groups popups (projects, move, menu)
+  // 2. ade-sidebar Groups popups (projects, move, menu)
   for (const [mode, scrollId, extra] of [
     ["projects", "groups-projects-list", { group: "g1", projects: [{ key: "space:s1", name: "app" }] }],
     ["move", "groups-move-list", { key: "space:s1", name: "app", machine: null }],
     ["menu", "groups-menu-list", { group: "g1", projects: [], machine: null, shown: ["g1"] }],
   ]) {
-    const { Groups, nodeOf: grNode } = await loadPanel(`../mods/better-sidebar/views/groups.js?popup=${mode}`, {
+    const { Groups, nodeOf: grNode } = await loadPanel(`../mods/ade-sidebar/views/groups.js?popup=${mode}`, {
       props: () => ({ view: "groups", mode, overlay: "ov-g", ...extra }),
       spaces: () => [{ id: "s1", name: "app", active: true }],
-      shared: (k) => k === "better-sidebar.groups" ? { groups: [{ id: "g1", name: "Work", color: "ansi4" }], projects: {}, folds: {} } : undefined,
+      shared: (k) => k === "ade.groups" ? { groups: [{ id: "g1", name: "Work", color: "ansi4" }], projects: {}, folds: {} } : undefined,
     });
     const g = new Groups();
     g.init({}, cx);
     assertScrollHasSizedAncestor(grNode, g.render(cx), scrollId, `groups:${mode}`);
   }
 
-  // 3. my-new-menu popup
-  const { default: NewMenu, nodeOf: nmNode } = await loadPanel("../mods/my-new-menu/main.js?popup=1", {
+  // 3. ade-new-menu popup
+  const { default: NewMenu, nodeOf: nmNode } = await loadPanel("../mods/ade-new-menu/main.js?popup=1", {
     props: () => ({ overlay: "ov-nm" }),
     keys: () => [],
     spaces: () => [{ id: "s1", name: "app", active: true }],
-    shared: (k) => k === "new-menu.agents" ? { "": [{ key: "claude", name: "Claude", installed: true, icon: "icons/claude.svg", run: ["claude"] }] } : undefined,
+    shared: (k) => k === "ade.new-menu.agents" ? { "": [{ key: "claude", name: "Claude", installed: true, icon: "icons/claude.svg", run: ["claude"] }] } : undefined,
   });
   const nm = new NewMenu();
   nm.init({}, cx);
-  assertScrollHasSizedAncestor(nmNode, nm.render(cx), "new-menu-agents", "my-new-menu");
+  assertScrollHasSizedAncestor(nmNode, nm.render(cx), "new-menu-agents", "ade-new-menu");
 
-  // 4. t3-actions menu popup
-  const { default: Actions, nodeOf: actNode } = await loadPanel("../mods/t3-actions/main.js?popup=1", {
+  // 4. ade-actions menu popup
+  const { default: Actions, nodeOf: actNode } = await loadPanel("../mods/ade-actions/main.js?popup=1", {
     props: () => ({ actions: "menu", overlay: "ov-act" }),
-    shared: (k) => k === "t3-actions" ? { list: [{ id: "a1", name: "Dev", command: "npm run dev", icon: "play", place: "tab" }] } : undefined,
+    shared: (k) => k === "ade.actions" ? { list: [{ id: "a1", name: "Dev", command: "npm run dev", icon: "play", place: "tab" }] } : undefined,
   });
   const act = new Actions();
   act.init({}, cx);
-  assertScrollHasSizedAncestor(actNode, act.render(cx), "actions-list", "t3-actions");
+  assertScrollHasSizedAncestor(actNode, act.render(cx), "actions-list", "ade-actions");
 });
 
 test("unified Diff prevents vertical trackpad scrolls from scrolling horizontally (diagonal scroll)", async () => {
@@ -700,7 +700,7 @@ test("EditorPart.poll() skips background tabs and polls immediately when reactiv
 });
 
 test("live-ports caches missing lsof only on spawn rejection (not macOS code 1) and backs off when both absent", async () => {
-  const { scanPorts, resetToolCache } = await loadPanel("../mods/live-ports/scan.js?tools=1", {
+  const { scanPorts, resetToolCache } = await loadPanel("../mods/ade-ports/scan.js?tools=1", {
     exec: async () => ({ code: 1, stdout: "", stderr: "" }),
   });
   const calls = [];
@@ -763,7 +763,7 @@ test("better-sidebar right-edge icon rails align Spaces +, machine +, green dot,
   const agentList = [
     { address: "t1", space: "s1", tab: "t1", pane: "p1", status: "working", focused: true, program: { name: "Claude" } },
   ];
-  const { Spaces, nodeOf } = await loadPanel("../mods/better-sidebar/views/spaces.js?rails=1", {
+  const { Spaces, nodeOf } = await loadPanel("../mods/ade-sidebar/views/spaces.js?rails=1", {
     spaces: () => spaceList,
     panes: () => [{ pane: "p1", tab: "t1", cwd: "/repo" }],
     agents: () => agentList,
@@ -797,11 +797,11 @@ test("Spaces watch noise filter preserves branches named index/objects and askIc
   const { join } = await import("node:path");
   const home = mkdtempSync(join(tmpdir(), "ade-spaces-icons-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const rel = "data/paddock-icons/github/octocat.png";
-  mkdirSync(join(home, "data/paddock-icons/github"), { recursive: true });
+  const rel = "data/ade-icons/github/octocat.png";
+  mkdirSync(join(home, "data/ade-icons/github"), { recursive: true });
   writeFileSync(join(home, rel), Buffer.from("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "latin1"));
 
-  const { Spaces, isGitDirWatchNoise } = await loadPanel("../mods/better-sidebar/views/spaces.js?watchicons=1", {
+  const { Spaces, isGitDirWatchNoise } = await loadPanel("../mods/ade-sidebar/views/spaces.js?watchicons=1", {
     appHome: () => home,
     window: () => ({ platform: "linux", active: true }),
     exec: async () => { throw new Error("network offline"); },
@@ -863,4 +863,36 @@ test("Diff.init notifies on late branch lookup and Diff.reload drops stale overl
   assert.equal(part.branch, "feature/fast");
   assert.ok(notifies > beforeBranchNotify, "late branch resolution triggers cx.notify()");
   part.close();
+});
+
+test("mods are self-contained, ade-namespaced, herdr-pkg adoptable, and bundle all static SVG icons", async () => {
+  const modsRoot = join(process.cwd(), "mods");
+  const modDirs = (await readdir(modsRoot, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .map((entry) => entry.name)
+    .sort();
+  assert.ok(modDirs.includes("herdr-ade"));
+  for (const name of modDirs) {
+    assert.ok(name === "herdr-ade" || name.startsWith("ade-"), `mod ${name} must be herdr-ade or start with ade-`);
+    const manifest = JSON.parse(await readFile(join(modsRoot, name, "mod.json"), "utf8"));
+    assert.equal(manifest.cloned_from, undefined, `mods/${name}/mod.json must not declare cloned_from`);
+  }
+
+  const jsFiles = await listJsFiles(modsRoot);
+  const badStockRefs = [];
+  const missingSvgs = [];
+  for (const file of jsFiles) {
+    const src = await readFile(file, "utf8");
+    if (/mods\/(?:workspace-chrome|pane)\//.test(src)) badStockRefs.push(file);
+    for (const m of src.matchAll(/mods\/[a-z0-9-]+\/[A-Za-z0-9_./-]+\.svg/g)) {
+      const target = join(process.cwd(), m[0]);
+      try {
+        await access(target);
+      } catch {
+        missingSvgs.push(`${file}: ${m[0]}`);
+      }
+    }
+  }
+  assert.deepEqual(badStockRefs, [], `mods must not reference stock workspace-chrome/pane icons: ${badStockRefs.join(", ")}`);
+  assert.deepEqual(missingSvgs, [], `missing bundled SVG icons: ${missingSvgs.join(", ")}`);
 });

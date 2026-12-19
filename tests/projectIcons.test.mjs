@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-const { FIND, iconOnDisk, findRepoIcon, detectRasterType, rasterDimensions } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/better-sidebar/git/project-icons.js"));
+const { FIND, iconOnDisk, findRepoIcon, detectRasterType, rasterDimensions } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/ade-sidebar/git/project-icons.js"));
 
 const STAR = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="#ffd54f" d="m16 24 10 6Z"/></svg>';
 // What ppt-master ships under skills/…/templates/icons/simple-icons: a path with no
@@ -73,7 +73,7 @@ test("a repository with nothing logo-shaped reports nothing", () => {
 });
 
 test("an icon path that is no longer on disk is not drawn", async () => {
-  assert.equal(await iconOnDisk("data/paddock-icons/github/nobody.png"), false);
+  assert.equal(await iconOnDisk("data/ade-icons/github/nobody.png"), false);
   assert.equal(await iconOnDisk(""), false);
   assert.equal(await iconOnDisk(null), false);
   assert.equal(await iconOnDisk("data:image/png;base64,AAAA"), true, "an inline icon needs no file");
@@ -82,12 +82,12 @@ test("an icon path that is no longer on disk is not drawn", async () => {
 test("an empty icon file is not drawn, so the tile falls back to the letter", async () => {
   // What the app home really held: a 0-byte hugohe3.png, which image() draws as nothing.
   const home = "/tmp/ade-panel-home"; // the harness's appHome()
-  mkdirSync(join(home, "data/paddock-icons/github"), { recursive: true });
-  writeFileSync(join(home, "data/paddock-icons/github/empty.png"), "");
-  writeFileSync(join(home, "data/paddock-icons/github/full.png"), PNG);
-  assert.equal(await iconOnDisk("data/paddock-icons/github/empty.png"), false);
-  assert.equal(await iconOnDisk("data/paddock-icons/github/full.png"), true);
-  rmSync(join(home, "data/paddock-icons"), { recursive: true, force: true });
+  mkdirSync(join(home, "data/ade-icons/github"), { recursive: true });
+  writeFileSync(join(home, "data/ade-icons/github/empty.png"), "");
+  writeFileSync(join(home, "data/ade-icons/github/full.png"), PNG);
+  assert.equal(await iconOnDisk("data/ade-icons/github/empty.png"), false);
+  assert.equal(await iconOnDisk("data/ade-icons/github/full.png"), true);
+  rmSync(join(home, "data/ade-icons"), { recursive: true, force: true });
 });
 
 const REAL_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
@@ -144,9 +144,9 @@ test("Windows UI verified cache pipeline uses PowerShell primitives and never pa
   };
 
   const rel = await findRepoIcon("/home/dev/octo repo", "wsl");
-  assert.equal(rel, "data/paddock-icons/github/octocat.png");
+  assert.equal(rel, "data/ade-icons/github/octocat.png");
   assert.equal(await iconOnDisk(rel), true);
-  assert.ok(existsSync(join(home, "data/paddock-icons/github/octocat.ts")));
+  assert.ok(existsSync(join(home, "data/ade-icons/github/octocat.ts")));
   const gitCall = calls.find(([c]) => c === "git");
   assert.equal(gitCall[2].on, "wsl", "repo remote query runs on wsl");
   const psCalls = calls.filter(([c]) => c === "powershell.exe");
@@ -182,11 +182,11 @@ test("Windows UI verified cache pipeline uses PowerShell primitives and never pa
     return { code: 1, stdout: "", stderr: "unexpected" };
   };
   const logoRel = await findRepoIcon("/home/dev/-weird 'proj’", "wsl");
-  assert.ok(logoRel && logoRel.startsWith("data/paddock-icons/repo/wsl-"));
+  assert.ok(logoRel && logoRel.startsWith("data/ade-icons/repo/wsl-"));
   assert.equal(await iconOnDisk(logoRel), true);
   assert.ok(calls.some(([c, a, o]) => c === "sh" && a[3] === "/home/dev/-weird 'proj’" && o?.on === "wsl"));
   assert.ok(calls.some(([c, a, o]) => c === "powershell.exe" && a.at(-1).includes("[Convert]::FromBase64String") && o === undefined));
-  assert.equal(readdirSync(join(home, "data/paddock-icons/repo")).some((f) => f.endsWith(".b64") || f.endsWith(".tmp")), false);
+  assert.equal(readdirSync(join(home, "data/ade-icons/repo")).some((f) => f.endsWith(".b64") || f.endsWith(".tmp")), false);
 
   // 3. Local Windows repo logo uses [IO.File]::Copy with curly-quote doubling.
   mkdirSync(join(repoDir, "assets"), { recursive: true });
@@ -213,7 +213,7 @@ test("Windows UI verified cache pipeline uses PowerShell primitives and never pa
     return { code: 1, stdout: "", stderr: "unexpected" };
   };
   const winLocal = await findRepoIcon(repoDir, null);
-  assert.ok(winLocal && winLocal.startsWith("data/paddock-icons/repo/local-"));
+  assert.ok(winLocal && winLocal.startsWith("data/ade-icons/repo/local-"));
   const copyCall = calls.find(([c, a]) => c === "powershell.exe" && a.at(-1).includes("[IO.File]::Copy"));
   assert.ok(copyCall, "uses [IO.File]::Copy on local Windows");
   assert.ok(copyCall[1].at(-1).includes("''’’"), "doubles ASCII and typographic curly quotes");
@@ -240,7 +240,7 @@ test("Linux & macOS command selection and remote isolation work cleanly", async 
     },
   };
   const linuxRel = await findRepoIcon("/srv/proj", "ssh-linux");
-  assert.equal(linuxRel, "data/paddock-icons/github/linuxuser.png");
+  assert.equal(linuxRel, "data/ade-icons/github/linuxuser.png");
   assert.ok(calls.some(([c, , o]) => c === "curl" && o === undefined));
   assert.ok(calls.some(([c, , o]) => c === "magick" && o === undefined));
   assert.ok(calls.some(([c, , o]) => c === "convert" && o === undefined));
@@ -278,7 +278,7 @@ test("Linux & macOS command selection and remote isolation work cleanly", async 
 test("fail-closed: 0-byte writer, short copy, HTML/SVG response, failed rename, and empty cached avatar publish nothing", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "ade-failclosed-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const ghDir = join(home, "data/paddock-icons/github");
+  const ghDir = join(home, "data/ade-icons/github");
   mkdirSync(ghDir, { recursive: true });
   // Seed a 0-byte cached avatar + fresh .ts timestamp to prove it is unlinked, not trusted for 24h!
   writeFileSync(join(ghDir, "hugohe3.png"), "");
@@ -359,7 +359,7 @@ test("concurrent same-owner GitHub avatars deduplicate and never unlink sibling 
     findRepoIcon("/work/repo-a", null),
     findRepoIcon("/work/repo-b", null),
   ]);
-  assert.equal(a, "data/paddock-icons/github/sharedorg.png");
+  assert.equal(a, "data/ade-icons/github/sharedorg.png");
   assert.equal(b, a);
   assert.equal(curlCalls, 1, "concurrent lookups for same GitHub owner share one download");
   assert.ok(ffmpegArgs && ffmpegArgs.includes("-f") && ffmpegArgs.includes("image2") && ffmpegArgs.includes("-c:v") && ffmpegArgs.includes("png"),
@@ -410,7 +410,7 @@ test("rasterDimensions parses headers and oversized PNG/GIF logos are downscaled
     },
   };
   const avatarRel = await findRepoIcon("/home/dev/herdr-ade", "wsl");
-  assert.equal(avatarRel, "data/paddock-icons/github/fadhel.png");
+  assert.equal(avatarRel, "data/ade-icons/github/fadhel.png");
   assert.ok(calls.some(([c, , o]) => c === "curl.exe" && o === undefined), "uses native curl.exe first on Windows");
   assert.equal(calls.some(([c, a]) => c === "powershell.exe" && a.at(-1).includes("System.Drawing")), false, "already-96px PNG skips resize");
 

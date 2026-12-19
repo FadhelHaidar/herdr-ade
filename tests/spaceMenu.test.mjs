@@ -8,7 +8,7 @@ import { test } from "node:test";
 const { context } = await import("./panelHarness.mjs");
 const sharedMap = {};
 const overlays = { opened: [], closed: [] };
-const { Spaces } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/better-sidebar/views/spaces.js", {
+const { Spaces } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/ade-sidebar/views/spaces.js", {
   shared: (key) => sharedMap[key],
   setShared: (key, value) => { sharedMap[key] = value; return null; },
   openOverlay: (spec) => { overlays.opened.push(spec); return `ov-${overlays.opened.length}`; },
@@ -29,21 +29,21 @@ function menu(w) {
 test("the space menu closes the hover card and the ports popup first", () => {
   overlays.closed.length = 0;
   overlays.opened.length = 0;
-  sharedMap["live-ports.popup"] = { id: "ports-7" };
+  sharedMap["ade.ports.popup"] = { id: "ports-7" };
   const part = menu({ id: "w1" });
 
   assert.deepEqual(overlays.closed, ["card-1", "ports-7"], "the card, then the ports popup");
-  assert.equal(sharedMap["live-ports.popup"], null, "the button forgets the closed popup");
+  assert.equal(sharedMap["ade.ports.popup"], null, "the button forgets the closed popup");
   assert.equal(part.card, null);
   assert.equal(overlays.opened.length, 1);
-  assert.equal(overlays.opened[0].mod, "my-menu");
+  assert.equal(overlays.opened[0].mod, "ade-menu");
   assert.deepEqual(overlays.opened[0].props, { tab: "space", target: { id: "w1" } });
 });
 
 test("a menu opened with no card and no ports popup closes nothing else", () => {
   overlays.closed.length = 0;
   overlays.opened.length = 0;
-  sharedMap["live-ports.popup"] = { closedAt: 1 };
+  sharedMap["ade.ports.popup"] = { closedAt: 1 };
   const part = Object.create(Spaces.prototype);
   part.card = null;
   Spaces.prototype.menu.call(part, { id: "w1" });
