@@ -48,7 +48,7 @@ export class Card {
   }
 
   port(t, port, mono) {
-    // live-ports marks a port on another machine's localhost reachable: false; this computer can't open it.
+    // ade-ports marks a port on another machine's localhost reachable: false; this computer can't open it.
     const url = port.reachable === false ? null : `http://${port.address}`;
     const where = port.machine ?? "local";
     return h_flex().id(`card-port-${where}-${port.pid}-${port.port}`).h(SIZE.row).flex_none().px(8).gap(9).items_center()

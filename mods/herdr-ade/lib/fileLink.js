@@ -6,14 +6,14 @@
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const positive = (n) => (Number.isInteger(n) && n >= 1 ? n : null);
 
-export function isAbsolutePath(path) {
+function isAbsolutePath(path) {
   return typeof path === "string"
     && (path.startsWith("/") || path.startsWith("\\\\") || /^[A-Za-z]:[\\/]/.test(path));
 }
 
 // Native detection skips bare filenames and backslash-only paths; raw fallback
 // follows the same rule so arbitrary output is not turned into a path.
-export function looksLikeFilePath(path) {
+function looksLikeFilePath(path) {
   return typeof path === "string" && path.length > 0 && !CONTROL.test(path)
     && (isAbsolutePath(path) || path.includes("/"));
 }

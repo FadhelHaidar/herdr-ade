@@ -36,12 +36,11 @@ because the brand strip opens Herdr's `picker`, `ade-tabs`/`ade-actions` open `c
 All UI chrome SVGs are bundled inside this repo (`mods/herdr-ade/icons/` and each `ade-*` folder).
 
 After copying, each owned `mods/<name>/` folder is **pruned** of stale files removed from this checkout while preserving Herdr-generated files (`*.d.ts`, `jsconfig.json`, `runtime.json`) and dot-prefixed runtime directories (like `.cache/`).
-Legacy unprefixed mod folders (`better-sidebar`, `my-tabs`, etc.) are left untouched by default so any separate `herdr-orca` installation stays intact; pass `--clean-legacy` to remove them.
 Each file goes through a temporary file plus `os.replace`, so a failed sync leaves complete files, not half-written files.
 
 ## Keys Merge
 
-`sync.py` reads the target `keys.json`, migrates legacy `better-sidebar.*` / `my-tabs.*` / `mod.open:new-worktree` / `mod.open:new-project` entries to their `ade-*` equivalents (never overwriting custom user bindings), and adds only the entries from this checkout's `keys.json` that are **absent** below `layout:herdr-ade` and `mod:herdr-ade`.
+`sync.py` reads the target `keys.json` and adds only the entries from this checkout's `keys.json` that are **absent** below `layout:herdr-ade` and `mod:herdr-ade`.
 Values that you changed stay unchanged.
 Before it writes, it copies the old file to `keys.json.bak-<UTC timestamp>` and prints the path.
 When `keys.json` changes during the sync, it stops and asks you to rerun.
@@ -63,7 +62,6 @@ python3 scripts/sync.py                  # install into the primary home
 python3 scripts/sync.py --check          # stage & run `herdr-app check` on all 15 mods first
 python3 scripts/sync.py --dev            # detached dev home, print what to run next
 python3 scripts/sync.py --dev --launch   # detached dev home, then start that window
-python3 scripts/sync.py --clean-legacy   # also remove old unprefixed shell mod folders
 python3 scripts/sync.py --uninstall      # remove owned mods, layout, themes, matching preview.png, and default keys
 ```
 

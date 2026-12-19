@@ -7,15 +7,14 @@ import { TEXT, RADIUS, Icon, withAlpha } from "./ui.js";
 import { RANK, kidStatus, duration, icon, agentLabel, statusMark } from "./agents.js";
 
 // Spaces drawing agents inline; the footer and the spaces header read and set it.
-export const INLINE_KEY = "ade.inline-agents";
-const LEGACY_INLINE_KEY = "better-sidebar.inline-agents";
-export const inlineAgents = () => shared(INLINE_KEY) ?? shared(LEGACY_INLINE_KEY) ?? true;
+const INLINE_KEY = "ade.inline-agents";
+export const inlineAgents = () => shared(INLINE_KEY) ?? true;
 
 // Manual "unread / needs reply" markers on agents. Persists across row clicks
 // and clears automatically when the agent starts working again or exits.
-export const UNREAD_KEY = "ade.unread-agents";
+const UNREAD_KEY = "ade.unread-agents";
 
-export function readUnread() {
+function readUnread() {
   const raw = shared(UNREAD_KEY);
   return raw && typeof raw === "object" ? raw : {};
 }

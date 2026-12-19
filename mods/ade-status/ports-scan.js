@@ -204,7 +204,7 @@ export async function scanPorts(spaceList, paneList, machineList, platform, prev
   order.forEach((on, i) => {
     let r = results[i].value;
     if (results[i].status === "rejected") {
-      console.warn(`live-ports: scanning ${on ?? "this computer"} failed: ${results[i].reason}`);
+      console.warn(`ade-ports: scanning ${on ?? "this computer"} failed: ${results[i].reason}`);
       const mine = (l) => (l ?? []).filter((p) => (p.machine ?? null) === on);
       r = {
         bySpace: Object.fromEntries(Object.entries(previous?.bySpace ?? {}).map(([k, l]) => [k, mine(l)])),

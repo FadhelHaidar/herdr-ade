@@ -12,14 +12,13 @@ import { Search } from "./search.js";
 
 const VALID_TABS = ["files", "scm", "search"];
 const STORAGE_KEY = "herdr-ade.panelTabs";
-const LEGACY_STORAGE_KEY = "panels";
 const SEARCH_CLEAR_MS = 60_000;
 const CLEANUP_MS = 15_000;
 const PART_CLASSES = { files: Files, scm: Scm, search: Search };
 
 function loadStoredTabs() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = JSON.parse(raw ?? "{}");
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   } catch {

@@ -383,13 +383,13 @@ test("hidden Files tab skips poll() until shown and backs off rejected watchFold
   const root = "/hidden-files-repo";
   let listCalls = 0, watchCalls = 0;
   const timers = [];
-  let layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }] };
+  let visible = false;
   globalThis.__adePanelHost = {
     spaces: () => [{ id: "s1", active: true, machine: null, folder: root, branch: "main", tabs: [{ id: "t1" }] }],
     panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: root, branch: "main", status: "idle", program: { shell: true } }],
     focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: root }),
     window: () => ({ platform: "linux", active: true }),
-    layout: () => layoutTree,
+    layout: () => ({ id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "drawer" }] }] }),
     watchFolder: async () => { watchCalls++; throw new Error("inotify watch limit"); },
     exec: async (cmd, args) => {
       if (cmd === "sh") { listCalls++; return { code: 0, stdout: "f\0a.txt\0", stderr: "" }; }
@@ -404,7 +404,7 @@ test("hidden Files tab skips poll() until shown and backs off rejected watchFold
   };
 
   const part = new Files();
-  part.init({}, cx);
+  part.init({ isVisible: () => visible }, cx);
   await flush();
   assert.equal(listCalls, 0, "hidden files tab skips initial scan");
 
@@ -414,7 +414,7 @@ test("hidden Files tab skips poll() until shown and backs off rejected watchFold
   assert.equal(listCalls, 0, "hidden files tab skips poll()");
   assert.equal(part.needsRefreshOnShow, true);
 
-  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "files" }] }] };
+  visible = true;
   part.render(cx);
   await flush();
   assert.equal(listCalls, 1, "showing files tab refreshes immediately");
@@ -611,9 +611,9 @@ test("shift-delete routes the same dialog, and only for a visible panel", async 
   assert.equal(overlays.at(-1).props.part, "fileDelete");
   assert.deepEqual(overlays.at(-1).props.paths, ["/repo/a.txt"]);
 
-  // The panel hidden behind Source Control/Search: no dialog, whatever is selected.
+  // The panel hidden: no dialog, whatever is selected.
   globalThis.__adePanelHost.layout = () => ({ id: "root", children: [
-    { id: "panel", children: [{ id: "panel-body", active: "scm", children: [{ id: "files" }, { id: "scm" }] }] },
+    { id: "panel", hidden: true, children: [{ id: "drawer" }] },
   ] });
   const before = overlays.length;
   part.command("deleteSelected");

@@ -194,20 +194,6 @@ export async function push(root, on, upstream = null) {
   ok(await run(root, on, upstream ? ["push"] : ["push", "-u", "origin", "HEAD"], 300_000));
 }
 
-export async function createBranch(root, on, name, base = null) {
-  const branch = String(name ?? "").trim();
-  if (!branch || branch.startsWith("-")) throw new Error("a branch needs a valid name");
-  const start = base == null ? "" : String(base).trim();
-  if (start.startsWith("-")) throw new Error("invalid base branch");
-  ok(await run(root, on, ["switch", "-c", branch, ...(start ? [start] : [])]));
-}
-
-export async function deleteBranch(root, on, name) {
-  const branch = String(name ?? "").trim();
-  if (!branch || branch.startsWith("-")) throw new Error("a branch needs a valid name");
-  ok(await run(root, on, ["branch", "-d", "--", branch]));
-}
-
 const STASH_REF = /^stash@\{\d+\}$/;
 const validStashRef = (ref) => {
   const s = String(ref ?? "").trim();

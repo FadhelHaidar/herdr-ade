@@ -94,45 +94,6 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(cached.read_text(), "unsaved work")
         self.assertEqual([p.read_bytes() for p in self.dev.glob("keys.json.bak-*")], [original])
 
-    def test_migrates_legacy_bindings_preserving_custom_overrides(self):
-        self.dev.mkdir(parents=True)
-        keys = self.dev / "keys.json"
-        old = {
-            "layout:herdr-ade": {
-                "ctrl-shift-b": "my-custom.panel-toggle",
-                "cmd-shift-b": "better-sidebar.toggle-panel",
-                "ctrl-alt-]": "better-sidebar.next-space",
-                "ctrl-alt-[": "my-tabs.prev-space",
-                "ctrl-]": "better-sidebar.next-agent",
-                "ctrl-[": "my-tabs.prev-agent",
-                "cmd-w": "my-tabs.close-tab",
-                "cmd-shift-w": "my-tabs.close-pane",
-                "cmd-n": "mod.open:new-worktree",
-                "cmd-shift-n": "mod.open:new-project",
-            }
-        }
-        original = json.dumps(old).encode("utf-8")
-        keys.write_bytes(original)
-        run = self.sync("--dev")
-        self.assertIn("migrated", run.stdout)
-        deployed = keys.read_bytes()
-        merged = json.loads(deployed)
-        ade = merged["layout:herdr-ade"]
-        self.assertEqual(ade["ctrl-shift-b"], "my-custom.panel-toggle")
-        self.assertEqual(ade["cmd-shift-b"], {"command": "layout.toggle", "args": {"id": "panel"}})
-        self.assertEqual(ade["ctrl-alt-]"], "ade-tabs.next-space")
-        self.assertEqual(ade["ctrl-alt-["], "ade-tabs.prev-space")
-        self.assertEqual(ade["ctrl-]"], "ade-tabs.next-agent")
-        self.assertEqual(ade["ctrl-["], "ade-tabs.prev-agent")
-        self.assertEqual(ade["cmd-w"], "ade-tabs.close-tab")
-        self.assertEqual(ade["cmd-shift-w"], "ade-tabs.close-pane")
-        self.assertEqual(ade["cmd-n"], "mod.open:ade-new-worktree")
-        self.assertEqual(ade["cmd-shift-n"], "mod.open:ade-new-project")
-        self.assertEqual([p.read_bytes() for p in self.dev.glob("keys.json.bak-*")], [original])
-        self.sync("--dev")
-        self.assertEqual(keys.read_bytes(), deployed)
-        self.assertEqual(len(list(self.dev.glob("keys.json.bak-*"))), 1)
-
     def test_prunes_stale_files_while_preserving_generated_and_cache(self):
         stale = self.dev / "mods/ade-pane/obsolete/old.js"
         stale.parent.mkdir(parents=True)
@@ -174,17 +135,6 @@ class SyncTest(unittest.TestCase):
         run = self.sync("--dev", "--check", home=bad_home, succeed=False, env_extra={"HERDR_APP_EXE": str(fail_stub)})
         self.assertIn("herdr-app check failed", run.stderr)
         self.assertFalse(bad_home.exists())
-
-    def test_legacy_folders_kept_by_default_and_removed_with_clean_legacy(self):
-        legacy = self.dev / "mods/better-sidebar"
-        legacy.mkdir(parents=True)
-        (legacy / "main.js").write_text("// old\n")
-        run = self.sync("--dev")
-        self.assertIn("--clean-legacy", run.stdout)
-        self.assertTrue(legacy.is_dir())
-        run = self.sync("--dev", "--clean-legacy")
-        self.assertIn("1 legacy removed", run.stdout)
-        self.assertFalse(legacy.exists())
 
     def test_uninstall_removes_owned_assets_and_default_keys_only(self):
         self.sync("--dev")

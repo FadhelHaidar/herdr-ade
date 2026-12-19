@@ -14,7 +14,7 @@ export function countLines(text) {
 // Untracked files have no diff, so their added lines are their text. Both the
 // top bar's stat scan and the Changes/diff rows read them through this one
 // memo, so the two agree and a file is read at most once per invalidation.
-export const UNTRACKED_LINE_LIMIT = 200;
+const UNTRACKED_LINE_LIMIT = 200;
 const untrackedLines = new Map(); // absolute path -> line count
 const untrackedTasks = new Map(); // absolute path -> in-flight read
 let untrackedGeneration = 0;

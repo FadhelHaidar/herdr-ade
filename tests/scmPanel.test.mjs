@@ -706,9 +706,10 @@ test("collapsed graph skips git log until expanded, hidden tab skips poll, and r
   };
 
   // Start hidden on Files tab with collapsed graph.
-  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "files" }] }] };
+  let visible = false;
+  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "drawer" }] }] };
   const part = new Scm();
-  part.init({}, cx);
+  part.init({ isVisible: () => visible }, cx);
   part.graphOpen = false;
   part.graphNeedsRefresh = true;
   await flush();
@@ -721,8 +722,8 @@ test("collapsed graph skips git log until expanded, hidden tab skips poll, and r
   assert.equal(statusCalls, 0, "hidden scm skips poll()");
   assert.equal(part.needsRefreshOnShow, true);
 
-  // Switch stack to scm: render() refreshes immediately, still skipping git log while collapsed, and backs off rejected watchFolder.
-  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }] };
+  // Switch to scm: render() refreshes immediately, still skipping git log while collapsed, and backs off rejected watchFolder.
+  visible = true;
   part.render(cx);
   await flush();
   assert.equal(statusCalls, 1, "showing scm triggers refresh");
@@ -745,7 +746,8 @@ test("Scm refresh() vs act() generation guard prevents stale overwrites and hidd
   let statusDeferred = null;
   let statusCalls = 0;
   let actCount = 0;
-  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }] };
+  let visible = true;
+  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "drawer" }] }] };
   activeSpace.folder = "/race-repo";
   activeSpace.tabs = [{ id: "t1" }];
   hostState.panes = [{ pane: "p1", tab: "t1", cwd: "/race-repo", branch: "main", terminal: "local/t1", status: "idle", program: { shell: true } }];
@@ -764,7 +766,7 @@ test("Scm refresh() vs act() generation guard prevents stale overwrites and hidd
 
   const cx = context();
   const part = new Scm();
-  part.init({}, cx);
+  part.init({ isVisible: () => visible }, cx);
   await flush();
   assert.equal(part.loading, true);
   assert.ok(statusDeferred, "first refresh is in flight");
@@ -787,7 +789,7 @@ test("Scm refresh() vs act() generation guard prevents stale overwrites and hidd
 
   // Hidden render on context switch does not trigger refresh() or detectExternalChanges().
   const beforeCalls = statusCalls;
-  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "files" }] }] };
+  visible = false;
   activeSpace.folder = "/other-hidden-repo";
   hostState.panes = [{ pane: "p1", tab: "t1", cwd: "/other-hidden-repo", branch: "main", terminal: "local/t1", status: "idle", program: { shell: true } }];
   part.render(cx);

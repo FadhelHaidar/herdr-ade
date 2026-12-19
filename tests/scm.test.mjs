@@ -24,7 +24,7 @@ const hook = registerHooks({ resolve: (id, ctx, next) => id === "herdr" ? { url:
 const {
   stage, stageAll, unstage, unstageAll, commitStaged, commitPicked, fileDiff, discardWorktree,
   stageHunk, unstageHunk, discardHunk, listStashes, stashPush, stashApply, stashPop, stashDrop,
-  aheadBehind, fetch, pull, push, createBranch, deleteBranch, sendToAgent,
+  aheadBehind, fetch, pull, push, sendToAgent,
 } = await import("../mods/herdr-ade/lib/scm.js");
 const { parseRawPatch, buildHunkPatch, hashDiff, unifiedRows } = await import("../mods/herdr-ade/lib/changes.js");
 hook.deregister();
@@ -334,23 +334,6 @@ test("a branch with no upstream reports zeroes", posix, async (t) => {
   await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
   useHost();
   assert.deepEqual(await aheadBehind(repo.root, null), { upstream: null, ahead: 0, behind: 0 });
-});
-
-test("branches are created from here and deleted when merged", posix, async (t) => {
-  const repo = await repository(t);
-  await repo.write("a.txt", "a1\n");
-  await repo.ok("add", "-A"); await repo.ok("commit", "-qm", "first");
-  useHost();
-
-  await createBranch(repo.root, null, "feature/one");
-  assert.equal((await repo.ok("rev-parse", "--abbrev-ref", "HEAD")).stdout.trim(), "feature/one");
-  await assert.rejects(createBranch(repo.root, null, "  "), /name/);
-  await assert.rejects(createBranch(repo.root, null, "-D"), /name/);
-  await assert.rejects(createBranch(repo.root, null, "feature/two", "--force"), /base/);
-  await repo.ok("switch", "-q", "main");
-  await assert.rejects(deleteBranch(repo.root, null, "-D"), /name/);
-  await deleteBranch(repo.root, null, "feature/one");
-  assert.ok(!(await repo.ok("branch", "--format=%(refname:short)")).stdout.includes("feature/one"));
 });
 
 test("leading-dash filenames stay data behind -- in stage, diff, unstage, and discard", posix, async (t) => {

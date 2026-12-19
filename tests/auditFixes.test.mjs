@@ -699,8 +699,8 @@ test("EditorPart.poll() skips background tabs and polls immediately when reactiv
   assert.equal(reads, 2, "closed editor ignores poll()");
 });
 
-test("live-ports caches missing lsof only on spawn rejection (not macOS code 1) and backs off when both absent", async () => {
-  const { scanPorts, resetToolCache } = await loadPanel("../mods/ade-ports/scan.js?tools=1", {
+test("ade-status port scanner caches missing lsof only on spawn rejection (not macOS code 1) and backs off when both absent", async () => {
+  const { scanPorts, resetToolCache } = await loadPanel("../mods/ade-status/ports-scan.js?tools=1", {
     exec: async () => ({ code: 1, stdout: "", stderr: "" }),
   });
   const calls = [];

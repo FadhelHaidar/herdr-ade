@@ -76,8 +76,6 @@ async function windowsDirectories(paths, cwd, on) {
   const parsed = JSON.parse(stdout || "{}");
   return paths.map((rel, i) => {
     const val = parsed[absPaths[i]];
-    // Support both the structured { ok, items, err } shape and legacy raw-array fixtures.
-    if (Array.isArray(val)) return val;
     if (val && typeof val === "object" && "ok" in val) {
       if (!val.ok) {
         if (!rel) throw new Error(val.err || `Cannot list ${absPaths[i]}`);
@@ -148,12 +146,8 @@ export class Files {
 
   isVisible() {
     if (this.visibilityCheck) return Boolean(this.visibilityCheck());
-    const root = layout();
-    const panel = find(root, "panel");
-    if (!panel) return true;
-    if (panel.hidden) return false;
-    const stack = find(panel, "panel-body");
-    return !stack?.active || stack.active === "files";
+    const panel = find(layout(), "panel");
+    return !panel || !panel.hidden;
   }
 
   onHide() {

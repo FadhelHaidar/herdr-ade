@@ -5,10 +5,9 @@
 import { exec } from "herdr";
 import { READ } from "./git.js";
 
-export const GRAPH_COUNT = 30;
-export const MAX_LANES = 6;
+const GRAPH_COUNT = 30;
+const MAX_LANES = 6;
 const SEP = "\x1f";
-const REC = "\x1e";
 
 /**
  * Recent commits, newest first.

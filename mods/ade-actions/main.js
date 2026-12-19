@@ -1,15 +1,12 @@
 // Adapted from t3-actions in JinJieBeWater/herdr-t3 (https://github.com/JinJieBeWater/herdr-t3), Apache-2.0; modified here.
-// Actions, as T3 Code's run button: commands you start with one click, kept in shared state.
-// In a bar it draws "▶ Dev | ▾", sized to fit its block; the menu and the editor are this mod opened as overlays.
+// Actions popup menu and editor dialog (the bar button lives in `ade-tabs/actions.js`).
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { theme, run, openOverlay, closeOverlay, props, shared, setShared, home, focused, panes, spaces, settings, nextCommand, checking, window } from "herdr";
+import { theme, run, openOverlay, closeOverlay, props, shared, setShared, home, focused, panes, spaces, window } from "herdr";
 import { tip } from "./tip.js";
 
 const MOD = "ade-actions";
-// Where saved actions live; reads legacy "t3-actions" key if migrating.
 const KEY = "ade.actions";
-const LEGACY_KEY = "t3-actions";
 const ICONS = ["play", "test", "lint", "configure", "build", "debug"];
 const PLACES = [["tab", "Tab"], ["right", "Right"], ["down", "Down"]];
 const icon = (name) => svg(`mods/${MOD}/action-${ICONS.includes(name) ? name : "play"}.svg`);
@@ -24,13 +21,8 @@ const glow = (view, id) => (on, cx) => {
 const lit = (view, t, id, color = t.dim) => (view.hot === id ? t.foreground : color);
 
 // { list: [{ id, name, command, icon, place, cwd }], last: id }
-const state = () => shared(KEY) ?? shared(LEGACY_KEY) ?? { list: [] };
-const primary = ({ list, last }) => list.find(a => a.id === last) ?? list[0];
+const state = () => shared(KEY) ?? { list: [] };
 const editor = (id) => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 410, props: { actions: "edit", id } });
-
-// A menu hangs from the bar (42px, matching Herdr ADE's tab bar) under the click, not on the pointer, where it would cover the bar; the app keeps it in the window.
-// With no press to read (assistive tech clicks without one), the app's default: the pointer.
-const underBar = (press) => press && { x: press.x - 8, y: 42 * (Number(settings()?.zoom) || 1) };
 
 // Where the action runs. A copy of open-vscode's `folderOf`, which a mod cannot import:
 // a file tab's pane is a mod pane with no folder and `f.cwd` is not a terminal's there.
@@ -61,39 +53,6 @@ function runAction(a) {
     ? ["powershell.exe", "-NoProfile", "-Command", a.command]
     : ["sh", "-c", a.command];
   run("terminal.open", { argv, name: a.name, place: a.place ?? "tab", ...(folder ? { folder } : {}) });
-}
-
-// The answer from Delete's confirm dialog.
-function deleteAction(id) {
-  const s = state();
-  setShared(KEY, { ...s, list: s.list.filter(x => x.id !== id) });
-}
-
-// The bar's control: "▶ Dev | ▾", or "Add action" before there is one. Outlined, not filled: a fill would read as an active tab.
-function control(view, t, stop) {
-  // A narrow bar's layout sets it (Herdr T3's bar-measure): the icon alone, the name left to the hover label. Unset, the full control.
-  const s = state(), main = primary(s), compact = shared("bar.compact");
-  const box = (id) => h_flex().id(id).h(24).flex_none().items_center().rounded(6).border(1).border_color(t.border).text_size(12).on_mouse_down("left", stop);
-  if (!main) return tip(view.hot, t, "action-add", "Add action", box("action-add").px(8).gap(8).text_color(lit(view, t, "action-add")).cursor_pointer().hover(st => st.bg(t.hover)).on_hover(glow(view, "action-add"))
-    // The dialog covers it, before the pointer can report leaving it.
-    .role("button").accessibility_label("Add action").on_click((_e, cx) => { view.hot = null; editor(null); cx.notify(); })
-    .child(icon("play").size(14)).when(!compact, el => el.child("Add action")), { below: true });
-  return box("actions").text_color(t.dim)
-    // 22, the outline's inside: a hover card's wrapper has no height for h_full to fill.
-    .child(tip(view.hot, t, "action-run", `Run ${main.name}`, h_flex().id("action-run").h(22).px(8).gap(8).items_center().rounded_l(6).text_color(lit(view, t, "action-run")).cursor_pointer().hover(st => st.bg(t.hover)).on_hover(glow(view, "action-run"))
-      .role("button").accessibility_label(`Run ${main.name}`).on_click(() => runAction(main))
-      .child(icon(main.icon).size(14)).when(!compact, el => el.child(div().max_w(140).truncate().child(main.name))), { below: true }))
-    .child(div().w(1).h(14).flex_none().bg(t.border))
-    .child(tip(view.hot, t, "action-more", "Actions", div().id("action-more").h(22).px(5).flex().items_center().rounded_r(6).text_color(lit(view, t, "action-more")).cursor_pointer().hover(st => st.bg(t.hover)).on_hover(glow(view, "action-more"))
-      .role("button").accessibility_label("Actions").on_click((_e, cx) => {
-        view.hot = null; // The menu covers it, before the pointer can report leaving it.
-        const press = view.actionPress;
-        view.actionPress = null;
-        openOverlay({ mod: MOD, kind: "popup", at: underBar(press), width: 280, height: Math.min(420, 61 + s.list.length * 32), props: { actions: "menu" } });
-        cx.notify();
-      })
-      .on_mouse_down("left", (e, cx) => { view.actionPress = e.position; stop(e, cx); })
-      .child(svg("mods/herdr-ade/icons/chevron-down.svg").size(14)), { below: true }));
 }
 
 // The menu takes the keyboard, as the shipped menu does.
@@ -210,13 +169,6 @@ export default class Actions extends View {
     const overlay = props()?.actions;
     if (overlay === "edit") initEditor(this);
     if (overlay === "menu") initMenu(this, cx);
-    // The bar's copy answers Delete's dialog: `ade-actions.delete-action:<id>`.
-    if (!overlay && cx.spawn && !checking()) cx.spawn(async () => {
-      for (;;) {
-        const command = await nextCommand();
-        if (command.startsWith("delete-action:")) deleteAction(command.slice("delete-action:".length));
-      }
-    });
   }
 
   close() {
@@ -227,22 +179,6 @@ export default class Actions extends View {
   }
 
   render() {
-    const overlay = props()?.actions;
-    if (overlay === "menu") return menu(this);
-    if (overlay === "edit") return editorView(this);
-    const t = theme();
-    const stop = (_e, cx) => cx.stop_propagation();
-    // Local fit: draw the bar's chrome and bottom rule like its neighbours in orca-2.
-    return h_flex().size_full().items_center().justify_end().bg(t.chrome).border_b(1).border_color(t.border)
-      .child(h_flex().id("actions-fit").flex_none().pr(8).items_center().on_size_change((size) => this.fit(size)).child(control(this, t, stop)));
-  }
-
-  // With the block's id in props.block, it sizes that block to the control: layout.resize, which Herdr keeps with the
-  // layout's clicks. on_size_change reports zoomed pixels; a layout's are logical.
-  fit(size) {
-    const id = props()?.block, px = Math.ceil(size.width / (Number(settings()?.zoom) || 1));
-    if (!id || !px || px === this.fitted) return;
-    this.fitted = px;
-    run("layout.resize", { id, px });
+    return props()?.actions === "edit" ? editorView(this) : menu(this);
   }
 }

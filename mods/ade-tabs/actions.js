@@ -1,13 +1,12 @@
 // Adapted from t3-actions in JinJieBeWater/herdr-t3 (https://github.com/JinJieBeWater/herdr-t3), Apache-2.0; modified here.
 // Renders the compact Run Actions control inside the consolidated top bar and opens the
-// standalone t3-actions menu/editor overlays on demand (0 extra idle QuickJS VMs).
+// standalone ade-actions menu/editor overlays on demand (0 extra idle QuickJS VMs).
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, HoverCard } from "gpui-base";
 import { run, openOverlay, shared, setShared, home, focused, panes, spaces, settings, keys, window } from "herdr";
 
 const OVERLAY_MOD = "ade-actions";
 const KEY = "ade.actions";
-const LEGACY_KEY = "t3-actions";
 const ICONS = ["play", "test", "lint", "configure", "build", "debug"];
 const icon = (name) => svg(`mods/${OVERLAY_MOD}/action-${ICONS.includes(name) ? name : "play"}.svg`);
 
@@ -19,7 +18,7 @@ const glow = (view, id) => (on, cx) => {
 };
 const lit = (view, t, id, color = t.dim) => (view.hot === id ? t.foreground : color);
 
-const state = () => shared(KEY) ?? shared(LEGACY_KEY) ?? { list: [] };
+const state = () => shared(KEY) ?? { list: [] };
 const primary = ({ list, last }) => list.find((a) => a.id === last) ?? list[0];
 const editor = (id) => openOverlay({ mod: OVERLAY_MOD, kind: "dialog", width: 440, height: 410, props: { actions: "edit", id } });
 const underBar = (press) => press && { x: press.x - 8, y: 42 * (Number(settings()?.zoom) || 1) };
@@ -85,20 +84,20 @@ export function deleteAction(id) {
 }
 
 export function renderActionsControl(view, t, stop) {
-  const s = state(), main = primary(s), compact = shared("bar.compact");
+  const s = state(), main = primary(s);
   const box = (id) => h_flex().id(id).h(24).flex_none().items_center().rounded(6).border(1).border_color(t.border).text_size(12).on_mouse_down("left", stop);
   if (!main) {
     return tip(view.hot, t, "action-add", "Add action",
       box("action-add").px(8).gap(8).text_color(lit(view, t, "action-add")).cursor_pointer().hover((st) => st.bg(t.hover)).on_hover(glow(view, "action-add"))
         .role("button").accessibility_label("Add action").on_click((_e, cx) => { view.hot = null; editor(null); cx.notify(); })
-        .child(icon("play").size(14)).when(!compact, (el) => el.child("Add action")),
+        .child(icon("play").size(14)).child("Add action"),
       { below: true });
   }
   return box("actions").text_color(t.dim)
     .child(tip(view.hot, t, "action-run", `Run ${main.name}`,
       h_flex().id("action-run").h(22).px(8).gap(8).items_center().rounded_l(6).text_color(lit(view, t, "action-run")).cursor_pointer().hover((st) => st.bg(t.hover)).on_hover(glow(view, "action-run"))
         .role("button").accessibility_label(`Run ${main.name}`).on_click(() => runAction(main))
-        .child(icon(main.icon).size(14)).when(!compact, (el) => el.child(div().max_w(140).truncate().child(main.name))),
+        .child(icon(main.icon).size(14)).child(div().max_w(140).truncate().child(main.name)),
       { below: true }))
     .child(div().w(1).h(14).flex_none().bg(t.border))
     .child(tip(view.hot, t, "action-more", "Actions",

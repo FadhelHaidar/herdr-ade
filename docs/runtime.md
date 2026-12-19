@@ -16,7 +16,7 @@ Almost each rule below exists because one of those three is absent.
 
 Cross-mod communication is one-way in practice:
 publish state with `setShared` and read it with `shared`.
-This is how `ade-ports` sends its scan to `ade-status`,
+This is how `ade-status` shares its port scan with `ade-ports`,
 how `ade-project-settings` reaches `ade-sidebar` and `ade-new-worktree`,
 and how the panel receives `{ name, nonce }` on `shared("herdr-ade.command")`.
 
@@ -32,7 +32,6 @@ It makes the global `herdr-ade.*` commands (`newTerminal`, `focusSidebar`, `find
 
 Panel-owned commands run through that host too: `Host.command` handles them in the same switch.
 For `search` it must show the `panel` block,
-select the `search` child in `panel-body`,
 *then* hand `{ name, nonce }` to the part on `shared("herdr-ade.command")`.
 A panel entry point that assumes it is already visible causes the fault "command does nothing on first use".
 

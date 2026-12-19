@@ -131,12 +131,8 @@ export class Scm {
 
   isVisible() {
     if (this.visibilityCheck) return Boolean(this.visibilityCheck());
-    const root = layout();
-    const panel = find(root, "panel");
-    if (!panel) return true;
-    if (panel.hidden) return false;
-    const stack = find(panel, "panel-body");
-    return !stack?.active || stack.active === "scm";
+    const panel = find(layout(), "panel");
+    return !panel || !panel.hidden;
   }
 
   onHide() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install, check, update, clean legacy folders, or uninstall Herdr ADE."""
+"""Install, check, update, or uninstall Herdr ADE."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -13,22 +13,6 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-LEGACY_MODS = (
-    "better-sidebar",
-    "live-ports",
-    "my-menu",
-    "my-new-menu",
-    "my-pane",
-    "my-status",
-    "my-tabs",
-    "my-worktree",
-    "new-project",
-    "new-worktree",
-    "open-vscode",
-    "open-zed",
-    "project-settings",
-    "t3-actions",
-)
 PRESERVED_NAMES = {"jsconfig.json", "runtime.json"}
 KEY_SCOPES = ("layout:herdr-ade", "mod:herdr-ade")
 
@@ -127,28 +111,6 @@ def resolve_home(parser, root, args, wsl, windows, exe):
     return home
 
 
-def build_migrations(defaults):
-    ade = defaults["layout:herdr-ade"]
-    return {
-        "layout:herdr-ade": {
-            "ctrl-shift-b": (("better-sidebar.toggle-panel",), ade["ctrl-shift-b"]),
-            "cmd-shift-b": (("better-sidebar.toggle-panel",), ade["cmd-shift-b"]),
-            "cmd-alt-]": (("better-sidebar.next-space", "my-tabs.next-space"), "ade-tabs.next-space"),
-            "cmd-alt-[": (("better-sidebar.prev-space", "my-tabs.prev-space"), "ade-tabs.prev-space"),
-            "ctrl-alt-]": (("better-sidebar.next-space", "my-tabs.next-space"), "ade-tabs.next-space"),
-            "ctrl-alt-[": (("better-sidebar.prev-space", "my-tabs.prev-space"), "ade-tabs.prev-space"),
-            "cmd-]": (("better-sidebar.next-agent", "my-tabs.next-agent"), "ade-tabs.next-agent"),
-            "cmd-[": (("better-sidebar.prev-agent", "my-tabs.prev-agent"), "ade-tabs.prev-agent"),
-            "ctrl-]": (("better-sidebar.next-agent", "my-tabs.next-agent"), "ade-tabs.next-agent"),
-            "ctrl-[": (("better-sidebar.prev-agent", "my-tabs.prev-agent"), "ade-tabs.prev-agent"),
-            "cmd-w": (("my-tabs.close-tab",), "ade-tabs.close-tab"),
-            "cmd-shift-w": (("my-tabs.close-pane",), "ade-tabs.close-pane"),
-            "cmd-n": (("mod.open:new-worktree",), "mod.open:ade-new-worktree"),
-            "cmd-shift-n": (("mod.open:new-project",), "mod.open:ade-new-project"),
-        }
-    }
-
-
 def collect_assets(root):
     mods_dir = root / "mods"
     owned_mods = sorted(p.name for p in mods_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
@@ -212,21 +174,6 @@ def prune_mod(home, mod_name, expected_rels):
             if not dpath.is_symlink() and dpath.is_dir() and not any(dpath.iterdir()):
                 dpath.rmdir()
     return removed
-
-
-def clean_legacy(parser, home):
-    found = [name for name in LEGACY_MODS if (home / "mods" / name).exists() or (home / "mods" / name).is_symlink()]
-    if not found:
-        return 0
-    for name in found:
-        target = home / "mods" / name
-        if target.is_symlink() or has_symlink_under(home, target):
-            parser.error(f"refusing to remove a symlink: {target}")
-        if not target.is_dir():
-            parser.error(f"refusing to remove non-directory legacy path: {target}")
-    for name in found:
-        remove_tree(home / "mods" / name)
-    return len(found)
 
 
 def uninstall(parser, root, home, owned_mods):
@@ -299,7 +246,6 @@ def main():
     parser.add_argument("--dev", action="store_true", help="deploy to a detached dev app home instead of the primary app home")
     parser.add_argument("--launch", action="store_true", help="start the detached dev app home in its own window once synced (requires --dev)")
     parser.add_argument("--check", action="store_true", help="run `herdr-app check` on all staged mods before writing")
-    parser.add_argument("--clean-legacy", action="store_true", help="remove old unprefixed Orca/ADE mod folders from the target home")
     parser.add_argument("--uninstall", action="store_true", help="remove Herdr ADE mods, layout, themes, and unmodified default bindings")
     args = parser.parse_args()
 
@@ -316,10 +262,6 @@ def main():
 
     if args.uninstall:
         uninstall(parser, root, home, owned_mods)
-        if args.clean_legacy:
-            cleaned = clean_legacy(parser, home)
-            if cleaned:
-                print(f"Removed {cleaned} legacy mod folder(s)")
         return
 
     keys = home / "keys.json"
@@ -331,17 +273,11 @@ def main():
     try:
         merged = read_keys(previous) if previous is not None else {}
         defaults = read_keys((root / "keys.json").read_bytes())
-        legacy_migrations = build_migrations(defaults)
         added = 0
-        migrated = 0
         for scope in KEY_SCOPES:
             bindings = merged.setdefault(scope, {})
             if not isinstance(bindings, dict):
                 raise ValueError(f"{scope} must be an object")
-            for key, (old_cmds, new_cmd) in legacy_migrations.get(scope, {}).items():
-                if bindings.get(key) in old_cmds:
-                    bindings[key] = new_cmd
-                    migrated += 1
             for key, command in defaults[scope].items():
                 if key not in bindings:
                     bindings[key] = command
@@ -351,11 +287,6 @@ def main():
 
     if args.check:
         check_mods(parser, root, owned_mods, assets, wsl, exe)
-
-    if args.clean_legacy:
-        cleaned = clean_legacy(parser, home)
-    else:
-        cleaned = 0
 
     for source in assets:
         put(home / source.relative_to(root), source.read_bytes())
@@ -368,7 +299,7 @@ def main():
             expected_by_mod[rel.parts[0]].add(Path(*rel.parts[1:]))
     pruned = sum(prune_mod(home, name, expected_by_mod[name]) for name in owned_mods)
 
-    if added or migrated:
+    if added:
         if (keys.read_bytes() if keys.exists() else None) != previous:
             parser.error("keys.json changed during sync; rerun to merge the new bindings")
         if previous is not None:
@@ -376,21 +307,9 @@ def main():
         put(keys, (json.dumps(merged, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
     details = [f"{added} new bindings"]
-    if migrated:
-        details.append(f"{migrated} migrated")
     if pruned:
         details.append(f"{pruned} stale removed")
-    if cleaned:
-        details.append(f"{cleaned} legacy removed")
     print(f"Herdr ADE synced to {home} ({', '.join(details)})")
-
-    if not args.clean_legacy:
-        leftover = [name for name in LEGACY_MODS if (home / "mods" / name).exists()]
-        if leftover:
-            print(
-                f"Note: found {len(leftover)} legacy unprefixed mod folder(s) ({', '.join(leftover)}). "
-                "Kept untouched (safe if you also use herdr-orca); rerun with --clean-legacy to remove them."
-            )
 
     if args.launch:
         launch = os.environ.get("HERDR_APP_EXE") or exe

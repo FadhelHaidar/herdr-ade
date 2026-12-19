@@ -6,16 +6,15 @@ import { props, theme, shared, setShared, closeOverlay, openOverlay, spaces, not
 import { TEXT, SIZE, RADIUS, Icon } from "./ui.js";
 
 const KEY = "ade.groups";
-const LEGACY_KEY = "better-sidebar.groups";
 
 // { groups: [{ id, name, color, home }], projects: { <unit key>: <group id> }, folds: { "<machine>|<id>": bool } }
 // A unit key is a repo's `[machine, git common dir]`, or `space:<id>` for a space outside any repo.
 export function readGroups() {
-  const v = shared(KEY) ?? shared(LEGACY_KEY);
+  const v = shared(KEY);
   return { groups: v?.groups ?? [], projects: v?.projects ?? {}, folds: v?.folds ?? {} };
 }
 
-export function writeGroups(change) {
+function writeGroups(change) {
   const next = change(JSON.parse(JSON.stringify(readGroups())));
   const liveIds = new Set(spaces().map((s) => s.id));
   for (const k of Object.keys(next.projects ?? {})) {
@@ -25,7 +24,7 @@ export function writeGroups(change) {
 }
 
 // The machine a unit lives on: null for this computer.
-export function machineOfKey(key, spaceList = spaces()) {
+function machineOfKey(key, spaceList = spaces()) {
   if (key.startsWith("space:")) return spaceList.find((s) => s.id === key.slice(6))?.machine ?? null;
   try {
     return JSON.parse(key)[0] ?? null;
@@ -47,7 +46,7 @@ export function setFold(id, m, folded) {
 
 export const toggleFold = (id, m) => setFold(id, m, !isFolded(readGroups(), id, m));
 
-export function foldOthers(id, m, shown) {
+function foldOthers(id, m, shown) {
   writeGroups((s) => {
     for (const g of shown) s.folds[foldKey(g, m)] = g !== id;
     return s;
@@ -77,7 +76,7 @@ export function newGroupWith(key, home, name = "New folder") {
   return id;
 }
 
-export function deleteGroup(id) {
+function deleteGroup(id) {
   const s = readGroups();
   const group = s.groups.find((g) => g.id === id);
   const keys = Object.keys(s.projects).filter((k) => s.projects[k] === id);
@@ -105,7 +104,7 @@ export const openGroupMenu = (group, projects, machine = null, shown = []) =>
   popup("menu", { group, projects, machine, shown }, 255);
 
 // Folder backgrounds: theme color names, so they follow light and dark themes.
-export const GROUP_COLORS = ["ansi4", "ansi6", "ansi2", "ansi3", "ansi1", "ansi5"];
+const GROUP_COLORS = ["ansi4", "ansi6", "ansi2", "ansi3", "ansi1", "ansi5"];
 
 // The theme color as a soft tint, or null for no background.
 export function groupTint(t, color) {

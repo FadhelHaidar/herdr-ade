@@ -6,7 +6,6 @@ import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
 import { theme, props, closeOverlay, pickFolder, run, exec, home, shared, setShared, window } from "herdr";
 
 const LOCATION = "ade.projects.location";
-const LEGACY_LOCATION = "projects.location";
 const norm = (s) => String(s ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 const tilde = (p) => {
   if (!p) return "";
@@ -48,7 +47,7 @@ export default class NewProject extends View {
     this.url = field("https://github.com/owner/repo, owner/repo, or git@…", (cx) => this.clone(cx));
     this.name = field("my-project", (cx) => this.create(cx));
     this.location = field("Where projects go, e.g. ~/Projects", (cx) => (this.step === "clone" ? this.clone(cx) : this.create(cx)));
-    this.location.set_value(tilde(shared(LOCATION) ?? shared(LEGACY_LOCATION) ?? ""));
+    this.location.set_value(tilde(shared(LOCATION) ?? ""));
   }
 
   dismiss() { closeOverlay(props()?.overlay); }

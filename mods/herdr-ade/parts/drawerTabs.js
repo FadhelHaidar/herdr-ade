@@ -1,7 +1,7 @@
 // Mode switcher at the top of the right panel: Files, Source Control, and Search.
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { layout, run, shared, theme } from "herdr";
+import { layout, shared, theme } from "herdr";
 import { t } from "../lib/i18n.js";
 import { find, icon } from "../lib/ui.js";
 import { iconSize, space, type } from "../lib/tokens.js";
@@ -14,7 +14,6 @@ const MODES = [
 
 export class DrawerTabs {
   init(p = {}) {
-    this.fallback = "scm";
     this.getActive = p?.activeTab ?? null;
     this.onSelect = p?.onSelect ?? null;
     // The mouse-down select below fires first; the click handler replays it
@@ -30,18 +29,11 @@ export class DrawerTabs {
   }
 
   active() {
-    if (this.getActive) return this.getActive();
-    return find(layout(), "panel-body")?.active ?? this.fallback;
+    return this.getActive ? this.getActive() : "scm";
   }
 
   select(child, cx) {
-    this.fallback = child;
-    if (this.onSelect) {
-      this.onSelect(child, cx);
-      return;
-    }
-    run("layout.show", { id: "panel" });
-    run("layout.select", { stack: "panel-body", child });
+    this.onSelect?.(child, cx);
   }
 
   render() {

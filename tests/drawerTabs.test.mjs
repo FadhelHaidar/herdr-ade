@@ -1,24 +1,21 @@
-// Right-panel mode switcher: Files, Source Control, and Search in `panel-body`.
+// Right-panel mode switcher: Files, Source Control, and Search inside `Drawer`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const harness = await import("./panelHarness.mjs");
-let runCalls = [], layoutTree = {};
+let layoutTree = {};
 const { DrawerTabs, nodeOf } = await harness.loadPanel("../mods/herdr-ade/parts/drawerTabs.js", {
-  run: (name, args) => { runCalls.push([name, args]); return null; },
   layout: () => layoutTree,
 });
 const { context, walk } = harness;
 
 test("DrawerTabs switches between Files, Source Control, and Search in the right panel", () => {
-  runCalls = [];
-  layoutTree = {
-    id: "root",
-    children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }],
-  };
+  const selected = [];
+  let active = "scm";
+  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "drawer" }] }] };
   const cx = context();
   const tabs = new DrawerTabs();
-  tabs.init({}, cx);
+  tabs.init({ activeTab: () => active, onSelect: (id) => { selected.push(id); active = id; } }, cx);
   const found = walk(nodeOf, tabs.render(cx));
   const ids = found.map((entry) => entry.node.id).filter(Boolean);
   for (const id of ["drawer-tabs", "drawer-tab-files", "drawer-tab-scm", "drawer-tab-search"]) {
@@ -33,12 +30,7 @@ test("DrawerTabs switches between Files, Source Control, and Search in the right
 
   found.find((entry) => entry.node.id === "drawer-tab-files").node.onClick({}, cx);
   found.find((entry) => entry.node.id === "drawer-tab-search").node.onClick({}, cx);
-  assert.deepEqual(runCalls, [
-    ["layout.show", { id: "panel" }],
-    ["layout.select", { stack: "panel-body", child: "files" }],
-    ["layout.show", { id: "panel" }],
-    ["layout.select", { stack: "panel-body", child: "search" }],
-  ]);
+  assert.deepEqual(selected, ["files", "search"]);
   assert.ok(!ids.includes("drawer-close"), "no close button: the layout toggle hides the panel");
 });
 
@@ -47,10 +39,10 @@ test("a squeezed panel keeps the icons and drops the labels", () => {
   const labels = (px) => {
     layoutTree = {
       id: "root",
-      children: [{ id: "panel", hidden: false, size: { px }, children: [{ id: "panel-body", active: "files" }] }],
+      children: [{ id: "panel", hidden: false, size: { px }, children: [{ id: "drawer" }] }],
     };
     const tabs = new DrawerTabs();
-    tabs.init({}, cx);
+    tabs.init({ activeTab: () => "files", onSelect: () => {} }, cx);
     const found = walk(nodeOf, tabs.render(cx));
     return found.find((entry) => entry.node.id === "drawer-tab-files").node.children.length;
   };
@@ -60,23 +52,17 @@ test("a squeezed panel keeps the icons and drops the labels", () => {
 });
 
 test("a mouse press switches the mode at once; the click does not repeat it", () => {
-  runCalls = [];
-  layoutTree = {
-    id: "root",
-    children: [{ id: "panel", hidden: false, children: [{ id: "panel-body", active: "scm" }] }],
-  };
+  const selected = [];
+  layoutTree = { id: "root", children: [{ id: "panel", hidden: false, children: [{ id: "drawer" }] }] };
   const cx = context();
   const tabs = new DrawerTabs();
-  tabs.init({}, cx);
+  tabs.init({ activeTab: () => "scm", onSelect: (id) => { selected.push(id); } }, cx);
   const found = walk(nodeOf, tabs.render(cx));
   const node = found.find((entry) => entry.node.id === "drawer-tab-files").node;
   const down = node.calls.find(([prop, args]) => prop === "on_mouse_down" && args[0] === "left")[1][1];
   down({}, cx);
-  assert.deepEqual(runCalls, [
-    ["layout.show", { id: "panel" }],
-    ["layout.select", { stack: "panel-body", child: "files" }],
-  ], "press switches immediately, like a shortcut");
+  assert.deepEqual(selected, ["files"], "press switches immediately, like a shortcut");
   node.onClick({}, cx);
-  assert.equal(runCalls.length, 2, "the follow-up click must not select a second time");
+  assert.equal(selected.length, 1, "the follow-up click must not select a second time");
 });
 

@@ -364,17 +364,17 @@ test("NavHistory enforces cap, deduplicates consecutive entries, truncates forwa
   // Suppose terminal t3 closed, editor t2 closed (but has path so can reopen), t4 is live.
   const live = new Set(["t4"]);
   const isLive = (e) => live.has(e.tab);
-  const back1 = nav.back(isLive);
+  const back1 = nav.step(-1, isLive);
   assert.equal(back1.path, "/repo/a.js"); // skipped closed terminal t3, landed on closed editor t2
-  assert.equal(nav.back(isLive), null);
+  assert.equal(nav.step(-1, isLive), null);
 
-  const fwd1 = nav.forward(isLive);
+  const fwd1 = nav.step(1, isLive);
   assert.equal(fwd1.tab, "t4");
 
   // Pushing after stepping back truncates forward entries.
-  nav.back(isLive);
+  nav.step(-1, isLive);
   nav.push({ space: "s1", tab: "t5", pane: "p5", kind: "tab" });
-  assert.equal(nav.canForward(), false);
+  assert.equal(nav.index, nav.entries.length - 1);
   assert.equal(nav.current().tab, "t5");
 });
 

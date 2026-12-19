@@ -23,12 +23,12 @@ function utf8Hex(s) {
 }
 
 // VS Code lowercases URI authorities, so a Host with capitals only survives hex-encoded.
-export function sshAuthority(host) {
+function sshAuthority(host) {
   if (/^[a-z0-9._@-]+$/.test(host)) return `ssh-remote+${host}`;
   return `ssh-remote+${utf8Hex(JSON.stringify({ hostName: host }))}`;
 }
 
-export function remoteAuthority(target) {
+function remoteAuthority(target) {
   if (!target) return null;
   if (typeof target === "string") return sshAuthority(target);
   if (target.kind === "wsl" && target.distro) return `wsl+${encodeSegment(target.distro)}`;

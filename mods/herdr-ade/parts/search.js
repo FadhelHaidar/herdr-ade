@@ -23,9 +23,6 @@ export class Search {
   command(name, cx) {
     if (name !== "search") return;
     run("layout.show", { id: "panel" });
-    if (find(layout(), "panel-body")?.children?.some((c) => c.id === "search")) {
-      run("layout.select", { stack: "panel-body", child: "search" });
-    }
     this.input.focus();
     this.focusTask?.cancel();
     this.focusTask = cx.timer.after(60, (cx) => { this.focusTask = null; this.input.focus(); cx.notify(); });
@@ -46,12 +43,8 @@ export class Search {
 
   isVisible() {
     if (this.visibilityCheck) return Boolean(this.visibilityCheck());
-    const root = layout();
-    const panel = find(root, "panel");
-    if (!panel) return true;
-    if (panel.hidden) return false;
-    const stack = find(panel, "panel-body");
-    return !stack?.active || stack.active === "search";
+    const panel = find(layout(), "panel");
+    return !panel || !panel.hidden;
   }
 
   clearResults() {

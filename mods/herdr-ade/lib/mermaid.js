@@ -131,7 +131,7 @@ const MIN_CHUNK_LINES = 32;
 const MIN_CHUNK_CHARS = 1600;
 const WIDE_CODE_COLS = 44;
 
-function maxCodeColumns(source) {
+export function maxCodeColumns(source) {
   let max = 0;
   for (const line of String(source ?? "").split("\n")) {
     let cols = 0;
@@ -144,7 +144,7 @@ function maxCodeColumns(source) {
   return max;
 }
 
-function refenceCode(source, lang = "") {
+export function refenceCode(source, lang = "") {
   const s = String(source ?? "");
   let maxTicks = 2;
   for (const m of s.matchAll(/`+/g)) maxTicks = Math.max(maxTicks, m[0].length);

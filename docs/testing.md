@@ -30,19 +30,19 @@ and an unbalanced brace in a JSON layout.
 | `mainDispatch.test.mjs` | Tests a key or palette entry for a hidden panel: `main.js` shows its tab and transfers the command |
 | `diffTarget.test.mjs` | Tests a Diff tab re-targeting itself after render, since the host refuses `cx.notify()` during render |
 | `editor-link.test.mjs` | Tests `./path/to/file:12:3` parsing: diagnostics kept, remote paths kept, URLs and bare names rejected |
-| `myTabs.test.mjs` | Tests the right panel's open/closed state per window, and a press selecting or reordering a tab at once |
+| `myTabs.test.mjs` | Tests a press selecting or reordering a tab at once |
 | `spaceMenu.test.mjs` | Tests that the space menu closes the hover card and the ports popup first, and nothing else |
 | `images.test.mjs` | Tests base64 over `exec`, decode, cache write, and the metadata path for an image that is too large |
 | `editors.test.mjs` | Tests the editor rows' Zed URLs, CLI arguments, ssh host lookup, and the probe script |
 | `mermaid.test.mjs` | Tests the Mermaid parser and SVG renderer: flowcharts, sequence/state/pie/class/ER, escaping, unsupported types, the `mmdc` probe |
 | `agents.test.mjs` | Tests which agent receives a review (pure: no window, no Herdr call) |
 | `memoryOptimizations.test.mjs` | Tests lazy tab init, released find inputs, virtualized Diff rows, stopped watchers, and Search hit expiry |
-| `livePorts.test.mjs` | Tests the ports button's press/dismiss timing, and that the popup forgets one the host closed |
+| `livePorts.test.mjs` | Tests that the ports popup forgets itself on close, and scanner port ownership in `ade-status/ports-scan.js` |
 | `i18n.test.mjs` | Tests that `en` and `zh` state the same things: no missing key, no duplicate, matching `{placeholders}` |
 | `platform.test.mjs` | Tests that a remote POSIX space keeps its own file operations on a Windows host. Windows creation quotes literal paths. |
 | `auditFixes.test.mjs` | Tests regression guards from the layout audit: scroll containers, runtime crash guards, host command dedup, editor ID uniqueness |
 | `dxFeatures.test.mjs` | Tests Finder `:line:col` & recents, Diff hunk chips & Viewed marks, SCM Stash UI, Search & Replace panel, File Duplicate, sidebar Agent Unread, and Back/Forward `NavHistory` / `Host` dispatch |
-| `test_sync.py` | Tests `sync.py` (and `sync.sh` wrapper) primary/dev app-home selection, key merge & migration, backups, stale-file pruning, `--check`, `--clean-legacy`, `--uninstall`, `--dev` isolation, and `--launch` checks |
+| `test_sync.py` | Tests `sync.py` (and `sync.sh` wrapper) primary/dev app-home selection, key merge, backups, stale-file pruning, `--check`, `--uninstall`, `--dev` isolation, and `--launch` checks |
 
 ## The Panel Harness
 

@@ -289,7 +289,7 @@ let jumpSequence = 0;
 // Asks the editor of a file in a space to move its caret to a 1-based
 // line/column. Pending jumps are keyed per file so two rapid clicks to
 // different files do not overwrite each other before their editors render.
-export function requestEditorJump({ space = null, path, on = null, line, column }) {
+function requestEditorJump({ space = null, path, on = null, line, column }) {
   const target = jumpPosition(line, column);
   if (!target) return null;
   const key = fileKey(path, on);
@@ -321,7 +321,7 @@ export function recentFiles(root, on = null) {
   return Array.isArray(list) ? list : [];
 }
 
-export function recordRecentFile(root, on = null, path = null) {
+function recordRecentFile(root, on = null, path = null) {
   if (!root || typeof path !== "string" || !path) return;
   const r = normSlash(root), p = normSlash(path);
   const rel = p.startsWith(r + "/") ? p.slice(r.length + 1) : null;

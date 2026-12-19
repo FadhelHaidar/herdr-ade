@@ -41,9 +41,9 @@ Thus an edit to an on-demand mod shows nothing until you open it.
 | `ade-open-zed` | `ade-new-menu` | `run("mod.open", …)` |
 | `ade-project-settings` | `ade-menu` → "Project settings…" | dialog |
 
-They share state through `shared()` under `ade.*` keys (with fallback reads from legacy keys for persisted user data), never through imports.
+They share state through `shared()` under `ade.*` keys, never through imports.
 See [`runtime.md`](runtime.md).
-`ade-project-settings` → `ade-sidebar` / `ade-new-worktree`, and `ade-ports` → `ade-status`, are the two important pairs.
+`ade-project-settings` → `ade-sidebar` / `ade-new-worktree`, and `ade-status` → `ade-ports`, are the two important pairs.
 The `ade-*` shell mods were originally adapted from `VladTemp27/herdr-orca` and Herdr shipped mods (see [`NOTICE`](../NOTICE)); their manifests intentionally omit `cloned_from` so `herdr-pkg` treats them as adoptable package mods instead of local clones.
 
 ## Dependencies That Do Not Ship Here
@@ -77,8 +77,7 @@ The layout selects one part with `props.part`.
 ```js
 export const PARTS = { host: Host, brand: Brand, diff: Diff, review: Review, editor: EditorPart,
                        fileMenu: FileMenu, filePrompt: FilePrompt, fileDelete: FileDelete,
-                       unsaved: Unsaved, finder: Finder, files: Files, scm: Scm,
-                       search: Search, drawerTabs: DrawerTabs, drawer: Drawer }
+                       unsaved: Unsaved, finder: Finder, drawer: Drawer }
 ```
 
 | Part | Function |
@@ -99,7 +98,7 @@ export const PARTS = { host: Host, brand: Brand, diff: Diff, review: Review, edi
 `link.js` is the terminal `Ctrl+Click` handler (`kind: "file"`, pattern `.+`, from `mod.json`).
 Most commands arrive through `nextCommand()`; each part declares the ones it handles in its class's `COMMANDS` and dispatches them itself.
 `Host.command` is the global dispatcher for the panel commands, an if/else chain over `Host.COMMANDS`.
-For `search` it shows the `panel` block, selects the `search` child, then hands `{ name, nonce }` on `shared("herdr-ade.command")`.
+For `search` it shows the `panel` block, then hands `{ name, nonce }` on `shared("herdr-ade.command")`.
 
 Libraries (`lib/`) that are not a UI:
 
@@ -151,7 +150,7 @@ It makes a backup of the existing file first.
   Call `invalidate(root, on)` after a change instead.
   The poll is the backstop: Files and Source Control also scan at once after a CLI branch switch, a finished terminal command, a window refocus, or a local `watchFolder` event.
 - **Staged-only commit, and `--` always.** `commitStaged` commits the index and nothing else: no pathspec, no `add`, and an empty index causes an error.
-  All paths go after `--`, and `createBranch`/`deleteBranch` reject names that start with `-`.
+  All paths go after `--`.
   Thus a file name is never read as a revision or an option.
   Stage-all stays an explicit button.
 - **Diffs open in the main panel.** Selection of a changed file in Source Control opens or reuses the full Diff tab.

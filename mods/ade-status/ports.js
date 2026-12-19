@@ -5,8 +5,8 @@ import { h_flex } from "gpui-base";
 import { spaces, panes, machines, shared, setShared, settings, window, openOverlay, closeOverlay, checking } from "herdr";
 import { scanPorts, SHARED_KEY } from "./ports-scan.js";
 
-export const SCAN_POPUP_MS = 4000;
-export const SCAN_BG_MS = 20_000;
+const SCAN_POPUP_MS = 4000;
+const SCAN_BG_MS = 20_000;
 const OPEN_KEY = "ade.ports.popup";
 const SIZE = { width: 380, head: 40, group: 34, row: 54, empty: 44, max: 440 };
 

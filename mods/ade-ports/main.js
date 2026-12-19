@@ -1,20 +1,18 @@
-// Live ports: a status-bar button (scans each machine with spaces and publishes to shared "ade.ports")
-// and, with props.view "popup", the list it opens.
+// Live ports popup overlay (opened by the status bar button in `ade-status`).
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar } from "gpui-base";
-import { spaces, panes, machines, theme, run, props, exec, shared, setShared, settings, window, openOverlay, closeOverlay, nextCommand, checking } from "herdr";
-import { scanPorts, portUrl, SHARED_KEY } from "./scan.js";
+import { spaces, theme, run, props, exec, shared, setShared, settings, closeOverlay } from "herdr";
 
-const SCAN_FAST_MS = 4000;
-const SCAN_IDLE_MS = 20000;
+const SHARED_KEY = "ade.ports";
 // The open popup's overlay id, so the button closes it instead of opening a second copy.
 const OPEN_KEY = "ade.ports.popup";
-// Fixed row heights let the bar place the popup exactly above its button.
-const SIZE = { width: 380, head: 40, group: 34, row: 54, empty: 44, max: 440 };
+const SIZE = { head: 40, group: 34, row: 54, empty: 44, max: 440 };
 const icon = (name, size = 13) => svg(`mods/ade-ports/${name}.svg`).size(size).flex_none();
 const mono = () => settings().font_family ?? "JetBrains Mono";
 const data = () => shared(SHARED_KEY) ?? { bySpace: {}, external: [] };
 const groupsOf = (d) => spaces().filter((s) => d.bySpace[s.id]?.length).map((s) => ({ space: s, ports: d.bySpace[s.id] }));
+// null when the port can't be opened from this computer (a loopback port on another machine).
+const portUrl = (p) => (p.reachable === false ? null : `http://${p.address}`);
 
 function popupHeight(d) {
   const groups = groupsOf(d);
@@ -27,142 +25,16 @@ function popupHeight(d) {
 }
 
 export default class LivePorts extends View {
-  init(_props, cx) {
-    this.popup = props()?.view === "popup" || Boolean(props()?.overlay);
+  init() {
     this.showExternal = false;
-    this.lastJson = null;
-    this.scanTimer = null;
-    this.programScanTimer = null;
-    this.nonAgentSig = this.nonAgentProgramsSig();
-    if (this.popup || checking()) return;
-    // Forget a popup the last session left in shared state: its id may name another overlay by now.
-    setShared(OPEN_KEY, null);
-    this.scan(cx);
-    this.reschedule(cx);
-    // "ade-ports.open" in keys.json toggles the popup over the button.
-    if (cx.spawn) cx.spawn(async (cx) => { for (;;) if ((await nextCommand()) === "open") this.toggle(cx); });
-  }
-
-  reschedule(cx) {
-    this.scanTimer?.cancel?.();
-    this.scanTimer = null;
-    if (this.popup || checking()) return;
-    const step = (targetCx) => {
-      this.scanTimer = targetCx.timer.after(this.scanInterval(), (next) => {
-        this.scanTimer = null;
-        const w = window();
-        if (w?.active && w?.visible !== false) this.scan(next);
-        step(next);
-      });
-    };
-    step(cx);
-  }
-
-  nonAgentProgramsSig() {
-    return panes()
-      .filter((p) => p.terminal && p.program && !(p.program.shell || p.program.agent))
-      .map((p) => `${p.pane}:${p.program.key}:${p.status ?? ""}`)
-      .sort()
-      .join(",");
-  }
-
-  scanInterval() {
-    return shared(OPEN_KEY)?.id ? SCAN_FAST_MS : SCAN_IDLE_MS;
-  }
-
-  scan(cx) {
-    if (this.busy) return;
-    this.busy = true;
-    cx.spawn(async () => {
-      try {
-        const next = await scanPorts(spaces(), panes(), machines(), window()?.platform, data());
-        const text = JSON.stringify(next);
-        // setShared redraws every mod, so only publish real changes.
-        if (text !== this.lastJson) {
-          this.lastJson = text;
-          setShared(SHARED_KEY, next);
-        }
-      } catch (e) {
-        console.warn(`ade-ports scan failed: ${e}`);
-      } finally {
-        this.busy = false;
-      }
-    });
-  }
-
-  render(cx) {
-    if (!this.popup && !checking()) {
-      const next = this.nonAgentProgramsSig();
-      if (next !== this.nonAgentSig) {
-        this.nonAgentSig = next;
-        this.programScanTimer?.cancel?.();
-        this.programScanTimer = cx.timer.after(1200, (nextCx) => {
-          this.programScanTimer = null;
-          const w = window();
-          if (w?.active !== false && w?.visible !== false) this.scan(nextCx);
-        });
-      }
-    }
-    return this.popup ? this.renderPopup(cx) : this.renderButton(cx);
-  }
-
-  renderButton(cx) {
-    const t = theme();
-    const d = data();
-    const count = groupsOf(d).reduce((n, g) => n + g.ports.length, 0);
-    this.viewport = globalThis.window?.viewport_size?.();
-    return h_flex().size_full().justify_end().px(8).items_center().bg(t.chrome).border_t(1).border_color(t.border)
-      .child(h_flex().id("ports-button").h(20).px(7).gap(5).items_center().rounded(6)
-        .text_size(12).text_color(count ? t.foreground : t.muted)
-        .cursor_pointer().hover((s) => s.bg(t.hover))
-        .tooltip(`${count} workspace · ${d.external.length} external ports`)
-        .on_mouse_move((e) => { this.anchor = e.bounds; })
-        .on_mouse_down("left", (e) => { this.anchor = e.bounds ?? this.anchor; this.pressedAt = Date.now(); })
-        .on_click((_e, cx) => this.toggle(cx))
-        .child(icon("plug"))
-        .child(String(count)));
-  }
-
-  // A popup stays until something closes it, so the button both opens and closes it.
-  toggle(cx) {
-    // The press of this same click, when the button got one: compared to the dismissal below,
-    // so a click held past any fixed window still counts. A key command has none.
-    const pressedAt = this.pressedAt ?? 0;
-    this.pressedAt = 0;
-    const open = shared(OPEN_KEY);
-    if (open) setShared(OPEN_KEY, null);
-    // The host dismissed the popup during this very press, and its release lands here too:
-    // don't put it back.
-    if (pressedAt && open?.closedAt >= pressedAt) return;
-    if (!open?.id) return this.open(cx);
-    closeOverlay(open.id);
-  }
-
-  // Bottom edge 6px above the button, right edges aligned.
-  open(cx) {
-    const height = popupHeight(data());
-    const zoom = settings().zoom ?? 1;
-    const v = this.viewport;
-    const b = this.anchor ?? (v && { x: v.width - 40, y: v.height - 24, width: 32, height: 20 });
-    const at = b ? { x: Math.max(8, b.x + b.width - SIZE.width * zoom), y: Math.max(8, b.y - height * zoom - 6) } : "pointer";
-    const id = openOverlay({ mod: "ade-ports", kind: "popup", at, props: { view: "popup", height }, width: SIZE.width, height });
-    setShared(OPEN_KEY, { id });
-    if (cx) {
-      this.scan(cx);
-      this.reschedule(cx);
-    }
   }
 
   // The host closed the popup (Esc, a press beside it, a picked space): the button forgets it.
   close() {
-    this.scanTimer?.cancel?.();
-    this.scanTimer = null;
-    this.programScanTimer?.cancel?.();
-    this.programScanTimer = null;
-    if (this.popup) setShared(OPEN_KEY, { closedAt: Date.now() });
+    setShared(OPEN_KEY, { closedAt: Date.now() });
   }
 
-  renderPopup(cx) {
+  render() {
     const t = theme();
     const d = data();
     const groups = groupsOf(d);

@@ -93,7 +93,7 @@ export function parseFinderQuery(raw) {
 
 // Subsequence match: consecutive letters, word starts and the file name score
 // higher; shorter paths win ties. Null when the query isn't in the path.
-export function score(query, path) {
+function score(query, path) {
   if (!query) return 0;
   const q = query.toLowerCase(), p = path.toLowerCase(), base = p.lastIndexOf("/") + 1;
   let s = 0, at = -1, run = 0;

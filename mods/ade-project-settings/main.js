@@ -8,11 +8,9 @@ import { theme, props, closeOverlay, spaces, panes, agents, exec, home, shared, 
 import { teamScript, HOOK_VARS } from "./hooks.js";
 
 export const KEY = "ade.projects.settings";
-export const projectKey = (machine, main) => JSON.stringify([machine ?? null, main]);
-const LEGACY_KEY = "projects.settings";
+const projectKey = (machine, main) => JSON.stringify([machine ?? null, main]);
 const GROUPS = "ade.groups";
-const LEGACY_GROUPS = "better-sidebar.groups";
-const readSettings = () => shared(KEY) ?? shared(LEGACY_KEY) ?? {};
+const readSettings = () => shared(KEY) ?? {};
 const COLORS = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 const ICONS = [["auto", "Automatic"], ["emoji", "Emoji"], ["letter", "Letter"]];
 // new-worktree's built-in prompts (keep in step with its DEFAULTS).
@@ -134,7 +132,7 @@ export default class ProjectSettings extends View {
     const all = { ...readSettings() };
     delete all[key];
     setShared(KEY, all);
-    const g = shared(GROUPS) ?? shared(LEGACY_GROUPS);
+    const g = shared(GROUPS);
     if (g?.projects?.[groupKey]) {
       const projects = { ...g.projects };
       delete projects[groupKey];

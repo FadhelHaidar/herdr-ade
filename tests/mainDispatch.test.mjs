@@ -19,31 +19,15 @@ const { PARTS, nodeOf } = await import("./panelHarness.mjs").then((h) => h.loadP
 }));
 const { walk } = await import("./panelHarness.mjs");
 
-test("Host.command('search') shows the panel, handles consolidated and legacy layouts, and hands over a nonce", () => {
+test("Host.command('search') shows the panel and hands over a nonce", () => {
   assert.ok(PARTS.host.COMMANDS.includes("search"), "the host claims the search command");
 
-  // Consolidated layout: no panel-body stack in layout(), only layout.show + shared handoff.
   layoutTree = { id: "root", children: [{ id: "panel", children: [{ id: "drawer" }] }] };
   dispatch.length = 0;
   new PARTS.host().command("search");
   assert.equal(dispatch.length, 2, "show, then the shared handoff");
   assert.deepEqual(dispatch[0], ["layout.show", { id: "panel" }]);
-  const [kind1, key1, payload1] = dispatch[1];
-  assert.equal(kind1, "shared");
-  assert.equal(key1, "herdr-ade.command");
-  assert.equal(payload1.name, "search");
-  assert.match(payload1.nonce, /^\d+:\d+$/, "the handoff carries a nonce so it runs once");
-
-  // Legacy stack layout: also issues layout.select before the shared handoff.
-  layoutTree = { id: "root", children: [{ id: "panel", children: [{ id: "panel-body", children: [{ id: "files" }, { id: "scm" }, { id: "search" }] }] }] };
-  dispatch.length = 0;
-  new PARTS.host().command("search");
-  assert.equal(dispatch.length, 3, "show, select, then the shared handoff");
-  assert.deepEqual(dispatch.slice(0, 2), [
-    ["layout.show", { id: "panel" }],
-    ["layout.select", { stack: "panel-body", child: "search" }],
-  ]);
-  const [kind, key, payload] = dispatch[2];
+  const [kind, key, payload] = dispatch[1];
   assert.equal(kind, "shared");
   assert.equal(key, "herdr-ade.command");
   assert.deepEqual(Object.keys(payload), ["name", "nonce"]);

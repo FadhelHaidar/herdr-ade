@@ -16,14 +16,12 @@ import {
   watchFolder,
   window,
   layout,
-  nextCommand,
   setAgentOrder,
   home,
   exec,
   focused,
   checking,
   settings,
-  props,
 } from "herdr";
 import { spaceFolder, checkoutKey, readCheckout } from "../git/checkouts.js";
 import { findRepoIcon, iconOnDisk } from "../git/project-icons.js";
@@ -34,16 +32,16 @@ import { HOVER_KEY } from "./card.js";
 import { noteOf, openNote } from "./notes.js";
 import { SpaceAgents, inlineAgents, setInlineAgents } from "./space-agents.js";
 import { Footer } from "./footer.js";
-import { ORDER_KEY, stepSpace, stepAgent } from "./space-nav.js";
 import { readGroups, groupTint, isFolded, setFold, toggleFold, fileUnder, newGroupWith, openNameDialog, openProjectPicker, openGroupMenu } from "./groups.js";
 
+const ORDER_KEY = "ade.space-order";
 const CARD_DELAY_MS = 450;
 const CARD_CLOSE_MS = 250;
 
 // A repo's working folder, from the [machine, git common dir] key.
 const repoRoot = (g) => JSON.parse(g.repo)[1].replace(/\\/g, "/").replace(/\/\.git\/?$/, "");
 // A project's own settings (ade-project-settings mod): display name and icon, keyed by machine and main checkout.
-const readProjectSettings = () => shared("ade.projects.settings") ?? shared("projects.settings") ?? {};
+const readProjectSettings = () => shared("ade.projects.settings") ?? {};
 const projectOf = (w, g) => (g?.repo ? readProjectSettings()[JSON.stringify([w.machine ?? null, repoRoot(g)])] ?? null : null);
 // The name a row shows: a space you named keeps it; a project's main checkout shows its display name.
 const shownName = (w, g) => (!w.named && g && !g.linked && projectOf(w, g)?.name) || w.name;
@@ -70,8 +68,7 @@ const ICON_RULE = "5";
 // of it can close it (the host only dismisses a popup on a press beside it).
 const PORTS_KEY = "ade.ports.popup";
 const COLORS_KEY = "ade.space.colors";
-const LEGACY_COLORS_KEY = "space.colors";
-const readColors = () => shared(COLORS_KEY) ?? shared(LEGACY_COLORS_KEY) ?? {};
+const readColors = () => shared(COLORS_KEY) ?? {};
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -159,7 +156,6 @@ export class Spaces {
     this.agents = new SpaceAgents();
     this.footer = new Footer();
     this.footer.init(_props, cx);
-    this.withFooter = props()?.withFooter !== false;
     this.scroll = ScrollHandle.new();
     this.owners = [];
     this.lastAgentOrder = null;
@@ -180,20 +176,6 @@ export class Spaces {
     } catch {
       /* Ignore invalid saved UI state. */
     }
-    // "ade-sidebar.new-group" in keys.json asks for a new folder's name.
-    if (cx.spawn && !checking()) cx.spawn(async () => {
-      for (;;) {
-        const c = await nextCommand();
-        if (c === "new-group") openNameDialog(null, this.focusedMachine());
-        else if (c === "toggle-panel") {
-          const panel = findNode(layout(), "panel");
-          if (panel) run("layout.toggle", { id: panel.id });
-        } else if (c === "next-space") stepSpace(1);
-        else if (c === "prev-space") stepSpace(-1);
-        else if (c === "next-agent") stepAgent(1);
-        else if (c === "prev-agent") stepAgent(-1);
-      }
-    });
     this.revealed = spaces().find((w) => w.active)?.id ?? null;
     if (!checking()) {
       this.refreshMachines(cx);
@@ -578,7 +560,7 @@ export class Spaces {
           }
         } catch (e) {
           failed = true;
-          console.warn(`better-sidebar: icon lookup failed for ${repoRoot(g)}: ${e?.message ?? e}`);
+          console.warn(`ade-sidebar: icon lookup failed for ${repoRoot(g)}: ${e?.message ?? e}`);
         }
         this.iconAt[g.repo] = { t: Date.now(), failed };
         const prev = this.repoIcons[g.repo] ?? null;
@@ -603,7 +585,7 @@ export class Spaces {
   // Tells the agents block, a separate copy, which main space each space belongs
   // to: the repository's open main checkout, else the repository's folder name.
   publishParents(sp, ps) {
-    const projSettings = shared("ade.projects.settings") ?? shared("projects.settings");
+    const projSettings = shared("ade.projects.settings");
     const sig = `${this.gitGen}|${sp.map((w) => `${w.id}:${w.name}:${w.named ? 1 : 0}:${checkoutKey(w, ps)}`).join(",")}`;
     if (sig === this.parentsInputSig && projSettings === this.parentsProjSettings) return;
     this.parentsInputSig = sig;
@@ -651,9 +633,9 @@ export class Spaces {
     this.scroll.scroll_to_item(at);
   }
 
-  // Shares navOrder for ade-tabs.next-space / prev-space (views/space-nav.js).
+  // Shares navOrder for ade-tabs.next-space / prev-space.
   publishOrder(sp = spaces()) {
-    const groupsRef = shared("ade.groups") ?? shared("better-sidebar.groups");
+    const groupsRef = shared("ade.groups");
     const drawnSig = (this.drawn ?? []).map((r) => `${r.w.id}:${r.tree ? 1 : 0}`).join(",");
     const sig = `${this.gitGen}|${drawnSig}|${sp.map((s) => `${s.id}:${s.machine ?? ""}`).join(",")}|${[...this.reposFolded].join(",")}`;
     if (sig === this.orderInputSig && groupsRef === this.orderGroupsRef && this.orderText) return;
@@ -668,7 +650,7 @@ export class Spaces {
 
   menu(w) {
     // A popup is as tall as its items; height is only the most.
-    // The hover card and the live-ports popup are overlays of their own, and the host only
+    // The hover card and the ade-ports popup are overlays of their own, and the host only
     // dismisses a popup on a press beside it: a right-click lands on this row, so both stay
     // up under this menu and under the dialog the menu opens (Project settings…, Note).
     this.closeCard();
@@ -1667,7 +1649,7 @@ export class Spaces {
       setAgentOrder(agentOrder);
     }
     return v_flex()
-      .id("better-sidebar-root")
+      .id("ade-sidebar-root")
       .size_full()
       .min_h(0)
       .bg(t.chrome)
@@ -1753,6 +1735,6 @@ export class Spaces {
           )
           .child(Scrollbar.vertical("spaces-list").absolute().inset_0()),
       )
-      .when(this.withFooter, (el) => el.child(div().h(69).flex_none().w_full().child(this.footer.render(this.agents.view))));
+      .child(div().h(69).flex_none().w_full().child(this.footer.render(this.agents.view)));
   }
 }

@@ -19,7 +19,7 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 // Deep-merge `given` over `defaults`. The defaults define the keys and their
 // types; a duration or size default is a string, and a number is accepted for
 // it. Anything else that does not fit is skipped and named in `problems`.
-export function mergeSettings(defaults, given, problems = [], path = "") {
+function mergeSettings(defaults, given, problems = [], path = "") {
   const result = { ...defaults };
   if (!isObject(given)) {
     if (given !== undefined) problems.push(`${path || "settings"} must be an object`);

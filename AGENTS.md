@@ -49,8 +49,7 @@ this checkout.
    `herdr-app check` loads a mod once and flags stranded async tasks.
 4. **A hidden part receives no `nextCommand()`.** The layout keeps the 0 px
    `ade-host` (`part: "host"`) mounted always; `Host.command` in `main.js` must
-   show `panel`, select the child in `panel-body`, then pass `{ name, nonce }`
-   via `shared("herdr-ade.command")`.
+   show `panel`, then pass `{ name, nonce }` via `shared("herdr-ade.command")`.
 5. **Never assume a local POSIX shell** while the UI runs on Windows: clipboard via
    `cx.write_to_clipboard`, local Windows ops via `lib/powershell.js`, remote work
    via POSIX `sh` with positional argv (`"$1"`), never interpolated.
@@ -68,8 +67,7 @@ this checkout.
   (`readStatus`/`readDiffStat`/`readChangesCached`, `invalidate(root, on)` after a
   mutation).
 - **Staged-only commit:** `commitStaged` takes no pathspec and no `add`; an empty
-  index is an error. Every path goes after `--`; reject leading-`-` branch and base
-  names in `createBranch`/`deleteBranch`.
+  index is an error. Every path goes after `--`.
 - **Diffs open in the main panel**, not inline in the 368 px right panel.
 - **Locale parity:** every key in both `en` and `zh`, identical `{placeholder}`
   names, no duplicates (`tests/i18n.test.mjs`).

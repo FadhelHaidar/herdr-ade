@@ -13,7 +13,7 @@ import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit, editorTabs, LANG, commentLang, toggleComments } from "../lib/editor.js";
 import { IMAGE_CACHE, normalizedAppHome, cacheImage, ensureDrawable, pruneImageCache, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
-import { splitMarkdownScrollBlocks, detectDiagramType, renderMermaidSvg, renderWithMmdc } from "../lib/mermaid.js";
+import { splitMarkdownScrollBlocks, detectDiagramType, renderMermaidSvg, renderWithMmdc, maxCodeColumns, refenceCode } from "../lib/mermaid.js";
 import { readText, saveText } from "../lib/remoteFs.js";
 import { paused, poll } from "../lib/repoCache.js";
 import { button, icon } from "../lib/ui.js";
@@ -33,7 +33,7 @@ const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 const MD_PAD = 20;
 const MD_GAP = 12;
 
-export function blockTopIndex(y, heights, count) {
+function blockTopIndex(y, heights, count) {
   if (count <= 0) return 0;
   let pos = MD_PAD;
   for (let i = 0; i < count; i++) {
@@ -103,31 +103,10 @@ const activeEditors = new Set();
 let mermaidFileSeq = 0;
 let editorSeq = 0;
 
-function fenceMarkdown(source, lang = "mermaid") {
-  const s = String(source ?? "");
-  let maxTicks = 2;
-  for (const m of s.matchAll(/`+/g)) maxTicks = Math.max(maxTicks, m[0].length);
-  const fence = "`".repeat(maxTicks + 1);
-  return `${fence}${lang}\n${s}\n${fence}`;
-}
-
-// Wide characters take two monospace columns; this is the width a code block may
-// need before its scroll area starts scrolling, so it errs generous on purpose.
-const WIDE_CHAR = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/;
 const CODE_CH = 8;
 
-function codeColumns(line) {
-  let cols = 0;
-  for (const ch of String(line ?? "")) {
-    if (ch === "\t") cols += 4 - (cols % 4);
-    else cols += WIDE_CHAR.test(ch) ? 2 : 1;
-  }
-  return cols;
-}
-
 function codeBlockWidth(source) {
-  let max = 0;
-  for (const line of String(source ?? "").split("\n")) max = Math.max(max, codeColumns(line));
+  const max = maxCodeColumns(source);
   return max ? Math.round(max * CODE_CH) + 24 : 0;
 }
 
@@ -1032,7 +1011,7 @@ export class EditorPart {
   codeBody(id, lang, source) {
     return div().relative().w_full().min_w(0)
       .child(div().id(id).overflow_x_scroll().p(12)
-        .child(TextView.markdown(`${id}-src`, fenceMarkdown(source, lang ?? "")).w_full().min_w(codeBlockWidth(source)).selectable()))
+        .child(TextView.markdown(`${id}-src`, refenceCode(source, lang ?? "")).w_full().min_w(codeBlockWidth(source)).selectable()))
       .child(Scrollbar.horizontal(id).mode("always").absolute().inset_0());
   }
 
@@ -1073,7 +1052,7 @@ export class EditorPart {
           .child(image(entry.rel).w(dims.w).h(dims.h).flex_none())))
         .when(entry.status !== "ready", (el) => el.child(v_flex().gap(space.lg)
           .when(entry.status === "unsupported", (x) => x.child(div().text_size(type.body).text_color(th.dim).child(t("mermaidUnsupported"))))
-          .child(TextView.markdown(`mmd-raw-${this.id}`, fenceMarkdown(source)).w_full().selectable()))))
+          .child(TextView.markdown(`mmd-raw-${this.id}`, refenceCode(source, "mermaid")).w_full().selectable()))))
       .child(Scrollbar.new(`mmd-${this.id}`).absolute().inset_0());
   }
 

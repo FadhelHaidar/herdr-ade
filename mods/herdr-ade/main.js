@@ -3,22 +3,17 @@
 // Editor, Diff, Review, Finder, FileMenu, DrawerTabs, and the 0px Host) live
 // here and the layout picks a part with `props.part`.
 import { View, div } from "gpui-kit";
-import { props, nextCommand, run, setShared, shared, checking, openOverlay, window, layout, spaces, panes, focused } from "herdr";
+import { props, nextCommand, run, setShared, shared, checking, openOverlay, window, spaces, panes, focused } from "herdr";
 import { resolveLocale } from "./lib/i18n.js";
 import { here } from "./lib/git.js";
 import { openDiffTab, openFile, pruneEditors, editorTabs, diffTabs, fileKey } from "./lib/editor.js";
 import { NavHistory, navEntryKey } from "./lib/navHistory.js";
 import { pruneImageCache } from "./lib/images.js";
-import { find } from "./lib/ui.js";
 import { Diff } from "./parts/diff.js";
 import { Review } from "./parts/review.js";
 import { EditorPart } from "./parts/editor.js";
 import { FileMenu, FilePrompt, FileDelete, Unsaved } from "./parts/fileMenu.js";
 import { Finder } from "./parts/finder.js";
-import { Files } from "./parts/files.js";
-import { Scm } from "./parts/scm.js";
-import { Search } from "./parts/search.js";
-import { DrawerTabs } from "./parts/drawerTabs.js";
 import { Drawer } from "./parts/drawer.js";
 import { Brand } from "./parts/brand.js";
 
@@ -194,9 +189,6 @@ class Host {
       }
     } else if (name === "search") {
       run("layout.show", { id: "panel" });
-      if (find(layout(), "panel-body")?.children?.some((c) => c.id === "search")) {
-        run("layout.select", { stack: "panel-body", child: "search" });
-      }
       setShared("herdr-ade.command", { name: "search", nonce: `${Date.now()}:${++commandSeq}` });
     } else if (name === "navBack") {
       this.navigate(-1, cx);
@@ -222,10 +214,6 @@ export const PARTS = {
   fileDelete: FileDelete,
   unsaved: Unsaved,
   finder: Finder,
-  files: Files,
-  scm: Scm,
-  search: Search,
-  drawerTabs: DrawerTabs,
   drawer: Drawer,
 };
 

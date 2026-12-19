@@ -11,7 +11,7 @@ Read those rules first, then return here for background data.
 | [`architecture.md`](architecture.md) | The mod map, the layout geometry, and the rules that keep the parts coherent |
 | [`remote-files.md`](remote-files.md) | The single write path, the SHA-256 save protocol, size limits, image decoding |
 | [`testing.md`](testing.md) | Test suites, the headless panel harness, the live smoke checklist |
-| [`release.md`](release.md) | App homes, `sync.py`/`sync.sh` flags (`--dev`, `--launch`, `--check`, `--clean-legacy`, `--uninstall`), Release Please |
+| [`release.md`](release.md) | App homes, `sync.py`/`sync.sh` flags (`--dev`, `--launch`, `--check`, `--uninstall`), Release Please |
 
 ## Prerequisites
 

@@ -82,7 +82,7 @@ export const openPRs = (repo) =>
   gh(["pr", "list", "-R", repo, "--limit", "40", "--json", "number,title,headRefName,body,closingIssuesReferences"]);
 
 // The open PR working on issue `n`: GitHub's link, "Closes #n" in its body, or its branch.
-export function prFor(prs, n, branch) {
+function prFor(prs, n, branch) {
   const closes = new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+#${n}\\b`, "i");
   return prs.find((p) => (p.closingIssuesReferences ?? []).some((r) => r.number === n))
     ?? prs.find((p) => closes.test(p.body ?? ""))

@@ -4,12 +4,11 @@
 import { View } from "gpui-kit";
 import { props } from "herdr";
 import { Spaces } from "./views/spaces.js";
-import { Footer } from "./views/footer.js";
 import { Card } from "./views/card.js";
 import { Groups } from "./views/groups.js";
 import { Note } from "./views/notes.js";
 
-const PARTS = { footer: Footer, card: Card, groups: Groups, note: Note };
+const PARTS = { card: Card, groups: Groups, note: Note };
 
 export default class BetterSidebar extends View {
   init(given, cx) {

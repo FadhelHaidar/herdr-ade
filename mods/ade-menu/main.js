@@ -67,8 +67,8 @@ function items(p, git) {
         ["Rename", "space.rename", { id: tg.id }],
         ...(git ? [["Project settings…", "project-settings", { space: tg.id }]] : []),
         ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
-        // better-sidebar's folders: a repo files with its worktrees, any other space by itself.
-        // better-sidebar's worktree notes: one note per checkout, edited in its dialog.
+        // Folders: a repo files with its worktrees, any other space by itself.
+        // Worktree notes: one note per checkout, edited in its dialog.
         ["Note…", "note", { space: tg.id }],
         ["Move to folder…", "move-folder", { space: tg.id }],
         // A worktree space closes by removing its worktree (the dialog checks for unsaved work first).
@@ -141,7 +141,7 @@ export default class Menu extends View {
     else if (it[1] === "move-folder") {
       const s = spaces().find((x) => x.id === it[2].space);
       const key = shared("ade.space-parents")?.[it[2].space]?.key ?? `space:${it[2].space}`;
-      const count = ((shared("ade.groups") ?? shared("better-sidebar.groups"))?.groups ?? []).length;
+      const count = (shared("ade.groups")?.groups ?? []).length;
       const height = Math.min(460, 112 + (count + 1) * 31);
       openOverlay({ mod: "ade-sidebar", kind: "popup", width: 260, height,
         props: { view: "groups", mode: "move", height, key, name: s?.name, machine: s?.machine ?? null } });
@@ -185,7 +185,7 @@ export default class Menu extends View {
             .text_color(t.foreground)
             .when(i === this.at, (el) => el.bg(t.selected))
             // `hover` is the popover's own color in the dark themes, so a hover style was invisible:
-            // the pointer moves the one highlight, as t3-actions' menu does.
+            // the pointer moves the one highlight, as ade-actions' menu does.
             .on_hover((on, cx) => { if (on && this.at !== i) { this.at = i; cx.notify(); } })
             .cursor_pointer()
             .on_click((_e, cx) => this.choose(i, cx))

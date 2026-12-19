@@ -19,7 +19,7 @@ const fence = (text) => {
   return "`".repeat(Math.max(3, longest + 1));
 };
 
-export function formatForAgent(comments) {
+function formatForAgent(comments) {
   return [
     "Please address these review comments:",
     "",

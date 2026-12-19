@@ -60,16 +60,6 @@ function closePane(id, cx, ask = false) {
   closeTab(p.tab, cx, ask);
 }
 
-// Collapsing hides the whole sidebar; this button lives in the tab bar so it stays visible.
-// The brand strip hides the sidebar outright, so a rail only survives from an older saved
-// layout: it is turned into a hide at the width it had (saved in sidebar.width).
-function railToHidden(sidebar) {
-  if (!sidebar || sidebar.hidden || (sidebar.size?.px ?? Infinity) >= 160) return;
-  const width = shared("sidebar.width");
-  run("layout.resize", { id: "sidebar", px: width >= 160 ? width : 268 });
-  run("layout.hide", { id: "sidebar" });
-}
-
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null; // dragged tab id
@@ -77,8 +67,7 @@ export default class Tabs extends View {
     this.pressReleaseTask = null;
     this.hot = null;
     this.actionPress = null;
-    try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}") ?? {}; } catch { this.panels = {}; }
-    // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w (layout:orca-* keys) and my-menu's tab Close,
+    // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w, and ade-menu's tab Close,
     // plus bar actions/navigation commands hosted in this always-mounted top bar.
     if (cx.spawn && !checking()) cx.spawn(async (cx) => {
       for (;;) {
@@ -104,27 +93,6 @@ export default class Tabs extends View {
 
   close() {
     this.clearPress();
-  }
-
-  // The panel's open or closed state is the user's global choice: switching
-  // spaces never changes it. Only the tab it shows is remembered per space, so
-  // one space can come back to Files while another sits on Source Control.
-  syncPanel(space, panel, body, enabled, liveSpaces) {
-    if (!space || !panel) return;
-    const active = !panel.hidden && enabled.includes(body?.active) ? body.active : null;
-    if (space.id !== this.space) {
-      this.space = space.id;
-      const stored = this.panels[space.id];
-      if (active && stored !== active && enabled.includes(stored)) {
-        run("layout.select", { stack: "panel-body", child: stored });
-        return; // record on the next render, once that tab is the one on screen
-      }
-    }
-    if (!active || this.panels[space.id] === active) return;
-    const liveIds = new Set(liveSpaces.map((s) => s.id));
-    for (const id of Object.keys(this.panels)) if (!liveIds.has(id)) delete this.panels[id];
-    this.panels[space.id] = active;
-    localStorage.setItem("panels", JSON.stringify(this.panels));
   }
 
   render() {
@@ -189,15 +157,11 @@ export default class Tabs extends View {
           .child(svg("mods/herdr-ade/icons/x.svg").size(12)));
     };
     const root = layout(), sidebar = findNode(root, "sidebar"), w = window();
-    railToHidden(sidebar);
     const zoom = Number(settings()?.zoom) || 1;
-    // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
+    // A dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
-    const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
-    const enabled = (shared("workspace.panels") ?? ["files", "scm", "search"]).filter(id => body?.children?.some(c => c.id === id));
-    if (enabled.length) this.syncPanel(space, panel, body, enabled, allSpaces);
     return h_flex().size_full().min_w(0).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_window_mouse_up("left", (_e, cx) => {
         if (this.pressed == null) return;

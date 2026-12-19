@@ -39,8 +39,7 @@ The installer copies these files:
 - `themes/herdr-ade-*.json`, `layouts/herdr-ade.json`, and `preview.png`
 - The `layout:herdr-ade` / `mod:herdr-ade` bindings in `keys.json`
 
-Upgrades automatically migrate legacy `better-sidebar.*` / `my-tabs.*` key bindings and prune deleted files inside owned mod folders while preserving `*.d.ts`, `jsconfig.json`, `runtime.json`, and `.cache/`.
-Old unprefixed folders from earlier releases (if present) are left untouched by default so any separate `herdr-orca` install keeps working; pass `--clean-legacy` to remove them.
+Upgrades prune deleted files inside owned mod folders while preserving `*.d.ts`, `jsconfig.json`, `runtime.json`, and `.cache/`.
 To uninstall cleanly (removing only unmodified default bindings and matching `preview.png`), run `python scripts/sync.py --uninstall` (add `--dev` for the dev home).
 
 The script makes a backup of `keys.json` before it changes it.

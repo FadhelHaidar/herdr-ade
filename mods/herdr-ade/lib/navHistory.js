@@ -23,14 +23,6 @@ export class NavHistory {
     return this.index >= 0 && this.index < this.entries.length ? this.entries[this.index] : null;
   }
 
-  canBack() {
-    return this.index > 0;
-  }
-
-  canForward() {
-    return this.index >= 0 && this.index < this.entries.length - 1;
-  }
-
   push(entry) {
     if (!entry || (!entry.tab && !entry.pane && !entry.path)) return false;
     const normalized = {
@@ -76,13 +68,5 @@ export class NavHistory {
       return candidate;
     }
     return null;
-  }
-
-  back(isLive, currentKey) {
-    return this.step(-1, isLive, currentKey);
-  }
-
-  forward(isLive, currentKey) {
-    return this.step(1, isLive, currentKey);
   }
 }

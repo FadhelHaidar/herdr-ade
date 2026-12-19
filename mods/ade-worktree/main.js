@@ -1,14 +1,13 @@
-// Worktree dialog: { space, action: "new" | "open" | "remove" } or
-// { folder, machine } for a repo without a space; optional { branch, tab, argv }.
+// Worktree removal dialog: { space, action: "remove" }.
+// Creation and opening live in `ade-new-worktree`.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Scrollbar } from "gpui-base";
 import { run, props, closeOverlay, theme, spaces, panes, exec, home, shared, setShared, checking } from "herdr";
 
 // ade-sidebar's worktree notes (views/notes.js), by the same key: removing a worktree can take its note.
 const NOTES = "ade.notes";
-const LEGACY_NOTES = "worktree.notes";
-const readNotes = () => shared(NOTES) ?? shared(LEGACY_NOTES) ?? {};
+const readNotes = () => shared(NOTES) ?? {};
 const noteKey = (s) => JSON.stringify([s.machine ?? null, s.folder || s.id]);
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -18,8 +17,6 @@ function place(s, all = panes()) {
   return all.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || null;
 }
 
-// Checkouts go to <ROOT>/<repo>/<branch, slashes as dashes>.
-const ROOT = (home) => `${home}/.herdr/worktrees`;
 // Home as ~ (git says C:/Users/x where Windows says C:\Users\x).
 const tilde = (path, userHome) => {
   if (!path) return "";
@@ -30,42 +27,9 @@ const tilde = (path, userHome) => {
   return p === h ? "~" : p.startsWith(h + "/") ? `~${p.slice(h.length)}` : path;
 };
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-const slug = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-const ago = (s) => {
-  const d = Date.now() / 1000 - s;
-  return d < 3600 ? `${Math.max(1, Math.round(d / 60))}m` : d < 86400 ? `${Math.round(d / 3600)}h` : d < 86400 * 60 ? `${Math.round(d / 86400)}d` : `${Math.round(d / 86400 / 30)}mo`;
-};
-
-// Every checkout of a repo (`git worktree list`), the main one first, then
-// the most recently committed: { path, branch, main, at }.
-async function checkouts(repo, on) {
-  const list = await git(repo.main, ["worktree", "list", "--porcelain"], on);
-  if (!list.ok) return [];
-  const refs = await git(repo.main, ["for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)", "refs/heads"], on);
-  const when = new Map(refs.out.split("\n").map((l) => l.split("\t")).map(([b, at]) => [b, Number(at) || 0]));
-  const out = [];
-  for (const block of list.out.split(/\n\n+/)) {
-    const lines = block.split("\n");
-    const path = lines.find((l) => l.startsWith("worktree "))?.slice(9);
-    if (!path || lines.some((l) => l === "bare" || l.startsWith("prunable"))) continue;
-    const branch = lines.find((l) => l.startsWith("branch "))?.slice(7).replace(/^refs\/heads\//, "") ?? null;
-    out.push({ path, branch, main: out.length === 0, at: branch ? (when.get(branch) ?? 0) : 0 });
-  }
-  return out.sort((a, b) => b.main - a.main || b.at - a.at);
-}
-
-// The space showing a checkout: its first terminal is in it (the deepest checkout wins).
-function spaceOf(path, all, on, spaceList, paneList) {
-  const inside = (p, dir) => p === dir || p.startsWith(dir + "/");
-  return spaceList.find((s) => (s.machine ?? null) === (on ?? null) && (() => {
-    const at = place(s, paneList)?.replace(/\\/g, "/");
-    if (!at || !inside(at, path)) return false;
-    return !all.some((c) => c.path !== path && c.path.length > path.length && inside(at, c.path));
-  })());
-}
 
 // From Herdr's worktree 0.1.14: exec stops a command after 30s unless told otherwise, so
-// worktree add and remove (a big checkout, a node_modules) get up to 10 minutes.
+// worktree remove (a big checkout, a node_modules) gets up to 10 minutes.
 async function git(cwd, args, on, timeout) {
   const r = await exec("git", args, { cwd, on, ...(timeout === undefined ? {} : { timeout }) });
   return { ok: r.code === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? r.stdout ?? "").trim() };
@@ -125,25 +89,6 @@ export default class Worktree extends View {
     const p = props() ?? {};
     this.on = this.space()?.machine;
     this.userHome = this.on ? null : home();
-    this.opening = p.action === "open";
-    this.removing = p.action === "remove";
-    this.text = p.branch ?? "";
-    this.list = undefined; // open: the checkouts, once read
-    this.at = 0;
-    this.input = null;
-    this.inputFocused = false;
-    this.focusTask = null;
-    this.scroll = this.opening ? ScrollHandle.new() : null;
-    if (!this.removing) {
-      this.input = InputState.new({ value: this.text, placeholder: this.opening ? "filter worktrees" : "branch name" });
-      this.input.on("change", (_e, cx) => { this.text = this.input.value(); this.error = ""; this.at = 0; cx.notify(); });
-      this.input.on("submit", (_e, cx) => this.go(cx));
-      this.inputFocused = true;
-      this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
-      this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
-      this.input.focus();
-      if (!checking()) this.focusTask = cx.timer.after(600, () => { this.focusTask = null; this.input?.focus(); });
-    }
     this.busy = false;
     this.error = "";
     this.repo = undefined; // undefined: looking, null: not in git
@@ -152,7 +97,7 @@ export default class Worktree extends View {
     this.keepNote = false;
     this.closedSpace = false;
     this.handle = cx.focus_handle();
-    if (this.removing) this.handle.focus();
+    this.handle.focus();
     if (checking()) return;
     cx.spawn(async (cx) => {
       try {
@@ -166,7 +111,7 @@ export default class Worktree extends View {
         this.folder = p.folder || place(this.space()) || this.userHome;
         // The repo is set last: Enter does nothing until the warnings it consents to are known.
         const repo = await repoOf(this.folder, this.on);
-        if (repo && this.removing) {
+        if (repo) {
           const [st, sub, br] = await Promise.all([
             git(repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on),
             submodules(repo.top, this.on),
@@ -176,10 +121,8 @@ export default class Worktree extends View {
           this.unpushed = sub.unpushed;
           this.branch = br.out;
         }
-        if (repo && this.opening) this.list = await checkouts(repo, this.on);
         this.repo = repo;
         cx.notify();
-        if (p.branch) await this.work(cx);
       } catch (error) { this.repo = null; this.error = String(error); cx.notify(); }
     });
   }
@@ -194,9 +137,6 @@ export default class Worktree extends View {
   }
 
   close() {
-    this.focusTask?.cancel();
-    this.input?.release?.();
-    this.scroll?.release?.();
     this.handle?.release?.();
   }
 
@@ -215,39 +155,11 @@ export default class Worktree extends View {
     this.busy = true;
     this.error = "";
     cx.notify();
-    try { this.error = this.removing ? await this.remove(cx) : await this.create(); }
+    try { this.error = await this.remove(cx); }
     catch (error) { this.error = String(error); }
     this.busy = false;
     if (!this.error) this.dismiss();
     cx.notify();
-  }
-
-  async create() {
-    const branch = this.text.trim();
-    const folderSlug = slug(branch);
-    if (!branch || branch.startsWith("-") || !folderSlug) return "Type a valid branch name.";
-    const path = `${ROOT(this.userHome)}/${this.repo.name}/${folderSlug}`;
-    const exists = (await git(this.repo.main, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], this.on)).ok;
-    const add = exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, "HEAD"];
-    const r = await git(this.repo.top, add, this.on, 600_000);
-    if (!r.ok) return r.err || "git worktree add failed.";
-    const p = props() ?? {};
-    // Leave spaces unnamed so they follow the checkout folder and nest under the repo.
-    run("space.new", { folder: path, machine: this.on, tab: p.tab, argv: p.argv });
-    return "";
-  }
-
-  shown() {
-    const f = this.text.trim().toLowerCase();
-    return (this.list ?? []).filter((c) => !f || `${c.branch ?? ""} ${c.path}`.toLowerCase().includes(f));
-  }
-
-  open(c) {
-    if (!c) return;
-    this.dismiss();
-    const s = spaceOf(c.path, this.list, this.on, spaces(), panes());
-    if (s) run("space.select", { id: s.id });
-    else run("space.new", { folder: c.path, machine: this.on });
   }
 
   // Other open spaces on this checkout (same machine): then only this space closes.
@@ -293,90 +205,12 @@ export default class Worktree extends View {
 
   key(e, cx) {
     if (e.key === "escape") return this.dismiss();
-    if (this.opening) {
-      const n = this.shown().length;
-      if (e.key === "enter") this.open(this.shown()[this.at]);
-      else if ((e.key === "down" || e.key === "up") && n) {
-        this.at = (this.at + (e.key === "down" ? 1 : n - 1)) % n;
-        this.scroll?.scroll_to_item?.(this.at);
-      }
-      else return;
-      cx.stop_propagation();
-      return cx.notify();
-    }
-    if (e.key === "enter" && this.removing) return this.go(cx);
-  }
-
-  renderOpen(t) {
-    const r = this.repo;
-    const rows = this.shown();
-    const all = this.list ?? [];
-    const spaceList = spaces();
-    const paneList = panes();
-    const row = (c, i) => {
-      const on = i === this.at;
-      const there = spaceOf(c.path, all, this.on, spaceList, paneList);
-      return v_flex()
-        .id(`wt-${i}`)
-        .flex_none()
-        .h(44)
-        .px(10)
-        .justify_center()
-        .rounded(8)
-        .cursor_pointer()
-        .when(on, (el) => el.bg(t.selected))
-        .on_hover((h, cx) => { if (h && this.at !== i) { this.at = i; cx.notify(); } })
-        .on_click(() => this.open(c))
-        .child(
-          h_flex()
-            .gap(8)
-            .items_center()
-            .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(c.branch ?? "detached"))
-            .when(c.main, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("main checkout")))
-            .when(Boolean(there), (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child("open")))
-            .when(!there && c.at > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(ago(c.at)))),
-        )
-        .child(div().truncate().text_size(12).text_color(t.dim).child(tilde(c.path, this.userHome ?? "")));
-    };
-    const count = rows.length === all.length ? `${all.length} checkouts` : `${rows.length}/${all.length} checkouts`;
-    return v_flex()
-      .id("worktree")
-      .track_focus(this.handle)
-      .on_key_down((e, cx) => this.key(e, cx))
-      .size_full()
-      .p(16)
-      .gap(10)
-      .bg(t.popover)
-      .text_size(13)
-      .child(h_flex().child(div().flex_1().font_semibold().text_color(t.foreground).child(`Open worktree${r ? ` of ${r.name}` : ""}`)).child(div().text_size(11).text_color(t.dim).child(r ? count : "")))
-      .when(r === undefined || (r && this.list === undefined), (el) => el.child(div().text_color(t.muted).child("\u2026")))
-      .when(r === null, (el) => el.child(div().text_color(t.muted).child(`${this.folder ? tilde(this.folder, this.userHome ?? "") : "This folder"} is not in a git repository.`)))
-      .when(Boolean(r && this.list), (el) =>
-        el
-          .child(Input.new(this.input).h(32).px(10).items_center().rounded(6).border(1).border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_color(t.foreground))
-          .child(
-            div()
-              .relative()
-              .flex_1()
-              .min_h(0)
-              .child(
-                v_flex()
-                  .id("wt-list")
-                  .absolute()
-                  .inset_0()
-                  .overflow_y_scroll()
-                  .track_scroll(this.scroll)
-                  .children(rows.map(row))
-                  .when(rows.length === 0, (el) => el.child(div().p(10).text_color(t.dim).child("No matching worktrees."))),
-              )
-              .child(Scrollbar.vertical("wt-list").absolute().inset_0()),
-          ),
-      )
-      .child(h_flex().justify_end().text_size(11).text_color(t.dim).child("\u2191\u2193 choose \u00b7 \u21b5 open \u00b7 esc close"));
+    if (e.key === "enter") return this.go(cx);
   }
 
   // The remove confirm: what goes, what stays, what would be lost, and real buttons.
-  renderRemove(t) {
+  render() {
+    const t = theme();
     const s = this.space(), r = this.repo, note = this.note();
     const shared = r?.linked ? this.sharers() : [];
     const lose = !shared.length && (this.dirty || this.unpushed.length > 0);
@@ -448,55 +282,5 @@ export default class Worktree extends View {
         .child(div().flex_1().text_size(12).text_color(t.dim).child(r?.linked && !shared.length ? "Its space closes too." : ""))
         .child(button("wt-cancel", "Cancel", "esc", false, () => this.dismiss()))
         .when(Boolean(r?.linked), (el) => el.child(button("wt-remove", shared.length ? "Close space" : this.busy ? "Removing…" : lose ? "Remove anyway" : "Remove", "↵", !shared.length, (cx) => this.go(cx), ready))));
-  }
-
-  render(cx) {
-    const t = theme();
-    if (this.opening) return this.renderOpen(t);
-    if (this.removing) return this.renderRemove(t);
-    const r = this.repo;
-    const title = `New worktree${r ? ` of ${r.name}` : ""}`;
-    const detail =
-      r === undefined
-        ? "…"
-        : r === null
-          ? `${this.folder ? tilde(this.folder, this.userHome) : "This folder"} is not in a git repository.`
-          : `A new space on a checkout in ${tilde(ROOT(this.userHome ?? ""), this.userHome)}/${r.name}/. A branch that exists is checked out; a new one starts from here.`;
-    const blocked = !r;
-    return v_flex()
-      .id("worktree")
-      .track_focus(this.handle)
-      .on_key_down((e, cx) => this.key(e, cx))
-      .size_full()
-      .p(16)
-      .gap(10)
-      .bg(t.popover)
-      .text_size(13)
-      .child(div().font_semibold().text_color(t.foreground).child(title))
-      .child(div().text_color(t.muted).child(detail))
-      .when(!blocked, (el) =>
-        el.child(
-          Input.new(this.input)
-            .h(32)
-            .px(10)
-            .items_center()
-            .rounded(6)
-            .border(1)
-            .border_color(this.inputFocused ? t.accent : t.input)
-            .bg(t.background)
-            .text_color(t.foreground),
-        ),
-      )
-      .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)))
-      .child(div().flex_1())
-      .child(
-        h_flex()
-          .justify_end()
-          .text_size(11)
-          .text_color(t.dim)
-          .gap(6)
-          .when(this.busy, (el) => el.child(div().frames(SPIN, 90)))
-          .child(this.busy ? "working…" : blocked ? "esc close" : "↵ create · esc cancel"),
-      );
   }
 }

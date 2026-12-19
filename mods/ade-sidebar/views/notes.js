@@ -7,14 +7,13 @@ import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { props, theme, shared, setShared, spaces, openOverlay, closeOverlay, window } from "herdr";
 
 const KEY = "ade.notes";
-const LEGACY_KEY = "worktree.notes";
 const keyOf = (s) => JSON.stringify([s.machine ?? null, s.folder || s.id]);
-const readNotes = () => shared(KEY) ?? shared(LEGACY_KEY) ?? {};
+const readNotes = () => shared(KEY) ?? {};
 
 export const noteOf = (s) => (s ? readNotes()[keyOf(s)] ?? "" : "");
 
 // An empty note removes it.
-export function setNote(s, text) {
+function setNote(s, text) {
   const notes = { ...readNotes() };
   if (text.trim()) notes[keyOf(s)] = text.trim();
   else delete notes[keyOf(s)];

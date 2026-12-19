@@ -5,7 +5,6 @@ import { EDITORS, editorsFrom, probeScript } from "./editors.js";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "ade.new-menu.agents";
-const LEGACY_KNOWN = "new-menu.agents";
 
 function shortcut(name, allKeys) {
   const k = allKeys.find(b => (b.section === "global" || b.section === "layout:herdr-ade") && b.action === name);
@@ -30,7 +29,7 @@ export default class NewMenu extends View {
     const where = machine ?? "";
     // A malformed cache or probe answer must never reach render(): it calls .filter, and a
     // throw there takes the whole popup down instead of one section of it.
-    const cached = shared(KNOWN) ?? shared(LEGACY_KNOWN);
+    const cached = shared(KNOWN);
     const map = cached && typeof cached === "object" ? cached : {};
     this.agents = Array.isArray(map[where]) ? map[where] : [];
     // Unknown until the probe answers: a failed probe leaves both rows usable, and the editor's own dialog reports the error.
@@ -56,7 +55,7 @@ export default class NewMenu extends View {
       if (Array.isArray(next)) {
         if (JSON.stringify(next) !== JSON.stringify(this.agents)) {
           // Re-read: a closed view's probe can still land while another machine's popup writes.
-          const all = shared(KNOWN) ?? shared(LEGACY_KNOWN);
+          const all = shared(KNOWN);
           setShared(KNOWN, { ...(all && typeof all === "object" ? all : {}), [where]: next });
         }
         this.agents = next;

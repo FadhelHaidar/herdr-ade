@@ -29,10 +29,10 @@ export function setReviewList(root, list) {
   setShared("herdr-ade.review", all);
 }
 
-export function viewedKey(root, path) {
+function viewedKey(root, path) {
   return `${root ?? ""}\0${path ?? ""}`;
 }
-export function viewedMap() {
+function viewedMap() {
   const all = shared("herdr-ade.diffViewed");
   return all && typeof all === "object" ? all : {};
 }
