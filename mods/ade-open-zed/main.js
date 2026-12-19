@@ -6,7 +6,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { appHome, closeOverlay, exec, focused, hc, panes, props, readTextFile, spaces, theme, window as appWindow, checking } from "herdr";
-import { cliArgs, folderOf, resolveHost, zedUrl } from "./uri.js";
+import { cliArgs, folderOf, resolveHost, wslDistro, zedUrl } from "./uri.js";
 
 // A single-quoted PowerShell string (doubling ASCII ' and typographic quotes PowerShell treats as delimiters).
 const ps = (s) => `'${String(s).replace(/['‘’‚‛]/g, "$&$&")}'`;
@@ -46,7 +46,7 @@ async function targetOf(machine) {
     const osrel = await readTextFile("/proc/sys/kernel/osrelease", { on: machine }).catch(() => "");
     if (/microsoft|wsl/i.test(osrel ?? "")) {
       const d = await exec("printenv", ["WSL_DISTRO_NAME"], { on: machine }).catch(() => null);
-      const distro = d?.code === 0 ? d.stdout.trim() : "";
+      const distro = (d?.code === 0 ? d.stdout.trim() : "") || wslDistro(machine, list);
       const u = await exec("sh", ["-c", 'printf %s "${WSL_USER:-$(id -un)}"'], { on: machine }).catch(() => null);
       const user = u?.code === 0 ? u.stdout.trim() : "";
       if (distro && user) return { kind: "wsl", distro, user };

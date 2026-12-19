@@ -166,9 +166,8 @@ function editorView(view) {
 
 export default class Actions extends View {
   init(_props, cx) {
-    const overlay = props()?.actions;
-    if (overlay === "edit") initEditor(this);
-    if (overlay === "menu") initMenu(this, cx);
+    if (props()?.actions === "edit") initEditor(this);
+    else initMenu(this, cx);
   }
 
   close() {

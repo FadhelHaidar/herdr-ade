@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EDITORS, editorsFrom, probeScript } from "../mods/ade-new-menu/editors.js";
-import { cliArgs, folderOf as folderOfZed, resolveHost, uriPath, zedUrl } from "../mods/ade-open-zed/uri.js";
-import { folderOf as folderOfVscode } from "../mods/ade-open-vscode/uri.js";
+import { cliArgs, folderOf as folderOfZed, resolveHost, uriPath, wslDistro as wslDistroZed, zedUrl } from "../mods/ade-open-zed/uri.js";
+import { folderOf as folderOfVscode, wslDistro as wslDistroVscode } from "../mods/ade-open-vscode/uri.js";
 
 test("zed links and cli arguments for local, ssh and wsl folders", () => {
   assert.equal(uriPath("C:\\Users\\dev\\my app"), "/C:/Users/dev/my%20app");
@@ -28,6 +28,24 @@ test("an ssh host comes from hosts.json, else from a plain machine target", () =
   assert.equal(resolveHost("odd", machines, {}), null);
   assert.equal(resolveHost("missing", machines, {}), null);
 });
+
+for (const [name, wslDistro] of [["open-zed", wslDistroZed], ["open-vscode", wslDistroVscode]]) {
+  test(`${name} extracts the WSL distro from hc machine target when WSL_DISTRO_NAME is unset`, () => {
+    const machines = [
+      { name: "wsl", via: true, target: "wsl.exe -d Ubuntu-24.04 -e sh -c" },
+      { name: "eq", via: true, target: "wsl --distribution=Debian --exec sh -c" },
+      { name: "quoted", via: true, target: 'C:\\Windows\\System32\\wsl.exe -d "Ubuntu 24.04" -e sh -c' },
+      { name: "no-d", via: true, target: "wsl.exe -e sh -c 'echo -d fake'" },
+      { name: "ssh", target: "dev@10.0.0.5" },
+    ];
+    assert.equal(wslDistro("wsl", machines), "Ubuntu-24.04");
+    assert.equal(wslDistro("eq", machines), "Debian");
+    assert.equal(wslDistro("quoted", machines), "Ubuntu 24.04");
+    assert.equal(wslDistro("no-d", machines), "");
+    assert.equal(wslDistro("ssh", machines), "");
+    assert.equal(wslDistro("missing", machines), "");
+  });
+}
 
 test("the probe reads what the script printed, and prints only editor ids", () => {
   assert.deepEqual(editorsFrom("vscode\r\nzed\r\n"), { vscode: true, zed: true });

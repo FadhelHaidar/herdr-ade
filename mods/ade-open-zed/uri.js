@@ -55,3 +55,14 @@ export function resolveHost(name, machines, overrides) {
   if (!m || m.via || !m.target || /\s/.test(m.target)) return null;
   return m.target;
 }
+
+// Extracts the distro from a `herdr-core` WSL target like `wsl.exe -d Ubuntu-24.04 -e sh -c`,
+// used when a detached WSL daemon does not carry `WSL_DISTRO_NAME`.
+export function wslDistro(name, machines) {
+  const m = (machines ?? []).find((x) => x.name === name);
+  const target = m?.target ?? "";
+  if (!/\bwsl(?:\.exe)?\b/i.test(target)) return "";
+  const head = target.split(/\s+(?:-e|--exec|--)(?=\s|$)/i)[0];
+  const match = /(?:^|\s)(?:-d|--distribution)(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(head);
+  return match ? (match[1] || match[2] || match[3]) : "";
+}
