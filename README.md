@@ -7,7 +7,7 @@ It adds main-panel Git diff and agent review.
 It adds terminal `Ctrl+Click` file links.
 It adds an editor that saves files on any machine.
 
-![The Herdr ADE window](preview.png?v=2026-12-03)
+![The Herdr ADE window](preview.png)
 
 The IDE parts come from [2code at `3be336e1205`](https://github.com/AkaraChen/2code/tree/3be336e1205ccc15896153e769ad9d34c4f7cdf9).
 See [`NOTICE`](NOTICE) and [`mods/herdr-ade/NOTICE`](mods/herdr-ade/NOTICE).
@@ -80,6 +80,8 @@ It also moves a broken `keys.json` aside.
 
 The Files tree works by right-click: a row gives New File, New Folder, Rename, Duplicate, Delete, copy path, open and reveal; the empty space below the tree gives New File and New Folder in the workspace root. A row click opens a file; once the tree holds the keyboard, `↑`/`↓` move a highlight and `Enter` opens it.
 
+![Files tree with the row menu](docs/images/files.png)
+
 A 0 px command host is always mounted.
 Thus the global commands (`newTerminal`, `find`, `diff`, `search`, `focusSidebar`, `navBack`, `navForward`) operate even when the right panel is hidden.
 
@@ -115,15 +117,12 @@ In the editor, the same key goes to a line.
 Thus the dialog also uses `Ctrl+Shift+D`.
 On macOS, use `Cmd` where this document writes `Ctrl`.
 
-## Screenshots
-
-The Source Control drawer shows merge conflicts, staged files and changed files.
-It shows `+add -del` stats, the staged-only commit box and branch sync.
-The full window is the image at the top of this page.
-
-![Source Control panel](docs/images/source-control.png?v=2026-12-03)
-
 ## Editor
+
+The editor shows every file as a tab, with its language highlighted and its path in the header.
+The full window at the top of this page is the editor beside the Files tree, with README.md in **Split** mode.
+
+![Editor on a modified file beside the Source Control drawer](docs/images/editor.png)
 
 Tabs can show writable files from any machine in the space.
 Supported types: text, Markdown, SVG, and images.
@@ -139,6 +138,13 @@ Auto-save stops after a failed save.
 - Files, Search hits, Source Control rows and terminal links use the same open function.
   Thus a terminal link opens the tab that is already open.
   It does not make a second copy.
+
+### Find File
+
+`Ctrl+P` (or `Ctrl+Shift+K`) opens the Finder: type part of a path and the results list sits beside a live preview of the highlighted file.
+`Enter` opens it; `path:line[:col]` jumps to that spot; an empty query lists recent files first.
+
+![Finder with live side-by-side preview](docs/images/finder.png)
 
 ## Images and Previews
 
@@ -158,6 +164,11 @@ The viewer gives:
 - Before/after image diffs, on local and remote/WSL repositories.
 
 ## Source Control
+
+The Source Control drawer shows merge conflicts, staged files and changed files.
+It shows `+add -del` stats, the staged-only commit box and branch sync.
+
+![Source Control drawer with the commit graph](docs/images/source-control.png)
 
 Sections follow Git order: **Merge Conflicts**, **Staged Changes**, **Changes** (worktree and untracked, marked `U`).
 Each section shows Material file icons and `+add -del` stats.
@@ -183,6 +194,8 @@ Each section shows Material file icons and `+add -del` stats.
   it deletes an untracked file,
   it restores a tracked file to the index state.
   Thus staged data stays staged.
+
+![Diff tab with hunk actions and review comments](docs/images/diff.png)
 
 ### Commit Graph
 
@@ -212,6 +225,8 @@ Hits are grouped by file.
 Select a hit to open that file at that line.
 The box stops at 300 hits and tells you.
 `Ctrl+Shift+F` shows the tab and puts focus in the field.
+
+![Project Search with live replace preview](docs/images/search.png)
 
 ## Agents and Review
 

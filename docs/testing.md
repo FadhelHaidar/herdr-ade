@@ -71,21 +71,22 @@ In the dev window (see [`index.md`](index.md)), on a temporary space over a temp
 
 ## Screenshots in the README
 
-The README shows two shots of the real window, both taken with `herdr-app shot` from the dev app home:
-the full window at the top (`preview.png`, which is also the layout switcher `preview`) and the Source Control drawer (`docs/images/source-control.png`).
+The README shows seven shots of the real window, all taken with `herdr-app shot` from the dev app home:
+the full window at the top (`preview.png`, which is also the layout switcher `preview`), and under their
+sections the Files tree (`docs/images/files.png`), the editor (`docs/images/editor.png`), the Source
+Control drawer (`docs/images/source-control.png`), the Diff tab (`docs/images/diff.png`), Project
+Search (`docs/images/search.png`) and the Finder (`docs/images/finder.png`).
 Retake them after a visible change.
-`app.theme` cannot force the light theme, so both shots are dark (`atom-one-dark`).
+`app.theme` cannot force the light theme, so every shot is dark (`atom-one-dark`).
 Then resize to 1600 px before you commit:
 
 ```sh
 convert shot.png -resize 1600x -strip -colors 192 -depth 8 \
-  -define png:compression-level=9 docs/images/source-control.png
+  -define png:compression-level=9 docs/images/<name>.png
 ```
 
-Overwriting the file is not enough on GitHub: its image proxy caches each URL, so the
-rendered README can show the old shot for hours after the push.
-Bump `?v=` on the image links in `README.md` and `RECIPE.md` with the retake date
-(the file keeps its name, which the layout `preview` needs).
+Overwriting an image in place can leave GitHub's image proxy serving the previous copy for a
+while until its cache expires (`preview.png` must keep its name for the layout switcher).
 
 ## When a Mod Fails to Load
 
