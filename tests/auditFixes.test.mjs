@@ -392,25 +392,33 @@ test("my-tabs drag-to-reorder survives capture-phase on_window_mouse_up", async 
     node.calls.find(([m, args]) => m === name && (button === undefined || args[0] === button))?.[1]?.at(-1);
 
   const winUpNode = nodes.find((x) => x.node.calls.some(([m, args]) => m === "on_window_mouse_up" && args[0] === "left"));
+  const strip = nodes.find((x) => x.node.id === "tab-strip");
   const tab1 = nodes.find((x) => x.node.id === "tab-t1");
   const tab2 = nodes.find((x) => x.node.id === "tab-t2");
-  assert.ok(winUpNode && tab1 && tab2);
+  assert.ok(winUpNode && strip && tab1 && tab2);
 
   const winMouseUp = callOf(winUpNode.node, "on_window_mouse_up", "left");
+  const stripBounds = { x: 0, y: 0, width: 500, height: 42 };
+  const bounds1 = { x: 0, y: 7, width: 100, height: 28 };
+  const bounds2 = { x: 104, y: 7, width: 100, height: 28 };
+  const pointer = (bounds, x) => ({ position: { x, y: 14 }, local_position: { x: x - bounds.x, y: 7 }, bounds, pressed_button: "left" });
+  callOf(tab1.node, "on_mouse_move")(pointer(bounds1, 10), makeCx());
+  callOf(tab2.node, "on_mouse_move")(pointer(bounds2, 110), makeCx());
 
   // Drag tab 1 onto tab 2 with capture-phase on_window_mouse_up firing first.
-  // The press selects at once (like a shortcut); the release then reorders.
-  callOf(tab1.node, "on_mouse_down", "left")({ click_count: 1 }, makeCx());
+  callOf(tab1.node, "on_mouse_down", "left")({ click_count: 1, ...pointer(bounds1, 10) }, makeCx());
+  callOf(strip.node, "on_window_mouse_move")(pointer(stripBounds, 180), makeCx());
+  callOf(tab2.node, "on_mouse_move")(pointer(bounds2, 180), makeCx());
   winMouseUp({}, makeCx());
-  callOf(tab2.node, "on_mouse_up", "left")({}, makeCx());
+  callOf(tab2.node, "on_mouse_up", "left")({ click_count: 1, ...pointer(bounds2, 180) }, makeCx());
   flushTimers();
   assert.deepEqual(runs, [["tab.select", { id: "t1" }], ["tab.move", { id: "t1", index: 2 }]]);
   assert.equal(view.pressed, null);
+  assert.equal(view.dragging, false);
 
-  // Release outside tabs clears pressed state on next tick. The press still
-  // selects at once; only the reorder is skipped when nothing is dragged onto.
+  // Release outside tabs clears pressed state on next tick without a move.
   runs.length = 0;
-  callOf(tab1.node, "on_mouse_down", "left")({ click_count: 1 }, makeCx());
+  callOf(tab1.node, "on_mouse_down", "left")({ click_count: 1, ...pointer(bounds1, 10) }, makeCx());
   winMouseUp({}, makeCx());
   flushTimers();
   assert.equal(view.pressed, null);

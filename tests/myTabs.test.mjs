@@ -1,70 +1,460 @@
-// Press-to-select: a click must switch on mouse-down (like a shortcut), not on release.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const { loadPanel, context, walk } = await import("./panelHarness.mjs");
-const { default: Tabs, nodeOf } = await loadPanel("../mods/ade-tabs/main.js");
+const { default: Tabs, nodeOf, dropIndex } = await loadPanel("../mods/ade-tabs/main.js");
 
-function pressHarness() {
-  const runCalls = [];
-  globalThis.__adePanelHost = {
-    run: (name, args) => { runCalls.push([name, args]); return null; },
-    spaces: () => [{ id: "a", active: true, tabs: [
-      { id: "t1", name: "one", active: false },
-      { id: "t2", name: "two", active: true },
-    ] }],
-    panes: () => [],
-    layout: () => ({
-      id: "root",
-      children: [
-        { id: "sidebar", hidden: true },
-        { id: "panel", hidden: true, children: [{ id: "drawer" }] },
-      ],
-    }),
+const ids = ["t1", "t2", "t3", "t4"];
+const names = { t1: "one", t2: "two", t3: "three", t4: "four" };
+
+function plainNode(value) {
+  return Array.isArray(value?.calls) ? value : nodeOf(value);
+}
+
+function callOf(value, name, button) {
+  const node = plainNode(value);
+  if (!node) return undefined;
+  if (name === "on_click") return node.onClick;
+  return node.calls.find(([method, args]) => method === name && (button === undefined || args[0] === button))?.[1]?.at(-1);
+}
+
+function argsOf(value, name) {
+  const node = plainNode(value);
+  if (!node) return [];
+  if (name === "bg") return node.bg == null ? [] : [[node.bg]];
+  return node.calls.filter(([method]) => method === name).map(([, args]) => args);
+}
+
+function plainWalk(value, out = []) {
+  const node = plainNode(value);
+  if (!node) return out;
+  out.push({ node });
+  for (const child of node.children) plainWalk(child, out);
+  return out;
+}
+
+function fixture(options = {}) {
+  const zoom = options.zoom ?? 1;
+  const space = {
+    id: "s1",
+    active: true,
+    tabs: ids.map((id, index) => ({ id, name: names[id], named: true, active: index === 1, status: options.status?.[id] })),
   };
-  return { runCalls };
-}
-
-function renderTabs() {
+  const rawStrip = options.strip ?? { x: 100, y: 10, width: 500, height: 42 };
+  const rawTabs = options.tabs ?? ids.map((id, index) => ({ id, x: 100 + index * 104, y: 17, width: 100, height: 28 }));
+  const scale = (rect) => ({ x: rect.x * zoom, y: rect.y * zoom, width: rect.width * zoom, height: rect.height * zoom });
+  const strip = scale(rawStrip);
+  const rect = (id, content = false) => {
+    const raw = rawTabs.find((tab) => tab.id === id);
+    const result = scale({ x: raw.x + (content ? 10 : 0), y: raw.y, width: raw.width - (content ? 42 : 0), height: raw.height });
+    return result;
+  };
+  const point = (x, y) => ({ x: x * zoom, y: y * zoom });
+  const paneList = ids.map((id, index) => ({
+    pane: `p${index + 1}`, tab: id, focused: index === 1, program: { name: names[id], icon: `icon-${id}.png`, tint: false },
+  }));
+  const editors = options.editors ?? {};
+  const dirty = options.dirty ?? {};
+  const diffTabs = options.diffTabs ?? {};
+  const runs = [];
+  const pending = [];
+  let view;
+  let notifications = 0;
+  let stops = 0;
+  const host = {
+    spaces: () => [space],
+    panes: () => paneList,
+    layout: () => ({ id: "root", children: [{ id: "sidebar", hidden: false }, { id: "panel", hidden: true, children: [{ id: "drawer" }] }] }),
+    window: () => ({ platform: "linux", active: true }),
+    settings: () => ({ zoom, dark: true }),
+    shared: (key) => ({ "herdr-ade.editors": editors, "herdr-ade.dirty": dirty, "herdr-ade.diffTabs": diffTabs })[key],
+    run: (name, args) => {
+      runs.push([name, args]);
+      if (name === "tab.select") {
+        for (const tab of space.tabs) tab.active = tab.id === args.id;
+        for (const pane of paneList) pane.focused = pane.tab === args.id;
+      } else if (name === "pane.focus") {
+        view?.tabFocus.blur();
+      } else if (name === "tab.move" && Number.isInteger(args?.index)) {
+        const from = space.tabs.findIndex((tab) => tab.id === args.id);
+        if (from >= 0) {
+          const [tab] = space.tabs.splice(from, 1);
+          space.tabs.splice(args.index - 1, 0, tab);
+        }
+      }
+    },
+  };
+  if (options.theme) host.theme = () => options.theme;
+  globalThis.__adePanelHost = host;
   const cx = context();
-  const view = new Tabs();
+  cx.notify = () => { notifications++; };
+  cx.stop_propagation = () => { stops++; };
+  cx.timer = {
+    after: (ms, fn) => {
+      const entry = { ms, fn, cancelled: false };
+      pending.push(entry);
+      return { cancel() { entry.cancelled = true; }, is_done: () => false };
+    },
+    every: () => ({ cancel() {}, is_done: () => true }),
+  };
+  view = new Tabs();
   view.init({}, cx);
-  const found = walk(nodeOf, view.render(cx));
-  const tabNode = (id) => found.find((entry) => entry.node.id === `tab-${id}`).node;
-  const handler = (node, prop) => node.calls.find(([name, args]) => name === prop && args[0] === "left")[1][1];
-  return { cx, tabNode, handler };
+  let root;
+  let nodes = new Map();
+  const render = () => {
+    root = view.render(cx);
+    const found = walk(nodeOf, root);
+    nodes = new Map(found.map((entry) => [entry.node.id, entry.node]).filter(([id]) => id));
+    return root;
+  };
+  const node = (id) => nodes.get(id);
+  const handler = (id, name, button) => callOf(node(id), name, button);
+  const event = (id, x, y, content = false, pressedButton = "left") => {
+    const bounds = rect(id, content);
+    const position = point(x, y);
+    return { position, local_position: { x: position.x - bounds.x, y: position.y - bounds.y }, bounds, pressed_button: pressedButton, click_count: 1 };
+  };
+  const stripEvent = (x, y, pressedButton = "left") => {
+    const position = point(x, y);
+    return { position, local_position: { x: position.x - strip.x, y: position.y - strip.y }, bounds: strip, pressed_button: pressedButton };
+  };
+  const measure = () => {
+    render();
+    for (const id of ids) {
+      const raw = rawTabs.find((tab) => tab.id === id);
+      callOf(node(`tab-select-${id}`), "on_mouse_move")(event(id, raw.x + 15, raw.y + 10, true, undefined), cx);
+      callOf(node(`tab-${id}`), "on_mouse_move")(event(id, raw.x + 15, raw.y + 10, false, undefined), cx);
+    }
+    callOf(node("tab-strip"), "on_window_mouse_move")(stripEvent(rawStrip.x + 1, rawStrip.y + 1, undefined), cx);
+  };
+  const press = (id, clickCount = 1) => {
+    const raw = rawTabs.find((tab) => tab.id === id);
+    const e = event(id, raw.x + 20, raw.y + 10);
+    e.click_count = clickCount;
+    callOf(node(`tab-${id}`), "on_mouse_down", "left")(e, cx);
+  };
+  const move = (x, y, targetId = null, pressedButton = "left") => {
+    callOf(node("tab-strip"), "on_window_mouse_move")(stripEvent(x, y, pressedButton), cx);
+    if (targetId) callOf(node(`tab-${targetId}`), "on_mouse_move")(event(targetId, x, y, false, pressedButton), cx);
+  };
+  const flush = () => {
+    while (pending.length) {
+      const entry = pending.shift();
+      if (!entry.cancelled) entry.fn(cx);
+    }
+  };
+  const release = (targetId = null, x = 0, y = 0) => {
+    callOf(root, "on_window_mouse_up", "left")({}, cx);
+    if (targetId) callOf(node(`tab-${targetId}`), "on_mouse_up", "left")(event(targetId, x, y), cx);
+    flush();
+  };
+  const drag = (fromId, targetId, before) => {
+    measure();
+    press(fromId);
+    const raw = rawTabs.find((tab) => tab.id === targetId);
+    const x = raw.x + raw.width * (before ? 0.25 : 0.75);
+    const y = raw.y + raw.height / 2;
+    move(x, y, targetId);
+    release(targetId, x, y);
+  };
+  render();
+  return {
+    view, cx, space, rawTabs, rawStrip, rect, point, runs, pending, render, node, handler, measure, press, move, release, drag, flush,
+    get root() { return root; },
+    get notifications() { return notifications; },
+    get stops() { return stops; },
+    key: (key) => callOf(node("tab-scroll"), "on_key_down")({ key }, cx),
+    wheel: (delta) => callOf(root, "on_scroll_wheel")({ delta }, cx),
+  };
 }
 
-test("a mouse press selects the tab at once; the release adds no second select", () => {
-  const { runCalls } = pressHarness();
-  const { cx, tabNode, handler } = renderTabs();
-  handler(tabNode("t1"), "on_mouse_down")({ click_count: 1 }, cx);
-  assert.deepEqual(runCalls, [["tab.select", { id: "t1" }]], "press switches immediately, like a shortcut");
-  handler(tabNode("t1"), "on_mouse_up")({}, cx);
-  assert.deepEqual(runCalls, [["tab.select", { id: "t1" }]], "the release must not select a second time");
+const tabList = () => ids.map((id) => ({ id }));
+
+test("dropIndex computes final one-based positions in both directions", () => {
+  const shown = tabList();
+  assert.equal(dropIndex(shown, "t1", "t3", true), 2);
+  assert.equal(dropIndex(shown, "t1", "t3", false), 3);
+  assert.equal(dropIndex(shown, "t4", "t2", true), 2);
+  assert.equal(dropIndex(shown, "t4", "t2", false), 3);
+  assert.equal(dropIndex(shown, "t2", "t1", true), 1);
+  assert.equal(dropIndex(shown, "t2", "t4", false), 4);
 });
 
-test("pressing the active tab still selects it, so focus follows the click", () => {
-  const { runCalls } = pressHarness();
-  const { cx, tabNode, handler } = renderTabs();
-  handler(tabNode("t2"), "on_mouse_down")({ click_count: 1 }, cx);
-  assert.deepEqual(runCalls, [["tab.select", { id: "t2" }]]);
+test("dropIndex rejects source, missing, and unchanged destinations", () => {
+  const shown = tabList();
+  assert.equal(dropIndex(shown, "t1", "t1", true), null);
+  assert.equal(dropIndex(shown, "t1", "missing", true), null);
+  assert.equal(dropIndex(shown, "missing", "t2", true), null);
+  assert.equal(dropIndex(shown, "t1", "t2", true), null);
+  assert.equal(dropIndex(shown, "t2", "t1", false), null);
 });
 
-test("pressing one tab and releasing on another still reorders", () => {
-  const { runCalls } = pressHarness();
-  const { cx, tabNode, handler } = renderTabs();
-  handler(tabNode("t1"), "on_mouse_down")({ click_count: 1 }, cx);
-  handler(tabNode("t2"), "on_mouse_up")({}, cx);
-  assert.deepEqual(runCalls, [
-    ["tab.select", { id: "t1" }],
-    ["tab.move", { id: "t1", index: 2 }],
-  ]);
+test("press selects immediately and release never selects twice or reorders without a drag", () => {
+  const f = fixture();
+  f.measure();
+  f.press("t1");
+  assert.deepEqual(f.runs, [["tab.select", { id: "t1" }]]);
+  f.release("t2", 220, 27);
+  assert.deepEqual(f.runs, [["tab.select", { id: "t1" }]]);
+  f.release("t2", 220, 27);
+  assert.deepEqual(f.runs.at(-1), ["tab.select", { id: "t2" }]);
 });
 
-test("a release with no recorded press still selects, for presses that began outside", () => {
-  const { runCalls } = pressHarness();
-  const { cx, tabNode, handler } = renderTabs();
-  handler(tabNode("t1"), "on_mouse_up")({}, cx);
-  assert.deepEqual(runCalls, [["tab.select", { id: "t1" }]]);
+test("four logical pixels activate a drag and double-click rename stays a click", () => {
+  const f = fixture();
+  f.measure();
+  f.press("t1");
+  f.move(123, 27, "t1");
+  assert.equal(f.view.dragging, false);
+  f.move(124, 27, "t1");
+  assert.equal(f.view.dragging, true);
+  f.render();
+  assert.ok(f.node("tab-drag-ghost"));
+
+  const double = fixture();
+  double.measure();
+  double.press("t1", 2);
+  double.move(140, 27, "t1");
+  assert.equal(double.view.dragging, false);
+  assert.deepEqual(double.runs, [["tab.select", { id: "t1" }], ["tab.rename", { id: "t1" }]]);
+  double.release("t2", 220, 27);
+  assert.equal(double.runs.some(([name]) => name === "tab.move"), false);
+});
+
+test("before and after drops commit exact indices in both directions", () => {
+  for (const [from, target, before, index] of [
+    ["t1", "t3", true, 2], ["t1", "t3", false, 3],
+    ["t4", "t2", true, 2], ["t4", "t2", false, 3],
+  ]) {
+    const f = fixture();
+    f.drag(from, target, before);
+    assert.deepEqual(f.runs.at(-1), ["tab.move", { id: from, index }], `${from} ${before ? "before" : "after"} ${target}`);
+    assert.equal(f.runs.filter(([name]) => name === "tab.move").length, 1);
+  }
+});
+
+test("outer edges and unchanged adjacent drops follow the no-op rule", () => {
+  for (const [from, target, before, index] of [["t2", "t1", true, 1], ["t2", "t4", false, 4]]) {
+    const f = fixture();
+    f.drag(from, target, before);
+    assert.deepEqual(f.runs.at(-1), ["tab.move", { id: from, index }]);
+  }
+  for (const [from, target, before] of [["t1", "t1", true], ["t1", "t2", true], ["t2", "t1", false]]) {
+    const f = fixture();
+    f.drag(from, target, before);
+    assert.equal(f.runs.some(([name]) => name === "tab.move"), false);
+  }
+});
+
+test("capture-phase release cleanup cannot duplicate a bubble-phase move", () => {
+  const f = fixture();
+  f.measure();
+  f.press("t1");
+  f.move(330, 27, "t3");
+  callOf(f.root, "on_window_mouse_up", "left")({}, f.cx);
+  assert.equal(f.view.pressed, "t1");
+  callOf(f.node("tab-t3"), "on_mouse_up", "left")(f.rect("t3") && {
+    position: f.point(330, 27), local_position: { x: 22, y: 10 }, bounds: f.rect("t3"), click_count: 1,
+  }, f.cx);
+  f.flush();
+  assert.equal(f.runs.filter(([name]) => name === "tab.move").length, 1);
+  assert.equal(f.view.pressed, null);
+});
+
+test("gaps retain the marker, outside release cancels, and lost buttons clean up", () => {
+  const f = fixture();
+  f.measure();
+  f.press("t1");
+  f.move(220, 27, "t2");
+  const destination = f.view.destination;
+  f.move(306, 27);
+  assert.deepEqual(f.view.destination, destination);
+  f.move(90, 27);
+  assert.equal(f.view.destination, null);
+  assert.equal(f.view.dragging, true);
+  f.release();
+  assert.equal(f.view.pressed, null);
+  assert.equal(f.runs.some(([name]) => name === "tab.move"), false);
+
+  const lost = fixture();
+  lost.measure();
+  lost.press("t1");
+  lost.move(220, 27, "t2");
+  lost.move(230, 27, "t2", null);
+  assert.equal(lost.view.pressed, null);
+  assert.equal(lost.view.dragging, false);
+});
+
+test("wheel cancels only an active drag and ordinary wheel navigation is unchanged", () => {
+  const f = fixture();
+  f.measure();
+  f.press("t1");
+  f.move(220, 27, "t2");
+  f.wheel({ y: 1 });
+  assert.equal(f.view.pressed, null);
+  assert.equal(f.runs.some(([name]) => name === "tab.prev" || name === "tab.next"), false);
+  assert.ok(f.stops > 0);
+  f.wheel({ y: 1 });
+  assert.equal(f.runs.at(-1)[0], "tab.prev");
+});
+
+test("source or target removal cancels the active drag", () => {
+  const f = fixture();
+  f.measure();
+  f.press("t1");
+  f.move(220, 27, "t2");
+  f.space.tabs = f.space.tabs.filter((tab) => tab.id !== "t2");
+  f.move(230, 27);
+  assert.equal(f.view.pressed, null);
+  assert.equal(f.view.dragging, false);
+});
+
+test("ghost and marker expose content, alpha surfaces, geometry, and no handlers", () => {
+  const f = fixture({
+    editors: { t1: { path: "/tmp/one", on: null } },
+    dirty: { ":/tmp/one": true },
+    status: { t1: "working" },
+  });
+  f.measure();
+  f.press("t1");
+  f.move(330, 27, "t3");
+  f.render();
+  const ghost = f.node("tab-drag-ghost");
+  const marker = f.node("tab-drop-marker");
+  assert.ok(ghost && marker);
+  assert.deepEqual(argsOf(ghost, "bg"), [["#111111bf"]]);
+  assert.deepEqual(argsOf(f.node("tab-t1"), "bg"), [["#11111159"]]);
+  assert.deepEqual(argsOf(marker, "w"), [[2]]);
+  assert.deepEqual(argsOf(marker, "h"), [[28]]);
+  assert.deepEqual(argsOf(marker, "bg"), [["#08f"]]);
+  assert.deepEqual(argsOf(marker, "left"), [[207]]);
+  assert.deepEqual(argsOf(marker, "top"), [[7]]);
+  assert.deepEqual(argsOf(ghost, "left"), [[169]]);
+  assert.deepEqual(argsOf(ghost, "w"), [[78]]);
+  assert.equal(argsOf(ghost, "shadow_md").length, 1);
+  const ghostTree = plainWalk(ghost);
+  assert.equal(ghostTree.some(({ node: n }) => n.id?.startsWith("close-")), false);
+  assert.equal(ghostTree.some(({ node: n }) => ["on_mouse_down", "on_mouse_up", "on_mouse_move", "on_click"].some((name) => n.calls.some(([method]) => method === name) || (name === "on_click" && n.onClick))), false);
+  assert.equal(ghostTree.some(({ node: n }) => n.calls.some(([method]) => method === "spin")), false);
+  assert.equal(JSON.stringify(ghost).includes("one"), true);
+  assert.equal(ghostTree.some(({ node: n }) => n.tag === "svg" && argsOf(n, "text_color").some((args) => args[0] === "#ff0")), true);
+});
+
+test("ghost clamps at both strip edges while the marker stays on the gap", () => {
+  const left = fixture();
+  left.measure();
+  left.press("t1");
+  left.move(110, 27, "t1");
+  left.render();
+  assert.deepEqual(argsOf(left.node("tab-drag-ghost"), "left"), [[0]]);
+  assert.deepEqual(argsOf(left.node("tab-drop-marker"), "left"), [[-1]]);
+
+  const tabs = ids.map((id, index) => ({ id, x: 100 + index * 104, y: 17, width: 100, height: 28 }));
+  tabs[3].x = 500;
+  const right = fixture({ tabs });
+  right.measure();
+  right.press("t1");
+  right.move(550, 27, "t4");
+  right.render();
+  assert.deepEqual(argsOf(right.node("tab-drag-ghost"), "left"), [[422]]);
+  assert.deepEqual(argsOf(right.node("tab-drop-marker"), "left"), [[499]]);
+});
+
+test("zoomed pointer coordinates still produce logical overlay geometry and exact drops", () => {
+  const f = fixture({ zoom: 2 });
+  f.drag("t1", "t2", false);
+  assert.deepEqual(f.runs.at(-1), ["tab.move", { id: "t1", index: 2 }]);
+  const g = fixture({ zoom: 2 });
+  g.measure();
+  g.press("t1");
+  g.move(330, 27, "t3");
+  g.render();
+  assert.deepEqual(argsOf(g.node("tab-drop-marker"), "left"), [[207]]);
+  assert.deepEqual(argsOf(g.node("tab-drop-marker"), "top"), [[7]]);
+});
+
+test("tab semantics, active close Tab stops, cursors, and focus ring are rendered", () => {
+  const f = fixture();
+  f.render();
+  const list = f.node("tab-scroll");
+  assert.deepEqual(argsOf(list, "role"), [["tab_list"]]);
+  assert.deepEqual(argsOf(list, "accessibility_label"), [["Tabs"]]);
+  assert.equal(argsOf(list, "track_focus").length, 1);
+  assert.equal(argsOf(list, "track_scroll").length, 1);
+  assert.deepEqual(argsOf(list, "tab_stop"), [[true]]);
+  ids.forEach((id, index) => {
+    const select = f.node(`tab-select-${id}`);
+    const close = f.node(`close-${id}`);
+    assert.deepEqual(argsOf(select, "role"), [["tab"]]);
+    assert.deepEqual(argsOf(select, "accessibility_label"), [[names[id]]]);
+    assert.deepEqual(argsOf(select, "aria_selected"), [[index === 1]]);
+    assert.deepEqual(argsOf(select, "set_position"), [[index + 1, 4]]);
+    assert.deepEqual(argsOf(select, "tab_stop"), [[false]]);
+    assert.equal(close.tag, "button");
+    assert.deepEqual(argsOf(close, "accessibility_label"), [[`Close ${names[id]}`]]);
+    assert.deepEqual(argsOf(close, "tab_stop"), [[index === 1]]);
+    assert.equal(argsOf(select, "cursor_pointer").length, 1);
+    assert.equal(argsOf(close, "cursor_pointer").length, 1);
+    assert.equal(argsOf(select, "cursor_grabbing").length, 0);
+  });
+  f.view.tabFocus.focus();
+  f.view.tabHighlight = "t2";
+  f.render();
+  assert.equal(argsOf(f.node("tab-select-t2"), "aria_active_descendant").length, 1);
+  const ring = f.node("tab-focus-t2");
+  assert.ok(ring);
+  assert.deepEqual(argsOf(ring, "border"), [[2]]);
+  assert.deepEqual(argsOf(ring, "border_color"), [["#08f"]]);
+  assert.equal(argsOf(ring, "absolute").length, 1);
+  f.view.tabFocus.blur();
+  f.view.closeFocus.focus();
+  f.render();
+  const closeRing = f.node("close-focus-t2");
+  assert.ok(closeRing);
+  assert.deepEqual(argsOf(closeRing, "border"), [[2]]);
+  assert.deepEqual(argsOf(closeRing, "right"), [[10]]);
+  assert.deepEqual(argsOf(closeRing, "top"), [[6]]);
+});
+
+test("keyboard arrows select and scroll, while Enter and Space return to the pane", () => {
+  const f = fixture();
+  f.render();
+  f.view.tabFocus.focus();
+  f.key("right");
+  assert.deepEqual(f.runs.at(-1), ["tab.select", { id: "t3" }]);
+  assert.deepEqual(f.view.tabScroll.calls.at(-1), ["scroll_to_item", [2]]);
+  assert.equal(f.view.tabFocus.is_focused(), true);
+  f.key("home");
+  assert.deepEqual(f.runs.at(-1), ["tab.select", { id: "t1" }]);
+  f.key("end");
+  assert.deepEqual(f.runs.at(-1), ["tab.select", { id: "t4" }]);
+  f.key("right");
+  assert.deepEqual(f.runs.at(-1), ["tab.select", { id: "t1" }]);
+  f.key("enter");
+  assert.deepEqual(f.runs.at(-2), ["tab.select", { id: "t1" }]);
+  assert.deepEqual(f.runs.at(-1), ["pane.focus", { pane: "p1" }]);
+  assert.equal(f.view.tabFocus.is_focused(), false);
+  f.view.tabFocus.focus();
+  f.key("space");
+  assert.deepEqual(f.runs.at(-1), ["pane.focus", { pane: "p1" }]);
+});
+
+test("close remains a native action and does not get captured by tab-list keys", () => {
+  const f = fixture();
+  f.render();
+  const close = f.node("close-t2");
+  assert.equal(typeof close.onClick, "function");
+  f.view.tabFocus.blur();
+  f.key("enter");
+  assert.equal(f.runs.length, 0);
+  close.onClick({}, f.cx);
+  assert.deepEqual(f.runs.at(-1), ["tab.close", { id: "t2" }]);
+});
+
+test("Page-key move bindings preserve host direction arguments", () => {
+  const keys = JSON.parse(readFileSync(new URL("../keys.json", import.meta.url), "utf8"))["layout:herdr-ade"];
+  for (const [key, by] of [["cmd-alt-pageup", -1], ["cmd-alt-pagedown", 1], ["ctrl-alt-pageup", -1], ["ctrl-alt-pagedown", 1]]) {
+    assert.deepEqual(keys[key], { command: "tab.move", args: { by } });
+  }
 });

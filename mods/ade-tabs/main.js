@@ -1,5 +1,5 @@
 import { View, div, svg, image } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { Button, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand, checking } from "herdr";
 import { renderActionsControl, deleteAction } from "./actions.js";
 import { renderPanelToggle, togglePanel, panelToggleButton, findNode } from "./panel-toggle.js";
@@ -60,11 +60,61 @@ function closePane(id, cx, ask = false) {
   closeTab(p.tab, cx, ask);
 }
 
+// Apply alpha to the surface only; foreground colors keep their full strength.
+function withAlpha(color, alpha) {
+  if (typeof color !== "string" || !color.startsWith("#")) return color;
+  if (color.length === 4) {
+    const [, r, g, b] = color;
+    return `#${r}${r}${g}${g}${b}${b}${alpha}`;
+  }
+  if (color.length === 7 || color.length === 9) return `${color.slice(0, 7)}${alpha}`;
+  return color;
+}
+
+function logicalPoint(point) {
+  const zoom = Number(settings()?.zoom) || 1;
+  return { x: (point?.x ?? 0) / zoom, y: (point?.y ?? 0) / zoom };
+}
+
+function logicalBounds(bounds) {
+  if (!bounds) return null;
+  const zoom = Number(settings()?.zoom) || 1;
+  return { x: bounds.x / zoom, y: bounds.y / zoom, width: bounds.width / zoom, height: bounds.height / zoom };
+}
+
+function sameBounds(a, b) {
+  return a === b || Boolean(a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+}
+
+export function dropIndex(shown, fromId, targetId, before) {
+  if (!fromId || !targetId || fromId === targetId) return null;
+  const from = shown.findIndex((tab) => tab.id === fromId);
+  if (from < 0) return null;
+  const remaining = shown.filter((tab) => tab.id !== fromId);
+  const target = remaining.findIndex((tab) => tab.id === targetId);
+  if (target < 0) return null;
+  const index = target + (before ? 0 : 1) + 1;
+  return index === from + 1 ? null : index;
+}
+
 export default class Tabs extends View {
   init(_props, cx) {
-    this.pressed = null; // dragged tab id
+    this.pressed = null;
     this.pressToken = null;
     this.pressReleaseTask = null;
+    this.pressSpace = null;
+    this.dragStart = null;
+    this.sourceBounds = null;
+    this.stripBounds = null;
+    this.destination = null;
+    this.dragging = false;
+    this.dragArmed = false;
+    this.tabBounds = new Map();
+    this.contentBounds = new Map();
+    this.tabHighlight = null;
+    this.tabFocus = cx.focus_handle();
+    this.closeFocus = cx.focus_handle();
+    this.tabScroll = ScrollHandle.new();
     this.hot = null;
     this.actionPress = null;
     // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w, and ade-menu's tab Close,
@@ -89,10 +139,225 @@ export default class Tabs extends View {
     this.pressReleaseTask = null;
     this.pressToken = null;
     this.pressed = null;
+    this.pressSpace = null;
+    this.dragStart = null;
+    this.sourceBounds = null;
+    this.stripBounds = null;
+    this.destination = null;
+    this.dragging = false;
+    this.dragArmed = false;
   }
 
   close() {
     this.clearPress();
+    this.tabFocus?.release?.();
+    this.closeFocus?.release?.();
+    this.tabScroll?.release?.();
+    this.tabFocus = null;
+    this.closeFocus = null;
+    this.tabScroll = null;
+    this.tabBounds.clear();
+    this.contentBounds.clear();
+  }
+
+  pressTab(c, space, e, cx) {
+    cx.stop_propagation();
+    this.pressReleaseTask?.cancel?.();
+    this.pressReleaseTask = null;
+    this.pressToken = {};
+    this.pressed = c.id;
+    this.pressSpace = space?.id ?? null;
+    this.dragStart = logicalPoint(e.position);
+    this.sourceBounds = logicalBounds(e.bounds) ?? this.tabBounds.get(c.id) ?? null;
+    this.destination = null;
+    this.dragging = false;
+    // A double-click is a rename gesture, not a second drag start.
+    this.dragArmed = e.click_count !== 2;
+    this.tabHighlight = c.id;
+    const bounds = logicalBounds(e.bounds);
+    if (bounds) this.tabBounds.set(c.id, bounds);
+    // Select on press so clicks and drags keep the host's immediate focus behavior.
+    run("tab.select", { id: c.id });
+    if (e.click_count === 2) run("tab.rename", { id: c.id });
+  }
+
+  setDestination(id, before) {
+    const bounds = this.tabBounds.get(id);
+    if (!bounds) return false;
+    const current = this.destination;
+    if (current?.id === id && current.before === before && sameBounds(current.bounds, bounds)) return false;
+    this.destination = { id, before, bounds };
+    return true;
+  }
+
+  clearDestination() {
+    if (!this.destination) return false;
+    this.destination = null;
+    return true;
+  }
+
+  moveTarget(c, e, cx) {
+    const bounds = logicalBounds(e.bounds);
+    if (bounds) this.tabBounds.set(c.id, bounds);
+    if (!this.dragging || !bounds || this.pressed == null) return;
+    const zoom = Number(settings()?.zoom) || 1;
+    const localX = e.local_position ? e.local_position.x / zoom : logicalPoint(e.position).x - bounds.x;
+    if (this.setDestination(c.id, localX < bounds.width / 2)) cx.notify();
+  }
+
+  hitTest(point, shown) {
+    const strip = this.stripBounds;
+    for (const c of shown) {
+      const bounds = this.tabBounds.get(c.id);
+      if (!bounds) continue;
+      if (strip && (bounds.x + bounds.width <= strip.x || bounds.x >= strip.x + strip.width ||
+        bounds.y + bounds.height <= strip.y || bounds.y >= strip.y + strip.height)) continue;
+      if (point.x < bounds.x || point.x > bounds.x + bounds.width || point.y < bounds.y || point.y > bounds.y + bounds.height) continue;
+      return this.setDestination(c.id, point.x < bounds.x + bounds.width / 2);
+    }
+    // A gap keeps the last valid insertion point.
+    return false;
+  }
+
+  moveDrag(e, cx) {
+    const strip = logicalBounds(e.bounds);
+    if (strip) this.stripBounds = strip;
+    if (this.pressed == null) return;
+    if (e.pressed_button !== "left") {
+      this.clearPress();
+      cx.notify();
+      return;
+    }
+    const point = logicalPoint(e.position);
+    let changed = false;
+    if (!this.dragging) {
+      if (!this.dragArmed || !this.dragStart) return;
+      if (Math.hypot(point.x - this.dragStart.x, point.y - this.dragStart.y) < 4) return;
+      this.dragging = true;
+      changed = true;
+    }
+    const space = spaces().find((p) => p.active);
+    const shown = space?.tabs ?? [];
+    if (space?.id !== this.pressSpace || !shown.some((c) => c.id === this.pressed) ||
+      (this.destination && !shown.some((c) => c.id === this.destination.id))) {
+      this.clearPress();
+      cx.notify();
+      return;
+    }
+    const bounds = this.stripBounds;
+    const inside = bounds && point.x >= bounds.x && point.x <= bounds.x + bounds.width &&
+      point.y >= bounds.y && point.y <= bounds.y + bounds.height;
+    if (!inside) changed = this.clearDestination() || changed;
+    else changed = this.hitTest(point, shown) || changed;
+    if (changed) cx.notify();
+  }
+
+  dropTab(targetId, e, cx, updateTarget = false) {
+    cx.stop_propagation();
+    const fromId = this.pressed;
+    if (fromId == null) {
+      if (targetId) run("tab.select", { id: targetId });
+      return;
+    }
+    const wasDragging = this.dragging;
+    const hadFeedback = wasDragging || Boolean(this.destination);
+    let index = null;
+    if (wasDragging) {
+      const space = spaces().find((p) => p.active);
+      const shown = space?.tabs ?? [];
+      let before = this.destination?.id === targetId ? this.destination.before : null;
+      let bounds = this.tabBounds.get(targetId);
+      if (updateTarget && e?.bounds) {
+        const measured = logicalBounds(e.bounds);
+        if (measured) {
+          bounds = measured;
+          this.tabBounds.set(targetId, measured);
+        }
+      }
+      if (updateTarget && bounds) {
+        const zoom = Number(settings()?.zoom) || 1;
+        const x = e?.position ? logicalPoint(e.position).x : e?.local_position ? bounds.x + e.local_position.x / zoom : null;
+        if (x != null) before = x < bounds.x + bounds.width / 2;
+      }
+      if (space?.id === this.pressSpace && before != null) index = dropIndex(shown, fromId, targetId, before);
+    }
+    // Invalidate the capture-phase cleanup before committing at most one move.
+    this.clearPress();
+    if (hadFeedback) cx.notify();
+    if (index !== null) run("tab.move", { id: fromId, index });
+  }
+
+  keyTabs(e, cx, shown) {
+    if (!shown.length || (this.tabFocus.is_focused && !this.tabFocus.is_focused())) return;
+    const active = shown.findIndex((c) => c.active);
+    const highlighted = shown.findIndex((c) => c.id === this.tabHighlight);
+    const at = Math.max(0, highlighted >= 0 ? highlighted : active);
+    let next = null;
+    let keepFocus = true;
+    if (e.key === "left") next = (at + shown.length - 1) % shown.length;
+    else if (e.key === "right") next = (at + 1) % shown.length;
+    else if (e.key === "home") next = 0;
+    else if (e.key === "end") next = shown.length - 1;
+    else if (e.key === "enter" || e.key === "space" || e.key === " ") {
+      next = at;
+      keepFocus = false;
+    } else return;
+    cx.stop_propagation();
+    const selected = shown[next];
+    this.tabHighlight = selected.id;
+    run("tab.select", { id: selected.id });
+    this.tabScroll.scroll_to_item(next);
+    if (keepFocus) this.tabFocus.focus();
+    else {
+      const pane = panes().find((p) => p.tab === selected.id && p.focused) ?? panes().find((p) => p.tab === selected.id);
+      if (pane) run("pane.focus", { pane: pane.pane });
+    }
+    cx.notify();
+  }
+
+  tabContent(c, t, editors, dirtyMap, diffTabs, programByTab, mode = "") {
+    const file = editors[c.id];
+    const isDiff = Boolean(diffTabs[c.id]);
+    const unsaved = Boolean(file && dirtyMap[`${file.on ?? ""}:${file.path}`]);
+    const program = programByTab.get(c.id);
+    const name = c.named ? c.name : program?.name ?? "Terminal";
+    const source = mode === "source";
+    const ghost = mode === "ghost";
+    const label = div().max_w(170).truncate()
+      .when(source, (el) => el.text_color(t.muted))
+      .when(ghost, (el) => el.text_color(t.foreground))
+      .child(c.zoomed ? `${name} Z` : name);
+    return h_flex().h(28).gap(6).items_center().flex_none()
+      .when(isDiff, (el) => el.child(svg("mods/herdr-ade/icons/git-compare.svg").size(14).text_color(t.muted)))
+      .when(!isDiff && Boolean(program?.icon), (el) => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
+      .child(label)
+      .when(unsaved, (el) => el.child(div().size(6).rounded(4).bg(t.foreground).flex_none()))
+      .when(c.status === "working", (el) => el.child(svg("mods/herdr-ade/icons/spinner.svg").size(12).flex_none().text_color(t.working)
+        .when(!ghost, (icon) => icon.spin(900))))
+      .when(c.status === "blocked" || c.status === "done", (el) => el.child(div().size(6).flex_none().rounded(4).bg(t[c.status])));
+  }
+
+  renderDragOverlay(t, shown, editors, dirtyMap, diffTabs, programByTab) {
+    if (!this.dragging || !this.destination || !this.stripBounds) return [];
+    const source = shown.find((c) => c.id === this.pressed);
+    const target = shown.find((c) => c.id === this.destination.id);
+    const targetBounds = this.destination.bounds ?? this.tabBounds.get(this.destination.id);
+    const strip = this.stripBounds;
+    if (!source || !target || !targetBounds) return [];
+    const gapX = (this.destination.before ? targetBounds.x : targetBounds.x + targetBounds.width) - strip.x;
+    const top = targetBounds.y - strip.y;
+    const marker = div().id("tab-drop-marker").absolute().left(gapX - 1).top(top).w(2).h(28).bg(t.accent);
+    const contentBounds = this.contentBounds.get(source.id);
+    if (!contentBounds) return [marker];
+    const fullWidth = contentBounds.width + 20;
+    const width = Math.max(0, Math.min(fullWidth, strip.width));
+    const left = Math.max(0, Math.min(gapX - fullWidth / 2, strip.width - width));
+    const content = this.tabContent(source, t, editors, dirtyMap, diffTabs, programByTab, "ghost")
+      .w(Math.max(0, width - 20)).flex_none();
+    const ghost = h_flex().id("tab-drag-ghost").absolute().left(left).top(top).w(width).h(28).px(10).rounded(6)
+      .items_center().flex_none().text_size(12).text_color(t.foreground).bg(withAlpha(t.raised, "bf")).shadow_md()
+      .child(content);
+    return [ghost, marker];
   }
 
   render() {
@@ -101,60 +366,71 @@ export default class Tabs extends View {
     const dirtyMap = shared("herdr-ade.dirty") ?? {};
     const diffTabs = shared("herdr-ade.diffTabs") ?? {};
     const allSpaces = spaces();
-    const space = allSpaces.find(p => p.active);
+    const space = allSpaces.find((p) => p.active);
     const shown = space?.tabs ?? [];
+    if (this.pressed != null && (space?.id !== this.pressSpace || !shown.some((c) => c.id === this.pressed))) this.clearPress();
+    if (this.destination && !shown.some((c) => c.id === this.destination.id)) this.clearPress();
+    const ids = new Set(shown.map((c) => c.id));
+    for (const id of this.tabBounds.keys()) if (!ids.has(id)) this.tabBounds.delete(id);
+    for (const id of this.contentBounds.keys()) if (!ids.has(id)) this.contentBounds.delete(id);
     const programByTab = new Map();
     for (const p of panes()) {
       const prev = programByTab.get(p.tab);
       if (!prev || (!prev.agent && p.program?.agent)) programByTab.set(p.tab, p.program);
     }
+    const focusOnList = this.tabFocus?.is_focused?.() ?? false;
+    const focusOnClose = this.closeFocus?.is_focused?.() ?? false;
+    const activeIndex = shown.findIndex((c) => c.active);
+    if (!focusOnList || !shown.some((c) => c.id === this.tabHighlight)) this.tabHighlight = shown[activeIndex]?.id ?? null;
     const stop = (_e, cx) => cx.stop_propagation();
-    const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+    const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
-    const item = (c) => {
-      const file = editors[c.id];
-      const isDiff = Boolean(diffTabs[c.id]);
-      const unsaved = Boolean(file && dirtyMap[`${file.on ?? ""}:${file.path}`]);
+    const item = (c, index) => {
       const program = programByTab.get(c.id);
       const name = c.named ? c.name : program?.name ?? "Terminal";
-      return h_flex().id(`tab-${c.id}`).h(28).px(10).gap(6).rounded(6).items_center().flex_none().text_size(12)
-        .bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover).text_color(t.foreground))
-        .on_mouse_down("left", (e, cx) => {
-          cx.stop_propagation();
-          this.pressReleaseTask?.cancel?.();
-          this.pressReleaseTask = null;
-          this.pressToken = {};
-          this.pressed = c.id;
-          // Switch on press, like keyboard shortcuts do: waiting for the
-          // release adds a whole press duration of lag to every click.
-          // Unconditional (even for the active tab) so a press still
-          // focuses the tab, exactly as the old mouse-up select did.
-          run("tab.select", { id: c.id });
-          if (e.click_count === 2) run("tab.rename", { id: c.id });
+      const source = this.dragging && this.pressed === c.id;
+      const select = this.tabContent(c, t, editors, dirtyMap, diffTabs, programByTab, source ? "source" : "")
+        .id(`tab-select-${c.id}`).role("tab").accessibility_label(name).aria_selected(Boolean(c.active))
+        .set_position(index + 1, shown.length).tab_stop(false).cursor_pointer()
+        .when(this.dragging, (el) => el.cursor_grabbing())
+        .when(focusOnList && c.id === this.tabHighlight, (el) => el.aria_active_descendant())
+        .on_mouse_move((e) => {
+          const bounds = logicalBounds(e.bounds);
+          if (bounds) this.contentBounds.set(c.id, bounds);
         })
+        .on_size_change((size) => {
+          const zoom = Number(settings()?.zoom) || 1;
+          const previous = this.contentBounds.get(c.id);
+          this.contentBounds.set(c.id, { x: previous?.x ?? 0, y: previous?.y ?? 0,
+            width: (size?.width ?? 0) / zoom, height: (size?.height ?? 0) / zoom });
+        });
+      const close = Button.new(`close-${c.id}`).size(16).p(0).flex_none().flex().items_center().justify_center().rounded(4)
+        .text_color(t.dim).cursor_pointer().when(this.dragging, (el) => el.cursor_grabbing())
+        .hover((s) => s.bg(t.border).text_color(t.foreground)).focus((s) => s.bg(t.selected).text_color(t.foreground))
+        .accessibility_label(`Close ${name}`).tab_stop(Boolean(c.active))
+        .when(c.active, (el) => el.track_focus(this.closeFocus))
+        .on_mouse_down("left", stop)
         .on_mouse_up("left", (_e, cx) => {
           cx.stop_propagation();
-          const fromId = this.pressed;
+          const redraw = this.dragging || Boolean(this.destination);
           this.clearPress();
-          if (fromId && fromId !== c.id && shown.some(x => x.id === fromId)) run("tab.move", { id: fromId, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
-          // Same-tab releases already selected on press; only a release
-          // with no recorded press (press began outside the tab) selects.
-          else if (!fromId) run("tab.select", { id: c.id });
+          if (redraw) cx.notify();
         })
+        .on_click((_e, cx) => { cx.stop_propagation(); this.clearPress(); closeTab(c.id, cx); })
+        .child(svg("mods/herdr-ade/icons/x.svg").size(12));
+      return h_flex().id(`tab-${c.id}`).relative().h(28).px(10).gap(6).rounded(6).items_center().flex_none().text_size(12)
+        .bg(source ? withAlpha(t.raised, "59") : c.active ? t.raised : t.chrome)
+        .text_color(c.active ? t.foreground : t.muted)
+        .when(!source, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+        .cursor_pointer().when(this.dragging, (el) => el.cursor_grabbing())
+        .on_mouse_move((e, cx) => this.moveTarget(c, e, cx))
+        .on_mouse_down("left", (e, cx) => this.pressTab(c, space, e, cx))
+        .on_mouse_up("left", (e, cx) => this.dropTab(c.id, e, cx, true))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "ade-menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(isDiff, el => el.child(svg("mods/herdr-ade/icons/git-compare.svg").size(14).text_color(t.muted)))
-        .when(!isDiff && Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
-        .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
-        .when(unsaved, el => el.child(div().size(6).rounded(4).bg(t.foreground).flex_none()))
-        .when(c.status === "working", el => el.child(svg("mods/herdr-ade/icons/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).flex_none().rounded(4).bg(t[c.status])))
-        .child(div().id(`close-${c.id}`).size(16).flex_none().flex().items_center().justify_center().rounded(4)
-          .text_color(t.dim).hover(s => s.bg(t.border).text_color(t.foreground))
-          .on_mouse_down("left", stop)
-          .on_mouse_up("left", (_e, cx) => { cx.stop_propagation(); this.clearPress(); })
-          .on_click((_e, cx) => { cx.stop_propagation(); closeTab(c.id, cx); })
-          .child(svg("mods/herdr-ade/icons/x.svg").size(12)));
+        .when(focusOnList && c.id === this.tabHighlight, (el) => el.child(div().id(`tab-focus-${c.id}`).absolute().inset_0().border(2).border_color(t.accent).rounded(6)))
+        .when(focusOnClose && c.active, (el) => el.child(div().id(`close-focus-${c.id}`).absolute().right(10).top(6).w(16).h(16).border(2).border_color(t.accent).rounded(4)))
+        .child(select)
+        .child(close);
     };
     const root = layout(), sidebar = findNode(root, "sidebar"), w = window();
     const zoom = Number(settings()?.zoom) || 1;
@@ -162,21 +438,39 @@ export default class Tabs extends View {
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
+    const strip = div().id("tab-strip").flex_1().min_w(0).h_full().relative()
+      .on_window_mouse_move((e, cx) => this.moveDrag(e, cx))
+      .on_mouse_up("left", (e, cx) => this.dropTab(this.destination?.id ?? null, e, cx))
+      .child(h_flex().id("tab-scroll").absolute().inset_0().items_center().gap(4).overflow_x_scroll()
+        .track_focus(this.tabFocus).tab_stop(true).track_scroll(this.tabScroll)
+        .role("tab_list").accessibility_label("Tabs").on_key_down((e, cx) => this.keyTabs(e, cx, shown))
+        .children(shown.map(item)))
+      .children(this.renderDragOverlay(t, shown, editors, dirtyMap, diffTabs, programByTab));
     return h_flex().size_full().min_w(0).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_window_mouse_up("left", (_e, cx) => {
         if (this.pressed == null) return;
         const token = this.pressToken;
         this.pressReleaseTask?.cancel?.();
-        this.pressReleaseTask = cx.timer.after(0, () => {
+        this.pressReleaseTask = cx.timer.after(0, (timerCx) => {
           this.pressReleaseTask = null;
-          if (this.pressToken === token) this.clearPress();
+          if (this.pressToken === token) {
+            this.clearPress();
+            timerCx.notify();
+          }
         });
       })
-      .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
-      .when(Boolean(sidebar?.hidden), el => el.child(panelToggleButton("sidebar-toggle", t, "mods/ade-tabs/panel-left.svg",
+      .on_scroll_wheel((e, cx) => {
+        if (this.dragging) {
+          cx.stop_propagation();
+          this.clearPress();
+          cx.notify();
+          return;
+        }
+        if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next");
+      })
+      .when(Boolean(sidebar?.hidden), (el) => el.child(panelToggleButton("sidebar-toggle", t, "mods/ade-tabs/panel-left.svg",
         "Show sidebar", () => run("layout.toggle", { id: "sidebar" }))))
-      .child(div().flex_1().min_w(0).h_full().relative()
-        .child(h_flex().id("tab-scroll").absolute().inset_0().items_center().gap(4).overflow_x_scroll().children(shown.map(item))))
+      .child(strip)
       .child(button("tab-new", "+", () => openOverlay({ mod: "ade-new-menu", kind: "popup", width: 250, height: 574 })))
       .child(div().w(7).flex_none())
       .child(h_flex().flex_none().pr(8).items_center().child(renderActionsControl(this, t, stop)))

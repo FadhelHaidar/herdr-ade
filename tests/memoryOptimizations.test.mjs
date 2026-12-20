@@ -570,9 +570,18 @@ test("ade-tabs consolidates tabs, actions, panel-toggle, window buttons, and com
   tabs.init({}, cx);
   const nodes = walk(nodeOf, tabs.render(cx));
   const ids = nodes.map((x) => x.node.id).filter(Boolean);
-  for (const id of ["tab-t1", "tab-new", "action-run", "action-more", "panel-toggle", "minimize", "maximize", "close-window"]) {
+  for (const id of ["tab-t1", "tab-select-t1", "tab-strip", "tab-scroll", "close-t1", "tab-new", "action-run", "action-more", "panel-toggle", "minimize", "maximize", "close-window"]) {
     assert.ok(ids.includes(id), `consolidated top bar renders #${id}`);
   }
+  const focusHandle = tabs.tabFocus;
+  const closeFocusHandle = tabs.closeFocus;
+  const scrollHandle = tabs.tabScroll;
+  let focusReleases = 0;
+  let closeFocusReleases = 0;
+  const releaseFocus = focusHandle.release;
+  const releaseCloseFocus = closeFocusHandle.release;
+  focusHandle.release = () => { focusReleases++; return releaseFocus(); };
+  closeFocusHandle.release = () => { closeFocusReleases++; return releaseCloseFocus(); };
 
   // Test command handling hosted in ade-tabs.
   nextCmdResolve("toggle-panel");
@@ -587,6 +596,14 @@ test("ade-tabs consolidates tabs, actions, panel-toggle, window buttons, and com
   await flush();
   assert.deepEqual(sharedMap["ade.actions"].list, []);
   tabs.close();
+  assert.equal(focusReleases, 1);
+  assert.equal(closeFocusReleases, 1);
+  assert.deepEqual(scrollHandle.calls.at(-1), ["release", []]);
+  assert.equal(tabs.tabFocus, null);
+  assert.equal(tabs.closeFocus, null);
+  assert.equal(tabs.tabScroll, null);
+  assert.equal(tabs.tabBounds.size, 0);
+  assert.equal(tabs.contentBounds.size, 0);
 });
 
 test("ade-status consolidates status bar and runs adaptive ade-ports cadence", async () => {

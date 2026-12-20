@@ -78,6 +78,10 @@ It also moves a broken `keys.json` aside.
 | Center workspace | Pill tab bar (`ade-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`ade-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs (with per-hunk stage/unstage/discard and auto-resetting Viewed marks) with `ade-pane` headers. Bottom status bar, 28 px (`ade-status` and `ade-ports`). |
 | Right panel (368 px, fixed; a narrow window squeezes it to 220) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, Stashes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`, `Aa` Match Case, collapsible safe Replace with live inline preview). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 
+Drag a tab at least 4 px to reorder it. The left half of a target inserts before it and the right half inserts after it, including the outer edges of the first and last tabs. The ghost and accent marker show the insertion point without moving the other tabs. Releasing outside the tab strip or scrolling the wheel during a drag cancels the move. Ordinary clicks, double-click rename, right-click menus, and wheel navigation outside a drag keep their existing behavior.
+
+Tab enters the tab list at the active tab. Left/Right cycle through tabs, Home/End jump to the ends, and Enter/Space returns to the selected tab's pane. Only the active tab's close button is in the Tab order.
+
 The Files tree works by right-click: a row gives New File, New Folder, Rename, Duplicate, Delete, copy path, open and reveal; the empty space below the tree gives New File and New Folder in the workspace root. A row click opens a file; once the tree holds the keyboard, `↑`/`↓` move a highlight and `Enter` opens it.
 
 ![Files tree with the row menu](docs/images/files.png)
@@ -110,6 +114,7 @@ A folder on another machine opens through that editor's own remote support, so t
 | `↑` / `↓` | Move the Files highlight through the tree; wraps at the ends. The highlight alone never opens a file. |
 | `←` / `→` | Close a folder or step out to its parent; open a folder or step into its first child. |
 | `Enter` | Open the highlighted file, or toggle the highlighted folder. |
+| `Ctrl+Alt+Page Up` / `Ctrl+Alt+Page Down` | Move the current tab left / right, wrapping at the ends. On macOS, use `Cmd+Option+Page Up` / `Cmd+Option+Page Down` |
 | `Ctrl+Shift+L` | Change the layout |
 
 In a terminal, `Ctrl+G` opens the diff dialog.

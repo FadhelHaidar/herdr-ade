@@ -45,6 +45,12 @@ const state = (options = {}) => ({
 export const v_flex = () => div();
 export const h_flex = () => div();
 export const Input = { new: () => div() };
+export const Button = { new: (id) => {
+  const el = div();
+  el.__node.tag = "button";
+  el.__node.id = id;
+  return el;
+} };
 export const Textarea = { new: () => div() };
 export const Popover = { new: () => div() };
 export const HoverCard = { new: (id) => {
@@ -64,7 +70,18 @@ export const HoverCard = { new: (id) => {
 } };
 const scrollbar = (kind, id) => { const el = div(); el.__node.tag = "scrollbar"; el.__node.id = kind + ":" + id; return el; };
 export const Scrollbar = { new: (id) => scrollbar("both", id), vertical: (id) => scrollbar("vertical", id), horizontal: (id) => scrollbar("horizontal", id) };
-export const ScrollHandle = { new: () => ({ scroll_to: () => null, scroll_to_item: () => null, offset: () => ({ x: 0, y: 0 }), content_size: () => ({ width: 0, height: 0 }), viewport_size: () => ({ width: 0, height: 0 }), release() { return true; } }) };
+export const ScrollHandle = { new: () => {
+  const calls = [];
+  return {
+    calls,
+    scroll_to: (...args) => { calls.push(["scroll_to", args]); return null; },
+    scroll_to_item: (...args) => { calls.push(["scroll_to_item", args]); return null; },
+    offset: () => ({ x: 0, y: 0 }),
+    content_size: () => ({ width: 0, height: 0 }),
+    viewport_size: () => ({ width: 0, height: 0 }),
+    release() { calls.push(["release", []]); return true; },
+  };
+} };
 export const VirtualListScrollHandle = { new: () => ({ scroll_to_item: () => null, scroll_to_bottom: () => null, offset: () => ({ x: 0, y: 0 }), content_size: () => ({ width: 0, height: 0 }), viewport_size: () => ({ width: 0, height: 0 }), release() { return true; } }) };
 export const EditorState = { new: (options = {}) => {
   let text = options.value ?? "", sel = { start: 0, end: 0 };
@@ -178,7 +195,15 @@ export function context() {
   const cx = {
     notify() {},
     stop_propagation() {},
-    focus_handle: () => ({ focus() {}, blur() {}, release() {} }),
+    focus_handle: () => {
+      let focused = false;
+      return {
+        focus() { focused = true; },
+        blur() { focused = false; },
+        is_focused: () => focused,
+        release() { focused = false; return true; },
+      };
+    },
     write_to_clipboard() {},
     open_url() {},
     sleep: async () => {},

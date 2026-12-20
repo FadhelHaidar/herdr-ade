@@ -37,6 +37,30 @@
     "cmd-alt-[": "ade-tabs.prev-space",
     "ctrl-alt-]": "ade-tabs.next-space",
     "ctrl-alt-[": "ade-tabs.prev-space",
+    "cmd-alt-pageup": {
+      "command": "tab.move",
+      "args": {
+        "by": -1
+      }
+    },
+    "cmd-alt-pagedown": {
+      "command": "tab.move",
+      "args": {
+        "by": 1
+      }
+    },
+    "ctrl-alt-pageup": {
+      "command": "tab.move",
+      "args": {
+        "by": -1
+      }
+    },
+    "ctrl-alt-pagedown": {
+      "command": "tab.move",
+      "args": {
+        "by": 1
+      }
+    },
     "cmd-]": "ade-tabs.next-agent",
     "cmd-[": "ade-tabs.prev-agent",
     "ctrl-]": "ade-tabs.next-agent",

@@ -30,7 +30,7 @@ and an unbalanced brace in a JSON layout.
 | `mainDispatch.test.mjs` | Tests a key or palette entry for a hidden panel: `main.js` shows its tab and transfers the command |
 | `diffTarget.test.mjs` | Tests a Diff tab re-targeting itself after render, since the host refuses `cx.notify()` during render |
 | `editor-link.test.mjs` | Tests `./path/to/file:12:3` parsing: diagnostics kept, remote paths kept, URLs and bare names rejected |
-| `myTabs.test.mjs` | Tests a press selecting or reordering a tab at once |
+| `myTabs.test.mjs` | Tests press selection, drag threshold and cancellation, exact bidirectional drop indices, ghost and marker geometry, zoom conversion, tab semantics, keyboard navigation, native close controls, and Page-key move bindings |
 | `spaceMenu.test.mjs` | Tests that the space menu closes the hover card and the ports popup first, and nothing else |
 | `images.test.mjs` | Tests base64 over `exec`, decode, cache write, and the metadata path for an image that is too large |
 | `editors.test.mjs` | Tests the editor rows' Zed URLs, CLI arguments, ssh host lookup, and the probe script |

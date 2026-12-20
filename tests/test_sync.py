@@ -76,7 +76,8 @@ class SyncTest(unittest.TestCase):
         self.dev.mkdir(parents=True)
         keys = self.dev / "keys.json"
         old = {"global": {"alt-k": "terminal"}, "layout:2code": {"ctrl-shift-k": "2code.find"},
-               "layout:herdr-ade": {"ctrl-shift-k": "terminal"}}
+               "layout:herdr-ade": {"ctrl-shift-k": "terminal",
+                                     "ctrl-alt-pageup": {"command": "user.move", "args": {"by": -1}}}}
         original = json.dumps(old).encode("utf-8-sig")
         keys.write_bytes(original)
         cached = self.dev / "mods/herdr-ade/.cache/recovery/draft.txt"
@@ -89,6 +90,7 @@ class SyncTest(unittest.TestCase):
             for key, command in bindings.items():
                 self.assertEqual(merged[scope][key], command)
         self.assertEqual(merged["mod:herdr-ade"]["ctrl-s"], "herdr-ade.save")
+        self.assertEqual(merged["layout:herdr-ade"]["ctrl-alt-pageup"], {"command": "user.move", "args": {"by": -1}})
         self.sync("--dev")
         self.assertEqual(keys.read_bytes(), deployed)
         self.assertEqual(cached.read_text(), "unsaved work")
