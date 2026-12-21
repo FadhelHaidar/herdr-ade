@@ -322,16 +322,25 @@ test("ghost and marker expose content, alpha surfaces, geometry, and no handlers
   f.render();
   const ghost = f.node("tab-drag-ghost");
   const marker = f.node("tab-drop-marker");
-  assert.ok(ghost && marker);
+  const slot = f.node("tab-slot-t1");
+  assert.ok(ghost && marker && slot);
   assert.deepEqual(argsOf(ghost, "bg"), [["#111111bf"]]);
-  assert.deepEqual(argsOf(f.node("tab-t1"), "bg"), [["#11111159"]]);
+  assert.deepEqual(argsOf(ghost, "border"), [[1]]);
+  assert.deepEqual(argsOf(ghost, "border_color"), [["#888"]]);
+  assert.deepEqual(argsOf(f.node("tab-t1"), "bg"), [["#0a0a0a"]]);
+  assert.deepEqual(argsOf(slot, "border"), [[1]]);
+  assert.deepEqual(argsOf(slot, "border_color"), [["#333"]]);
+  assert.deepEqual(argsOf(f.node("tab-select-t1"), "opacity"), [[0]]);
+  assert.deepEqual(argsOf(f.node("close-t1"), "opacity"), [[0]]);
+  assert.equal(plainWalk(f.node("tab-select-t1")).some(({ node: n }) => n.calls.some(([method]) => method === "spin")), false);
   assert.deepEqual(argsOf(marker, "w"), [[2]]);
   assert.deepEqual(argsOf(marker, "h"), [[28]]);
   assert.deepEqual(argsOf(marker, "bg"), [["#08f"]]);
   assert.deepEqual(argsOf(marker, "left"), [[207]]);
   assert.deepEqual(argsOf(marker, "top"), [[7]]);
-  assert.deepEqual(argsOf(ghost, "left"), [[169]]);
-  assert.deepEqual(argsOf(ghost, "w"), [[78]]);
+  assert.deepEqual(argsOf(ghost, "left"), [[210]]);
+  assert.deepEqual(argsOf(ghost, "top"), [[13]]);
+  assert.deepEqual(argsOf(ghost, "w"), [[80]]);
   assert.equal(argsOf(ghost, "shadow_md").length, 1);
   const ghostTree = plainWalk(ghost);
   assert.equal(ghostTree.some(({ node: n }) => n.id?.startsWith("close-")), false);
@@ -341,7 +350,24 @@ test("ghost and marker expose content, alpha surfaces, geometry, and no handlers
   assert.equal(ghostTree.some(({ node: n }) => n.tag === "svg" && argsOf(n, "text_color").some((args) => args[0] === "#ff0")), true);
 });
 
-test("ghost clamps at both strip edges while the marker stays on the gap", () => {
+test("ghost follows cursor X, clamps at strip edges, and stays visible outside the strip", () => {
+  const track = fixture();
+  track.measure();
+  track.press("t1");
+  track.move(124, 27, "t1");
+  track.render();
+  assert.deepEqual(argsOf(track.node("tab-drag-ghost"), "left"), [[4]]);
+  const before = track.notifications;
+  track.move(134, 27, "t1");
+  assert.ok(track.notifications > before);
+  track.render();
+  assert.deepEqual(argsOf(track.node("tab-drag-ghost"), "left"), [[14]]);
+  track.move(330, 80);
+  track.render();
+  assert.equal(track.node("tab-drop-marker"), undefined);
+  assert.deepEqual(argsOf(track.node("tab-drag-ghost"), "left"), [[210]]);
+  assert.deepEqual(argsOf(track.node("tab-drag-ghost"), "top"), [[13]]);
+
   const left = fixture();
   left.measure();
   left.press("t1");
@@ -355,9 +381,9 @@ test("ghost clamps at both strip edges while the marker stays on the gap", () =>
   const right = fixture({ tabs });
   right.measure();
   right.press("t1");
-  right.move(550, 27, "t4");
+  right.move(590, 27, "t4");
   right.render();
-  assert.deepEqual(argsOf(right.node("tab-drag-ghost"), "left"), [[422]]);
+  assert.deepEqual(argsOf(right.node("tab-drag-ghost"), "left"), [[420]]);
   assert.deepEqual(argsOf(right.node("tab-drop-marker"), "left"), [[499]]);
 });
 
@@ -372,6 +398,8 @@ test("zoomed pointer coordinates still produce logical overlay geometry and exac
   g.render();
   assert.deepEqual(argsOf(g.node("tab-drop-marker"), "left"), [[207]]);
   assert.deepEqual(argsOf(g.node("tab-drop-marker"), "top"), [[7]]);
+  assert.deepEqual(argsOf(g.node("tab-drag-ghost"), "left"), [[210]]);
+  assert.deepEqual(argsOf(g.node("tab-drag-ghost"), "top"), [[13]]);
 });
 
 test("tab semantics, active close Tab stops, cursors, and focus ring are rendered", () => {

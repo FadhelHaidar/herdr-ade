@@ -104,6 +104,7 @@ export default class Tabs extends View {
     this.pressReleaseTask = null;
     this.pressSpace = null;
     this.dragStart = null;
+    this.dragPoint = null;
     this.sourceBounds = null;
     this.stripBounds = null;
     this.destination = null;
@@ -141,6 +142,7 @@ export default class Tabs extends View {
     this.pressed = null;
     this.pressSpace = null;
     this.dragStart = null;
+    this.dragPoint = null;
     this.sourceBounds = null;
     this.stripBounds = null;
     this.destination = null;
@@ -168,6 +170,7 @@ export default class Tabs extends View {
     this.pressed = c.id;
     this.pressSpace = space?.id ?? null;
     this.dragStart = logicalPoint(e.position);
+    this.dragPoint = this.dragStart;
     this.sourceBounds = logicalBounds(e.bounds) ?? this.tabBounds.get(c.id) ?? null;
     this.destination = null;
     this.dragging = false;
@@ -234,6 +237,10 @@ export default class Tabs extends View {
       if (!this.dragArmed || !this.dragStart) return;
       if (Math.hypot(point.x - this.dragStart.x, point.y - this.dragStart.y) < 4) return;
       this.dragging = true;
+      this.dragPoint = point;
+      changed = true;
+    } else if (this.dragPoint?.x !== point.x) {
+      this.dragPoint = point;
       changed = true;
     }
     const space = spaces().find((p) => p.active);
@@ -321,10 +328,8 @@ export default class Tabs extends View {
     const unsaved = Boolean(file && dirtyMap[`${file.on ?? ""}:${file.path}`]);
     const program = programByTab.get(c.id);
     const name = c.named ? c.name : program?.name ?? "Terminal";
-    const source = mode === "source";
     const ghost = mode === "ghost";
     const label = div().max_w(170).truncate()
-      .when(source, (el) => el.text_color(t.muted))
       .when(ghost, (el) => el.text_color(t.foreground))
       .child(c.zoomed ? `${name} Z` : name);
     return h_flex().h(28).gap(6).items_center().flex_none()
@@ -333,31 +338,46 @@ export default class Tabs extends View {
       .child(label)
       .when(unsaved, (el) => el.child(div().size(6).rounded(4).bg(t.foreground).flex_none()))
       .when(c.status === "working", (el) => el.child(svg("mods/herdr-ade/icons/spinner.svg").size(12).flex_none().text_color(t.working)
-        .when(!ghost, (icon) => icon.spin(900))))
+        .when(!mode, (icon) => icon.spin(900))))
       .when(c.status === "blocked" || c.status === "done", (el) => el.child(div().size(6).flex_none().rounded(4).bg(t[c.status])));
   }
 
   renderDragOverlay(t, shown, editors, dirtyMap, diffTabs, programByTab) {
-    if (!this.dragging || !this.destination || !this.stripBounds) return [];
+    if (!this.dragging || !this.stripBounds) return [];
     const source = shown.find((c) => c.id === this.pressed);
-    const target = shown.find((c) => c.id === this.destination.id);
-    const targetBounds = this.destination.bounds ?? this.tabBounds.get(this.destination.id);
+    if (!source) return [];
     const strip = this.stripBounds;
-    if (!source || !target || !targetBounds) return [];
-    const gapX = (this.destination.before ? targetBounds.x : targetBounds.x + targetBounds.width) - strip.x;
-    const top = targetBounds.y - strip.y;
-    const marker = div().id("tab-drop-marker").absolute().left(gapX - 1).top(top).w(2).h(28).bg(t.accent);
+    const out = [];
     const contentBounds = this.contentBounds.get(source.id);
-    if (!contentBounds) return [marker];
-    const fullWidth = contentBounds.width + 20;
-    const width = Math.max(0, Math.min(fullWidth, strip.width));
-    const left = Math.max(0, Math.min(gapX - fullWidth / 2, strip.width - width));
-    const content = this.tabContent(source, t, editors, dirtyMap, diffTabs, programByTab, "ghost")
-      .w(Math.max(0, width - 20)).flex_none();
-    const ghost = h_flex().id("tab-drag-ghost").absolute().left(left).top(top).w(width).h(28).px(10).rounded(6)
-      .items_center().flex_none().text_size(12).text_color(t.foreground).bg(withAlpha(t.raised, "bf")).shadow_md()
-      .child(content);
-    return [ghost, marker];
+    if (contentBounds) {
+      // 10 px horizontal padding + 1 px border per side in border-box layout.
+      const fullWidth = contentBounds.width + 22;
+      const width = Math.max(0, Math.min(fullWidth, strip.width));
+      const sourceX = this.sourceBounds?.x ?? this.tabBounds.get(source.id)?.x;
+      const grabX = sourceX != null && this.dragStart
+        ? Math.max(0, Math.min(width, this.dragStart.x - sourceX))
+        : width / 2;
+      const pointerX = (this.dragPoint?.x ?? this.dragStart?.x ?? strip.x) - strip.x;
+      const left = Math.max(0, Math.min(pointerX - grabX, strip.width - width));
+      // shortcut: stays inside the 42 px tabs-row block; switch to a host drag-preview overlay if Herdr adds click-through movable overlays.
+      const top = Math.max(0, strip.height - 28 - 1);
+      const content = this.tabContent(source, t, editors, dirtyMap, diffTabs, programByTab, "ghost")
+        .w(Math.max(0, width - 22)).flex_none();
+      out.push(h_flex().id("tab-drag-ghost").absolute().left(left).top(top).w(width).h(28).px(10).rounded(6)
+        .border(1).border_color(t.dim)
+        .items_center().flex_none().text_size(12).text_color(t.foreground).bg(withAlpha(t.raised, "bf")).shadow_md()
+        .child(content));
+    }
+    if (this.destination) {
+      const target = shown.find((c) => c.id === this.destination.id);
+      const targetBounds = this.destination.bounds ?? this.tabBounds.get(this.destination.id);
+      if (target && targetBounds) {
+        const gapX = (this.destination.before ? targetBounds.x : targetBounds.x + targetBounds.width) - strip.x;
+        const markerTop = targetBounds.y - strip.y;
+        out.push(div().id("tab-drop-marker").absolute().left(gapX - 1).top(markerTop).w(2).h(28).bg(t.accent));
+      }
+    }
+    return out;
   }
 
   render() {
@@ -392,6 +412,7 @@ export default class Tabs extends View {
       const select = this.tabContent(c, t, editors, dirtyMap, diffTabs, programByTab, source ? "source" : "")
         .id(`tab-select-${c.id}`).role("tab").accessibility_label(name).aria_selected(Boolean(c.active))
         .set_position(index + 1, shown.length).tab_stop(false).cursor_pointer()
+        .when(source, (el) => el.opacity(0))
         .when(this.dragging, (el) => el.cursor_grabbing())
         .when(focusOnList && c.id === this.tabHighlight, (el) => el.aria_active_descendant())
         .on_mouse_move((e) => {
@@ -405,7 +426,9 @@ export default class Tabs extends View {
             width: (size?.width ?? 0) / zoom, height: (size?.height ?? 0) / zoom });
         });
       const close = Button.new(`close-${c.id}`).size(16).p(0).flex_none().flex().items_center().justify_center().rounded(4)
-        .text_color(t.dim).cursor_pointer().when(this.dragging, (el) => el.cursor_grabbing())
+        .text_color(t.dim).cursor_pointer()
+        .when(source, (el) => el.opacity(0))
+        .when(this.dragging, (el) => el.cursor_grabbing())
         .hover((s) => s.bg(t.border).text_color(t.foreground)).focus((s) => s.bg(t.selected).text_color(t.foreground))
         .accessibility_label(`Close ${name}`).tab_stop(Boolean(c.active))
         .when(c.active, (el) => el.track_focus(this.closeFocus))
@@ -419,8 +442,9 @@ export default class Tabs extends View {
         .on_click((_e, cx) => { cx.stop_propagation(); this.clearPress(); closeTab(c.id, cx); })
         .child(svg("mods/herdr-ade/icons/x.svg").size(12));
       return h_flex().id(`tab-${c.id}`).relative().h(28).px(10).gap(6).rounded(6).items_center().flex_none().text_size(12)
-        .bg(source ? withAlpha(t.raised, "59") : c.active ? t.raised : t.chrome)
+        .bg(source ? t.chrome : c.active ? t.raised : t.chrome)
         .text_color(c.active ? t.foreground : t.muted)
+        .when(source, (el) => el.child(div().id(`tab-slot-${c.id}`).absolute().inset_0().border(1).border_color(t.border).rounded(6)))
         .when(!source, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
         .cursor_pointer().when(this.dragging, (el) => el.cursor_grabbing())
         .on_mouse_move((e, cx) => this.moveTarget(c, e, cx))
