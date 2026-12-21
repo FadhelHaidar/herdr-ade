@@ -1,6 +1,6 @@
-// Tests for the 7 DX features: Finder :line:col & recents, Diff hunk chips &
-// Viewed marks, SCM Stash UI, Search & Replace panel, File Duplicate, Agent
-// Unread in ade-sidebar, and Back/Forward Navigation History.
+// Tests for the 6 DX features: Finder :line:col & recents, Diff hunk chips &
+// Viewed marks, SCM Stash UI, Search & Replace panel, File Duplicate, and
+// Back/Forward Navigation History.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -270,82 +270,6 @@ test("suggestCopyName, duplicatePath (POSIX + Windows PowerShell), and FileMenu/
   prompt.init({ mode: "duplicate", path: "/repo/app.js", dir: false, root: "/repo", on: null }, cx);
   assert.equal(prompt.input.value(), "app copy.js");
   prompt.close();
-});
-
-// ---- Feature 6: Mark Agent Unread in ade-sidebar ----
-
-test("ade-sidebar agent unread persists across clicks, clears on working or exit, and shows clickable footer count", async () => {
-  const sharedState = {};
-  const runCalls = [];
-  let currentAgents = [
-    { address: "local/a1", space: "s1", pane: "p1", tab: "t1", status: "idle", focused: false, program: { name: "Claude" } },
-    { address: "local/a2", space: "s1", pane: "p2", tab: "t2", status: "done", focused: false, program: { name: "Codex" } },
-  ];
-  let currentTerms = [
-    { address: "local/a1", state: "live" },
-    { address: "local/a2", state: "live" },
-  ];
-  const { readAgents, tally, isUnread, toggleUnread, syncUnread, SpaceAgents, nodeOf } = await harness.loadPanel("../mods/ade-sidebar/views/space-agents.js", {
-    shared: (k) => sharedState[k],
-    setShared: (k, v) => { sharedState[k] = v; },
-    agents: () => currentAgents,
-    terminals: () => currentTerms,
-    spaces: () => [{ id: "s1", active: true, tabs: [{ id: "t1" }, { id: "t2" }] }],
-    run: (cmd, args) => { runCalls.push([cmd, args]); return null; },
-  });
-  const { Footer, nodeOf: footerNodeOf } = await harness.loadPanel("../mods/ade-sidebar/views/footer.js", {
-    shared: (k) => sharedState[k],
-    setShared: (k, v) => { sharedState[k] = v; },
-    agents: () => currentAgents,
-    terminals: () => currentTerms,
-    spaces: () => [{ id: "s1", active: true, tabs: [{ id: "t1" }, { id: "t2" }] }],
-    updates: () => ({ app: { ready: false } }),
-    layout: () => ({ id: "sidebar", size: { px: 240 } }),
-    run: (cmd, args) => { runCalls.push([cmd, args]); return null; },
-  });
-
-  // Mark a1 unread; focusing it does NOT clear unread.
-  assert.equal(toggleUnread("local/a1"), true);
-  assert.equal(isUnread("local/a1"), true);
-  const view1 = readAgents();
-  assert.equal(tally(view1, ["s1"]).unread, 1);
-
-  const sa = new SpaceAgents();
-  sa.refresh([{ id: "s1", active: true, tabs: [{ id: "t1" }, { id: "t2" }] }], []);
-  const rows = sa.rows("s1", { foreground: "#fff", muted: "#888", dim: "#666", accent: "#0af", hover: "#222", input: "#333", blocked: "#f90", working: "#0af" }, 35);
-  const rowNodes = walk(nodeOf, rows[0]);
-  assert.ok(rowNodes.some((e) => e.node.id === "sa-unread-local/a1"));
-  // Clicking the row focuses pane without clearing unread.
-  const rowClick = rowNodes.find((e) => e.node.id === "sa-local/a1")?.node.onClick;
-  rowClick?.();
-  assert.ok(runCalls.some(([cmd, args]) => cmd === "pane.focus" && args.pane === "p1"));
-  assert.equal(isUnread("local/a1"), true);
-
-  // Footer shows clickable "· 1 unread" and jumps to p1.
-  runCalls.length = 0;
-  const footer = new Footer();
-  footer.init();
-  const fNodes = walk(footerNodeOf, footer.render(view1));
-  const unreadEl = fNodes.find((e) => e.node.id === "unread-agents");
-  assert.ok(unreadEl);
-  unreadEl.node.onClick?.();
-  assert.deepEqual(runCalls, [["pane.focus", { pane: "p1" }]]);
-
-  // Agent transitioning to "working" auto-clears unread.
-  currentAgents = [
-    { ...currentAgents[0], status: "working" },
-    currentAgents[1],
-  ];
-  syncUnread(readAgents());
-  assert.equal(isUnread("local/a1"), false);
-
-  // Agent exiting auto-clears unread.
-  toggleUnread("local/a2");
-  assert.equal(isUnread("local/a2"), true);
-  currentAgents = [currentAgents[0]];
-  currentTerms = [currentTerms[0]];
-  syncUnread(readAgents());
-  assert.equal(isUnread("local/a2"), false);
 });
 
 // ---- Feature 7: Back / Forward Navigation History ----

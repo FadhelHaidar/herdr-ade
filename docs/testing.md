@@ -41,7 +41,7 @@ and an unbalanced brace in a JSON layout.
 | `i18n.test.mjs` | Tests that `en` and `zh` state the same things: no missing key, no duplicate, matching `{placeholders}` |
 | `platform.test.mjs` | Tests that a remote POSIX space keeps its own file operations on a Windows host. Windows creation quotes literal paths. |
 | `auditFixes.test.mjs` | Tests regression guards from the layout audit: scroll containers, runtime crash guards, host command dedup, editor ID uniqueness |
-| `dxFeatures.test.mjs` | Tests Finder `:line:col` & recents, Diff hunk chips & Viewed marks, SCM Stash UI, Search & Replace panel, File Duplicate, sidebar Agent Unread, and Back/Forward `NavHistory` / `Host` dispatch |
+| `dxFeatures.test.mjs` | Tests Finder `:line:col` & recents, Diff hunk chips & Viewed marks, SCM Stash UI, Search & Replace panel, File Duplicate, and Back/Forward `NavHistory` / `Host` dispatch |
 | `test_sync.py` | Tests `sync.py` (and `sync.sh` wrapper) primary/dev app-home selection, key merge, backups, stale-file pruning, `--check`, `--uninstall`, `--dev` isolation, and `--launch` checks |
 
 ## The Panel Harness
@@ -67,7 +67,7 @@ In the dev window (see [`index.md`](index.md)), on a temporary space over a temp
 4. In a Windows-local space: operate the three window controls. Make and rename a temporary file whose name has a space and an apostrophe.
 5. Open a changed image in both the editor and the diff.
 6. In a WSL terminal, `Ctrl+Click` an existing `./path/to/file:12:3` link and check that it jumps to the correct position, both when the file is closed and when its tab is already open.
-7. Test Finder `path:line:col` & empty-query recent files, Diff hunk Stage/Unstage/Discard + Viewed auto-reset, SCM Stash push/apply/pop/drop, Search & Replace (with live preview and one dirty tab skipped), Files Duplicate, sidebar Agent Unread toggle + auto-clear on `working`, and `Alt+[` / `Alt+]` navigation.
+7. Test Finder `path:line:col` & empty-query recent files, Diff hunk Stage/Unstage/Discard + Viewed auto-reset, SCM Stash push/apply/pop/drop, Search & Replace (with live preview and one dirty tab skipped), Files Duplicate, and `Alt+[` / `Alt+]` navigation.
 
 ## Screenshots in the README
 

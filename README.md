@@ -74,7 +74,7 @@ It also moves a broken `keys.json` aside.
 
 | Area | Content |
 |---|---|
-| Left sidebar (268 px) | `ade-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents (right-click or hover button to mark agents unread; auto-clears when they start working), hover cards (note, live ports), worktree notes, and a footer with the agent and unread counts. |
+| Left sidebar (268 px) | `ade-sidebar`: machines, folders, projects with nested worktrees and inline agents and sub-agents, hover cards (note, live ports), worktree notes, and a footer with the agent count. |
 | Center workspace | Pill tab bar (`ade-tabs`, with Windows window controls, editor dirty dots, unsaved-close confirmation, and a sidebar toggle that shows only while the sidebar is hidden) and run actions (`ade-actions`) and right-panel toggle. Framed terminal, editor and Diff tabs (with per-hunk stage/unstage/discard and auto-resetting Viewed marks) with `ade-pane` headers. Bottom status bar, 28 px (`ade-status` and `ade-ports`). |
 | Right panel (368 px, fixed; a narrow window squeezes it to 220) | Mode bar with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, Stashes, `+add -del` stats, commit graph, staged-only commit box, branch sync) and **Search** (`rg` / `git grep`, `Aa` Match Case, collapsible safe Replace with live inline preview). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
 

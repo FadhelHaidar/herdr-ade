@@ -10,48 +10,6 @@ import { RANK, kidStatus, duration, icon, agentLabel, statusMark } from "./agent
 const INLINE_KEY = "ade.inline-agents";
 export const inlineAgents = () => shared(INLINE_KEY) ?? true;
 
-// Manual "unread / needs reply" markers on agents. Persists across row clicks
-// and clears automatically when the agent starts working again or exits.
-const UNREAD_KEY = "ade.unread-agents";
-
-function readUnread() {
-  const raw = shared(UNREAD_KEY);
-  return raw && typeof raw === "object" ? raw : {};
-}
-
-export function isUnread(addr) {
-  return Boolean(addr && readUnread()[addr]);
-}
-
-export function toggleUnread(addr) {
-  if (!addr) return false;
-  const next = { ...readUnread() };
-  const on = !next[addr];
-  if (on) next[addr] = true;
-  else delete next[addr];
-  setShared(UNREAD_KEY, next);
-  return on;
-}
-
-export function syncUnread(view) {
-  const cur = readUnread();
-  const keys = Object.keys(cur);
-  if (!keys.length) return cur;
-  const liveAll = new Set((view?.all ?? []).filter((t) => t.state === "live").map((t) => t.address));
-  const statusMap = view?.status ?? new Map();
-  const next = {};
-  let changed = false;
-  for (const addr of keys) {
-    if (!cur[addr]) { changed = true; continue; }
-    const alive = statusMap.has(addr) || liveAll.has(addr);
-    const st = statusMap.get(addr);
-    if (!alive || st === "working") { changed = true; continue; }
-    next[addr] = true;
-  }
-  if (changed) setShared(UNREAD_KEY, next);
-  return changed ? next : cur;
-}
-
 const urgent = (statuses) => statuses.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
 
 // Everything one render needs: top-level agents per space and every live terminal.
@@ -93,8 +51,7 @@ export function subTree(all, addr, lead = [], childrenByParent = null, seen = ne
 
 // Counts for a set of spaces: agents, sub-agents, how many need you, the most urgent state.
 export function tally(view, spaceIds) {
-  let count = 0, subs = 0, blocked = 0, working = 0, unread = 0;
-  const unreadMap = readUnread();
+  let count = 0, subs = 0, blocked = 0, working = 0;
   const statuses = [];
   for (const id of spaceIds)
     for (const a of view.bySpace.get(id) ?? []) {
@@ -102,17 +59,15 @@ export function tally(view, spaceIds) {
       statuses.push(a.status);
       if (a.status === "blocked") blocked++;
       if (a.status === "working") working++;
-      if (unreadMap[a.address] && a.status !== "working") unread++;
       for (const s of subTree(view.all, a.address, [], view.childrenByParent)) {
         const st = kidStatus(s.t, view.status);
         subs++;
         statuses.push(st);
         if (st === "blocked") blocked++;
         if (st === "working") working++;
-        if (unreadMap[s.t.address] && st !== "working") unread++;
       }
     }
-  return { count, subs, blocked, working, unread, top: urgent(statuses) };
+  return { count, subs, blocked, working, top: urgent(statuses) };
 }
 
 export class SpaceAgents {
@@ -120,7 +75,6 @@ export class SpaceAgents {
     this.folded = new Set(this.load("agents.folded", []));
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = this.load("agents.changed", {});
-    this.hoverAgent = null;
   }
 
   load(key, fallback) {
@@ -134,7 +88,6 @@ export class SpaceAgents {
   // Read once per render; done and idle count as one state for the elapsed time.
   refresh(spaceList = spaces(), paneList = undefined) {
     this.view = readAgents();
-    syncUnread(this.view);
     this.shown = focused()?.agent;
     this.label = agentLabel(spaceList, paneList);
     const now = (this.now = Date.now());
@@ -226,27 +179,8 @@ export class SpaceAgents {
   agentRow(a, subs, t, indent) {
     const pic = icon(a.program, 14, t.foreground);
     const when = this.changed[a.address]?.at;
-    const unread = isUnread(a.address);
     const st = this.shownStatus(a, subs);
-    const showUnreadDot = unread && st !== "blocked" && st !== "working";
-    const hovered = this.hoverAgent === a.address;
-    const idle = a.status === "idle" && !a.focused && !unread;
-    const unreadBtn = (filled) => div()
-      .id(`sa-unread-${a.address}`)
-      .size(18)
-      .flex_none()
-      .flex()
-      .items_center()
-      .justify_center()
-      .rounded(4)
-      .cursor_pointer()
-      .tooltip(unread ? "Clear unread" : "Mark unread")
-      .hover((s) => s.bg(t.hover))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); toggleUnread(a.address); cx.notify(); })
-      .child(filled
-        ? div().size(7).rounded_full().bg(t.accent)
-        : div().size(7).rounded_full().border_1().border_color(unread ? t.accent : t.dim));
+    const idle = a.status === "idle" && !a.focused;
     return h_flex()
       .id(`sa-${a.address}`)
       .h(26)
@@ -260,18 +194,12 @@ export class SpaceAgents {
       .cursor_pointer()
       .when(a.focused, (el) => el.bg(withAlpha(t.foreground, "0f")))
       .hover((s) => s.bg(withAlpha(t.foreground, "17")))
-      .on_hover((h, cx) => {
-        const next = h ? a.address : (this.hoverAgent === a.address ? null : this.hoverAgent);
-        if (next !== this.hoverAgent) { this.hoverAgent = next; cx.notify(); }
-      })
       .on_click(() => run("pane.focus", { pane: a.pane }))
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); toggleUnread(a.address); cx.notify(); })
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(idle ? t.muted : t.foreground).child(this.name(a)))
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
       .when(Boolean(when), (el) => el.child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(this.now - when))))
-      .when(hovered && !showUnreadDot, (el) => el.child(unreadBtn(false)))
-      .child(showUnreadDot ? unreadBtn(true) : statusMark(t, st));
+      .child(statusMark(t, st));
   }
 
   // An agent's own status, or "blocked" when one of its folded sub-agents needs you.
