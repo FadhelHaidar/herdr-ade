@@ -9,12 +9,16 @@ import { test } from "node:test";
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 
 let layoutTree = {};
-const calls = [], shared = {}, dispatch = [];
+let overlaySeq = 0;
+const calls = [], shared = {}, dispatch = [], closedOverlays = [];
 const { PARTS, nodeOf } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/herdr-ade/main.js", {
   run: (name, args) => { calls.push([name, args]); dispatch.push([name, args]); return null; },
   setShared: (key, value) => { shared[key] = value; dispatch.push(["shared", key, value]); return null; },
   shared: (key) => shared[key],
   layout: () => layoutTree,
+  spaces: () => [{ id: "s1", active: true, folder: "/repo", tabs: [] }],
+  openOverlay: (spec) => { const id = `ov-${++overlaySeq}`; dispatch.push(["openOverlay", id, spec]); return id; },
+  closeOverlay: (id) => { closedOverlays.push(id); dispatch.push(["closeOverlay", id]); return null; },
   readTextFile: async (path) => (path.endsWith(".svg") ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>' : "line1\nline2\nline3\n"),
 }));
 const { walk } = await import("./panelHarness.mjs");
@@ -30,8 +34,9 @@ test("Host.command('search') shows the panel and hands over a nonce", () => {
   const [kind, key, payload] = dispatch[1];
   assert.equal(kind, "shared");
   assert.equal(key, "herdr-ade.command");
-  assert.deepEqual(Object.keys(payload), ["name", "nonce"]);
+  assert.deepEqual(Object.keys(payload), ["name", "nonce", "at"]);
   assert.equal(payload.name, "search");
+  assert.equal(typeof payload.at, "number");
   assert.match(payload.nonce, /^\d+:\d+$/, "the handoff carries a nonce so it runs once");
   assert.equal(shared["herdr-ade.command"], payload);
   layoutTree = {};
@@ -95,6 +100,7 @@ test("EditorPart splitRight opens a split pane at the current caret line and col
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(part.state, "editor loaded file text");
   // Move caret to line 2, column 4 ("line1\nlin|e2")
+  part.editorFocused = true;
   part.state.set_selected_range({ start: 9, end: 9 });
   part.command("splitRight", cx);
   assert.deepEqual(calls, [[
@@ -174,7 +180,164 @@ test("Host handles newTerminal and focusSidebar commands", () => {
   host.command("newTerminal");
   host.command("focusSidebar");
   assert.deepEqual(calls, [
-    ["tab.new", {}],
+    ["tab.new", { space: "s1", folder: "/repo" }],
     ["layout.show", { id: "sidebar" }],
   ]);
+});
+
+test("Host clears stale handoff keys on init, routes scm, and toggles Finder instead of stacking", () => {
+  shared["herdr-ade.command"] = { name: "search", nonce: "stale" };
+  shared["herdr-ade.finderOpen"] = "ov-stale";
+  const host = new PARTS.host();
+  host.init({}, { timer: { every: () => ({ cancel() {} }) } });
+  assert.equal(shared["herdr-ade.command"], null);
+  assert.equal(shared["herdr-ade.finderOpen"], null);
+
+  assert.ok(PARTS.host.COMMANDS.includes("files"));
+  assert.ok(PARTS.host.COMMANDS.includes("scm"));
+  dispatch.length = 0;
+  host.command("files");
+  assert.deepEqual(dispatch[0], ["layout.show", { id: "panel" }]);
+  assert.equal(dispatch[1][0], "shared");
+  assert.equal(dispatch[1][2].name, "files");
+
+  dispatch.length = 0;
+  host.command("scm");
+  assert.deepEqual(dispatch[0], ["layout.show", { id: "panel" }]);
+  assert.equal(dispatch[1][0], "shared");
+  assert.equal(dispatch[1][2].name, "scm");
+
+  dispatch.length = 0;
+  closedOverlays.length = 0;
+  host.command("find");
+  const opened = dispatch.find(([kind]) => kind === "openOverlay");
+  assert.ok(opened);
+  const ovId = opened[1];
+  assert.equal(shared["herdr-ade.finderOpen"], ovId);
+  host.command("find");
+  assert.deepEqual(closedOverlays, [ovId]);
+  assert.equal(shared["herdr-ade.finderOpen"], null);
+});
+
+test("EditorPart gates shortcuts strictly to focused copy and keeps focus in Find on Enter/Shift+Enter", async () => {
+  const EditorPart = PARTS.editor;
+  const timers = [];
+  let stateFocusCount = 0;
+  let findFocusCount = 0;
+  const mkCx = () => ({
+    notify() {},
+    stop_propagation() {},
+    focus_handle: () => {
+      let on = false;
+      return { focus() { on = true; }, blur() { on = false; }, is_focused: () => on, release() { on = false; return true; } };
+    },
+    spawn: (body) => { body(mkCx()); },
+    timer: {
+      after: (ms, fn) => {
+        const entry = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } };
+        timers.push(entry);
+        return entry;
+      },
+      every: () => ({ cancel() {} }),
+    },
+  });
+  const cx = mkCx();
+  const a = new EditorPart();
+  const b = new EditorPart();
+  a.init({ path: "/repo/app.js", on: null, root: "/repo", space: "s1", split: true }, cx);
+  b.init({ path: "/repo/app.js", on: null, root: "/repo", space: "s1", split: true }, cx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  // Unfocused editors ignore shortcuts (no leak from drawer or inactive split pane).
+  a.editorFocused = false;
+  b.editorFocused = false;
+  a.command("findInFile", cx);
+  b.command("findInFile", cx);
+  assert.equal(a.find, null);
+  assert.equal(b.find, null);
+
+  // Focusing only `a` lets `a` handle Find while `b` ignores it.
+  a.editorFocused = true;
+  a.command("findInFile", cx);
+  b.command("findInFile", cx);
+  assert.ok(a.find);
+  assert.equal(b.find, null);
+
+  // Wrap focus spies to verify step() reveals in editor then returns focus to Find input.
+  a.state.focus = () => { stateFocusCount++; };
+  a.find.input.focus = () => { findFocusCount++; };
+  a.find.input.value = () => "line";
+  timers.length = 0;
+  const beforeTree = walk(nodeOf, a.render(cx));
+  assert.ok(JSON.stringify(beforeTree).includes("0/3"), "shows 0/N before first match jump");
+  a.step(1, cx);
+  assert.equal(a.find.at, 0);
+  assert.equal(stateFocusCount, 1);
+  const refocus = timers.find((t) => t.ms === 0 && !t.cancelled);
+  assert.ok(refocus, "schedules focus return to Find input");
+  refocus.fn(cx);
+  assert.equal(findFocusCount, 1);
+
+  // goToLine releases inputs.line cleanly.
+  a.openFind("line", cx);
+  a.find.input.value = () => "2:1";
+  a.goToLine(cx);
+  assert.equal(a.find, null);
+  assert.equal(a.inputs.line, undefined);
+
+  // Unmodified Escape on editor root closes an open Find bar and cancels its focus timer.
+  timers.length = 0;
+  a.openFind("find", cx);
+  const findTimer = timers.find((t) => t.ms === 30);
+  assert.ok(findTimer);
+  const rootEl = nodeOf(a.render(cx));
+  const rootKey = rootEl.calls.find(([m]) => m === "on_key_down")?.[1]?.[0];
+  assert.ok(rootKey);
+  rootKey({ key: "escape", modifiers: {} }, cx);
+  assert.equal(a.find, null);
+  assert.equal(findTimer.cancelled, true, "closeFind cancels pending 30ms focus timer");
+
+  // find-bar handles Shift+Return as previous match.
+  a.openFind("find", cx);
+  a.find.input.value = () => "line";
+  a.find.at = 1;
+  const bar = walk(nodeOf, a.render(cx)).find((x) => x.node.id === "find-bar")?.node;
+  const barKey = bar?.calls.find(([m]) => m === "on_key_down")?.[1]?.[0];
+  assert.ok(barKey);
+  barKey({ key: "return", modifiers: { shift: true } }, cx);
+  assert.equal(a.find.at, 0);
+  a.closeFind(cx);
+
+  // Plain text file still focuses EditorState on command("focus") even when mdMode === "preview".
+  const prevGetItem = globalThis.localStorage.getItem;
+  globalThis.localStorage.getItem = (k) => (k === "mdMode" ? "preview" : prevGetItem.call(globalThis.localStorage, k));
+  try {
+    let focusedText = 0;
+    const textPart = new EditorPart();
+    textPart.init({ path: "/repo/code.js", on: null, root: "/repo", space: "s1" }, cx);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    textPart.state.focus = () => { focusedText++; };
+    textPart.command("focus", cx);
+    assert.equal(focusedText, 1, "text file ignores mdMode=preview on focus command");
+    await textPart.close();
+  } finally {
+    globalThis.localStorage.getItem = prevGetItem;
+  }
+
+  // SVG schedules initial focus after load, and hidden editors drop front() immediately.
+  timers.length = 0;
+  const svgPart = new EditorPart();
+  svgPart.init({ path: "/repo/icon.svg", on: null, root: "/repo", space: "s1" }, cx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(timers.some((t) => t.ms === 30 && !t.cancelled), "SVG load schedules deferred focus");
+  svgPart.editorFocused = true;
+  svgPart.findFocused = true;
+  svgPart.isShown = () => false;
+  assert.equal(svgPart.front(), false, "hidden editor never reports front()");
+  svgPart.render(cx);
+  assert.equal(svgPart.editorFocused, false);
+  assert.equal(svgPart.findFocused, false);
+  await svgPart.close();
+  await a.close();
+  await b.close();
 });

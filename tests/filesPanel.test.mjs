@@ -620,3 +620,36 @@ test("shift-delete routes the same dialog, and only for a visible panel", async 
   assert.equal(overlays.length, before, "a hidden Files panel ignores the command");
   part.close();
 });
+
+test("files-tree is tab-stoppable, guards delete modifiers, and extends range on Shift+Up/Down", async () => {
+  const { part, cx, tree, overlays, onKeyDown } = await localPanel();
+  assert.ok(tree.calls.some(([prop, args]) => prop === "tab_stop" && args[0] === true), "files-tree sits in Tab order");
+
+  part.select("/repo/src");
+  onKeyDown({ key: "backspace", modifiers: { control: true } }, cx);
+  onKeyDown({ key: "delete", modifiers: { alt: true } }, cx);
+  assert.equal(overlays.length, 0, "modified Ctrl/Alt Delete/Backspace do not open delete dialog");
+
+  onKeyDown({ key: "delete", modifiers: { shift: true } }, cx);
+  assert.equal(overlays.length, 1, "Shift+Delete works when the Files tree has focus");
+
+  part.loading = true;
+  onKeyDown({ key: "delete", modifiers: {} }, cx);
+  assert.equal(overlays.length, 1, "Delete waits while loading");
+  part.loading = false;
+
+  // Shift+Down extends selection from /repo/src to include /repo/a.txt and clamps at the end.
+  part.select("/repo/src");
+  onKeyDown({ key: "down", modifiers: { shift: true } }, cx);
+  assert.deepEqual([...part.selected].sort(), ["/repo/a.txt", "/repo/src"]);
+  onKeyDown({ key: "down", modifiers: { shift: true } }, cx);
+  assert.deepEqual([...part.selected].sort(), ["/repo/a.txt", "/repo/src"]);
+  // Shift+Up shrinks back to anchor.
+  onKeyDown({ key: "up", modifiers: { shift: true } }, cx);
+  assert.deepEqual([...part.selected], ["/repo/src"]);
+  // Collapsing with a hidden cursor falls back to the visible anchor.
+  part.cursor = "/repo/src/hidden.js";
+  onKeyDown({ key: "down", modifiers: { shift: true } }, cx);
+  assert.deepEqual([...part.selected].sort(), ["/repo/a.txt", "/repo/src"]);
+  part.close();
+});

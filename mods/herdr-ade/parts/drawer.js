@@ -3,7 +3,7 @@
 // stop watchers immediately when hidden, and evict idle Search results after 60s.
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { layout, run, shared, spaces, theme, checking } from "herdr";
+import { layout, run, shared, setShared, spaces, theme, checking } from "herdr";
 import { find } from "../lib/ui.js";
 import { DrawerTabs } from "./drawerTabs.js";
 import { Files } from "./files.js";
@@ -38,11 +38,15 @@ export class Drawer {
     const enabled = this.enabledTabs();
     const initial = this.space ? this.tabsBySpace[this.space] : null;
     this.activeTab = initial && enabled.includes(initial) ? initial : (enabled.includes("scm") ? "scm" : enabled[0]);
-    this.lastCommandNonce = null;
+    const bootCmd = shared("herdr-ade.command");
+    const staleBootCmd = bootCmd && (!bootCmd.at || Date.now() - bootCmd.at > 2000);
+    this.lastCommandNonce = staleBootCmd ? bootCmd.nonce : null;
     this.panelHiddenAt = null;
     this.searchHiddenAt = null;
     this.pendingInit = null;
-    this.pendingSearchCmd = false;
+    this.pendingFocusTab = null;
+    this.focusTabTask = null;
+    this.clearCommandTask = null;
     this.wasPanelVisible = this.isPanelVisible();
     this.tabs = new DrawerTabs();
     this.tabs.init({ activeTab: () => this.activeTab, onSelect: (id, cx) => this.select(id, cx) }, cx);
@@ -83,12 +87,24 @@ export class Drawer {
     if (this.pendingInit) return;
     this.pendingInit = cx.timer.after(0, (nextCx) => {
       this.pendingInit = null;
+      const focusTab = this.pendingFocusTab;
+      this.pendingFocusTab = null;
       if (!this.isPanelVisible()) return;
       const child = this.ensureChild(this.activeTab, nextCx);
-      if (this.pendingSearchCmd && this.activeTab === "search") {
-        this.pendingSearchCmd = false;
-        child?.takeCommand?.(nextCx);
+      if (focusTab && this.activeTab === focusTab) {
+        if (focusTab === "search") child?.focusInput?.(nextCx);
+        else this.scheduleTabFocus(focusTab, nextCx);
       }
+      nextCx.notify();
+    });
+  }
+
+  scheduleTabFocus(target, cx) {
+    this.focusTabTask?.cancel?.();
+    this.focusTabTask = cx.timer.after(30, (nextCx) => {
+      this.focusTabTask = null;
+      if (!this.isTabVisible(target)) return;
+      this.children[target]?.command?.("focus", nextCx);
       nextCx.notify();
     });
   }
@@ -110,6 +126,9 @@ export class Drawer {
     if (!VALID_TABS.includes(id)) return;
     const prev = this.activeTab;
     if (prev !== id) {
+      this.pendingFocusTab = null;
+      this.focusTabTask?.cancel?.();
+      this.focusTabTask = null;
       this.children[prev]?.onHide?.();
       if (prev === "search") this.searchHiddenAt = Date.now();
       this.activeTab = id;
@@ -144,24 +163,35 @@ export class Drawer {
 
   takeCommand(cx) {
     const pending = shared("herdr-ade.command");
-    if (!pending || pending.name !== "search" || pending.nonce === this.lastCommandNonce) return;
-    this.lastCommandNonce = pending.nonce;
-    if (this.activeTab !== "search") {
+    if (!pending || !VALID_TABS.includes(pending.name) || pending.nonce === this.lastCommandNonce) return;
+    const target = pending.name;
+    const nonce = pending.nonce;
+    this.lastCommandNonce = nonce;
+    if (this.activeTab !== target) {
       this.children[this.activeTab]?.onHide?.();
-      this.activeTab = "search";
-      this.searchHiddenAt = null;
+      if (this.activeTab === "search") this.searchHiddenAt = Date.now();
+      this.activeTab = target;
+      if (target === "search") this.searchHiddenAt = null;
       const spaceId = spaces().find((s) => s.active)?.id ?? this.space;
       if (spaceId) {
         this.space = spaceId;
-        this.saveSpaceTab(spaceId, "search");
+        this.saveSpaceTab(spaceId, target);
       }
     }
-    const search = this.children.search;
-    if (search) search.takeCommand?.(cx);
-    else {
-      this.pendingSearchCmd = true;
+    const child = this.children[target];
+    if (child) {
+      if (target === "search") child.takeCommand?.(cx);
+      else this.scheduleTabFocus(target, cx);
+    } else {
+      this.pendingFocusTab = target;
       this.scheduleChildInit(cx);
     }
+    // Clear the persisted handoff key outside render so future reloads stay on the remembered tab.
+    this.clearCommandTask?.cancel?.();
+    this.clearCommandTask = cx.timer.after(0, () => {
+      this.clearCommandTask = null;
+      if (shared("herdr-ade.command")?.nonce === nonce) setShared("herdr-ade.command", null);
+    });
   }
 
   command(name, cx) {
@@ -177,6 +207,9 @@ export class Drawer {
     const visible = this.isPanelVisible();
     if (!visible) {
       if (this.wasPanelVisible) {
+        this.pendingFocusTab = null;
+        this.focusTabTask?.cancel?.();
+        this.focusTabTask = null;
         this.children[this.activeTab]?.onHide?.();
         this.wasPanelVisible = false;
       }
@@ -198,6 +231,9 @@ export class Drawer {
   render(cx) {
     if (!this.isPanelVisible()) {
       if (this.wasPanelVisible) {
+        this.pendingFocusTab = null;
+        this.focusTabTask?.cancel?.();
+        this.focusTabTask = null;
         this.children[this.activeTab]?.onHide?.();
         this.wasPanelVisible = false;
       }
@@ -222,6 +258,11 @@ export class Drawer {
   async close(cx) {
     this.pendingInit?.cancel?.();
     this.pendingInit = null;
+    this.pendingFocusTab = null;
+    this.focusTabTask?.cancel?.();
+    this.focusTabTask = null;
+    this.clearCommandTask?.cancel?.();
+    this.clearCommandTask = null;
     this.cleanupTask?.cancel?.();
     this.cleanupTask = null;
     await this.tabs?.close?.(cx);

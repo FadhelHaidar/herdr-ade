@@ -248,14 +248,18 @@ export class Search {
     return { items, sizes, byKey };
   }
 
+  focusInput(cx) {
+    this.focusTask?.cancel();
+    this.focusTask = cx.timer.after(40, (cx) => { this.focusTask = null; this.input?.focus(); cx.notify(); });
+  }
+
   // A key or palette entry that named this panel selected its tab; its command
   // arrives here, after the tab is shown, because a hidden part hears nothing.
   takeCommand(cx) {
     const pending = shared("herdr-ade.command");
     if (!pending || pending.name !== "search" || pending.nonce === this.lastCommandNonce) return;
     this.lastCommandNonce = pending.nonce;
-    this.focusTask?.cancel();
-    this.focusTask = cx.timer.after(40, (cx) => { this.focusTask = null; this.input?.focus(); cx.notify(); });
+    this.focusInput(cx);
   }
 
   render(cx) {

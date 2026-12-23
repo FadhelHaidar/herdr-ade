@@ -39,8 +39,8 @@ The installer copies these files:
 - `themes/herdr-ade-*.json`, `layouts/herdr-ade.json`, and `preview.png`
 - The `layout:herdr-ade` / `mod:herdr-ade` bindings in `keys.json`
 
-Upgrades prune deleted files inside owned mod folders while preserving `*.d.ts`, `jsconfig.json`, `runtime.json`, `*.error`, and dot-prefixed files or directories (such as `.cache/`).
-To uninstall cleanly (removing only unmodified default bindings and matching `preview.png`), run `python scripts/sync.py --uninstall` (add `--dev` for the dev home).
+Upgrades prune deleted files inside owned mod folders while preserving `*.d.ts`, `jsconfig.json`, `runtime.json`, `*.error`, and dot-prefixed files or directories (such as `.cache/`), and migrate unmodified retired ADE keybindings in `keys.json` while keeping your custom overrides.
+To uninstall cleanly (removing only unmodified ADE bindings and matching `preview.png`), run `python scripts/sync.py --uninstall` (add `--dev` for the dev home).
 
 The script makes a backup of `keys.json` before it changes it.
 Then press `Ctrl+Shift+L` and select `herdr-ade`.
@@ -74,25 +74,25 @@ It also moves a broken `keys.json` aside.
 
 | Area | Content |
 |---|---|
-| Left sidebar (268 px) | Top `brand` strip (46 px: Herdr mark, picker, hide-sidebar toggle) above `ade-sidebar`: machines, folders, projects with nested worktrees and inline agents/sub-agents (`Needs you`, working, `done`, or idle with elapsed durations; toggleable via the header `Agents` switch), hover cards (note, live ports), worktree notes, and a footer with the agent count (switches to compact numbered rows below 160 px). |
+| Left sidebar (268 px) | Top `brand` strip (46 px: Herdr mark, picker, hide-sidebar toggle) above `ade-sidebar`: machines, folders, projects with nested worktrees and inline agents/sub-agents (`Needs you`, working, `done`, or idle with elapsed durations; toggleable via the header `Agents` switch), hover cards (note, live ports), worktree notes, and a footer with the agent count (switches to compact numbered rows below 160 px). Press `Ctrl+Alt+B` (macOS `Cmd+B`) to show or hide it. |
 | Center workspace | Pill tab bar (`ade-tabs`, with OS window controls where the host draws them, editor dirty dots, unsaved-close prompt, worktree-space removal dialog when closing the last tab, run actions via `ade-actions`, right-panel toggle, and a sidebar toggle that appears only while the sidebar is hidden). Framed terminal, editor, and Diff tabs (with per-hunk stage/unstage/discard and `Viewed` marks that reset when the diff changes) with `ade-pane` headers (program icon, title, folder, `Needs you` chip, `done` dot, and split/zoom/close controls). Bottom status bar, 28 px (`ade-status` with branch, palette hint, `ade-ports` live-ports button, and machine label). |
-| Right panel (368 px, fixed; a narrow window squeezes it to 220 px) | Mode bar (icons only below 250 px; active tab remembered per space, defaulting to Source Control) with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, collapsible Stashes, repo-wide `+add -del` header total, commit graph, staged-only commit box, branch sync), and **Search** (`rg` / `git grep`, `Aa` Match Case, collapsible literal Replace with live inline preview). Press `Ctrl+Shift+G` or `Ctrl+Shift+B` to show or hide it. |
+| Right panel (368 px, fixed; a narrow window squeezes it to 220 px) | Mode bar (icons only below 250 px; active tab remembered per space, defaulting to Source Control) with **Files**, **Source Control** (Merge Conflicts, Staged Changes, Changes, collapsible Stashes, repo-wide `+add -del` header total, commit graph, staged-only commit box, branch sync), and **Search** (`rg` / `git grep`, `Aa` Match Case, collapsible literal Replace with live inline preview). Press `Ctrl+Shift+B` (macOS `Cmd+Shift+B`) to show or hide it. |
 
 Drag a tab at least 4 px to reorder it. The left half of a target inserts before it and the right half inserts after it, including the outer edges of the first and last tabs. The dragged tab leaves an empty placeholder in place, the ghost follows the pointer horizontally along the bottom of the tab bar, and the accent marker shows the insertion point without moving the other tabs. Releasing outside the tab strip or scrolling the wheel during a drag cancels the move. Ordinary clicks, double-click rename, right-click menus, and wheel navigation outside a drag keep their existing behavior.
 
 Tab enters the tab list at the active tab. Left/Right cycle through tabs, Home/End jump to the ends, and Enter/Space returns to the selected tab's pane. Only the active tab's close button is in the Tab order.
 
-The Files tree works by right-click: a row gives Open (files), Open in Default App and Reveal (on local and Windows-hosted WSL spaces), New File, New Folder, Rename, Duplicate, Copy Relative Path, Copy Absolute Path, Refresh, and Delete; selecting multiple rows with `Ctrl/Cmd+Click` or `Shift+Click` switches the menu to Delete N Items, Move to…, Copy to…, Copy Absolute Path, and Refresh; the empty space below the tree gives New File, New Folder, and Refresh in the workspace root. Dragging rows onto a folder moves them, and dropping files from the OS file manager copies them in. A row click opens a file; once the tree holds the keyboard, `↑`/`↓` move the highlight, `←`/`→` collapse/step out or expand/step in, `Enter` opens or toggles, and `Delete` or `Backspace` opens delete confirmation.
+The Files tree works by right-click: a row gives Open (files), Open in Default App and Reveal (on local and Windows-hosted WSL spaces), New File, New Folder, Rename, Duplicate, Copy Relative Path, Copy Absolute Path, Refresh, and Delete; selecting multiple rows with `Ctrl/Cmd+Click` or `Shift+Click` switches the menu to Delete N Items, Move to…, Copy to…, Copy Absolute Path, and Refresh; the empty space below the tree gives New File, New Folder, and Refresh in the workspace root. Dragging rows onto a folder moves them, and dropping files from the OS file manager copies them in. A row click opens a file; once the tree holds the keyboard (via `Ctrl+Shift+E` / `Cmd+Shift+E`, click, `pane.go`, or `Tab`), `↑`/`↓` move the highlight (`Shift+↑`/`Shift+↓` extend the selection range), `←`/`→` collapse/step out or expand/step in, `Enter` opens or toggles, and `Delete`, `Backspace`, or `Shift+Delete` opens delete confirmation.
 
 ![Files tree with the row menu](docs/images/files.png)
 
 A 0 px command host is always mounted.
-Thus the global commands (`newTerminal`, `focusSidebar`, `find`, `diff`, `search`, `navBack`, `navForward`) operate even when the right panel is hidden.
+Thus the global commands (`newTerminal`, `focusSidebar`, `find`, `diff`, `files`, `search`, `scm`, `navBack`, `navForward`) operate even when the right panel is hidden.
 
 A project's sidebar icon uses a custom emoji or letter from Project settings first, else the GitHub owner's avatar once it downloads, else a shallow raster logo in the repository (`logo.png`, `public/favicon.png`; not an SVG, which can be a template glyph and draw nothing), else a colored tile with the space name's initial.
 A space menu closes the hover card and the `ade-ports` popup, so neither is left underneath the Project settings dialog.
 
-The `+` menu (`ade-new-menu`) offers Terminal, installed agents (quick-launched with `1` through `9`), New project…, New space, New worktree…, Open worktree…, and opening the focused folder in VS Code or Zed.
+The `+` menu (`ade-new-menu`, navigated with `↑`/`↓`, `Enter`, and `Esc`) offers Terminal, installed agents (quick-launched with `1` through `9`), New project…, New space, New worktree…, Open worktree…, and opening the focused folder in VS Code or Zed.
 An editor row reads *not installed* while this computer has neither that editor's CLI, its URL scheme, nor (on macOS) its `.app` bundle; on Windows, Zed requires `zed` on `PATH` for WSL folders because Zed has no `zed://` WSL link.
 A folder on another machine opens through that editor's remote support (with optional SSH host aliases in `hosts.json` under the editor mod folder), so the window stays here and the files stay there.
 
@@ -101,29 +101,34 @@ A folder on another machine opens through that editor's remote support (with opt
 | Key | Function |
 |---|---|
 | `Ctrl+S` (macOS `Cmd+S`) | Save the file (compares the snapshot locally or SHA-256 on WSL/SSH; a stale file causes a conflict, not data loss) |
-| `Ctrl+F` / `Ctrl+G` (macOS `Cmd+F` / `Cmd+G`) | Find in the file (up to 2,000 matches; `Enter` for next, `Shift+Enter` for previous) / go to `line[:column]` in editor views |
+| `Ctrl+F` / `Ctrl+G` (macOS `Cmd+F` / `Cmd+G`) | Find in the file (up to 2,000 matches; keeps focus in Find so `Enter` steps next, `Shift+Enter` steps previous, `Esc` closes) / go to `line[:column]` in editor views |
 | `Ctrl+/` (macOS `Cmd+/`) | Comment or uncomment the lines the selection touches (one line at the caret) |
-| `Ctrl+Shift+O` (macOS `Cmd+Shift+O`) | Open the current file beside its terminal |
-| `Ctrl+Shift+K` (macOS `Cmd+K`; `Ctrl+P`/`Cmd+P` in ADE views) | Find a file with live side-by-side preview (recent files first when empty; supports `path:line[:col]`) |
-| `Ctrl+Shift+F` (macOS `Cmd+Shift+F`) | Search & Replace across the project (`Aa` Match Case, live inline literal replace preview, skips unsaved dirty tabs) |
-| `Alt+[` / `Alt+]` | Navigate Back / Forward across tabs, editors, diffs, and terminals (reopens closed files) |
-| `Ctrl+Shift+G` / `Ctrl+Shift+B` (macOS `Cmd+Shift+G` / `Cmd+Shift+B`) | Show or hide the right drawer (defaults to Source Control; remembers the last tab per space) |
-| `Ctrl+Shift+D` (macOS `Cmd+Shift+D` or `Cmd+G` in the layout) | Open or reuse the main-panel Diff tab (falls back to the Diff dialog if no space is active) |
+| `Ctrl+Shift+O` (macOS `Cmd+Shift+O`) | Split the current file right |
+| `Ctrl+Shift+K` (macOS `Cmd+K`; `Ctrl+P`/`Cmd+P` in ADE views) | Toggle the Finder dialog with live side-by-side preview (recent files first when empty; supports `path:line[:col]`) |
+| `Ctrl+Shift+E` (macOS `Cmd+Shift+E`) | Open and focus **Files** in the right drawer (focuses the file tree) |
+| `Ctrl+Shift+G` (macOS `Cmd+Shift+G`) | Open and focus **Source Control** in the right drawer (focuses the commit summary box) |
+| `Ctrl+Shift+F` (macOS `Cmd+Shift+F`) | Open and focus **Search & Replace** across the project (`Aa` Match Case, live inline literal replace preview, skips unsaved dirty tabs) |
+| `Alt+[` / `Alt+]` | Switch to the previous / next tab in the current space (Back / Forward history remains in the command palette) |
+| `Ctrl+Shift+B` (macOS `Cmd+Shift+B`) | Show or hide the right drawer (defaults to Source Control; remembers the last tab per space) |
+| `Ctrl+Shift+D` (macOS `Cmd+Shift+D` or `Cmd+G` outside ADE views) | Open or reuse the main-panel Diff tab (falls back to the Diff dialog if no space is active) |
 | `Ctrl+Shift+T` (macOS `Cmd+T`) | Open a new terminal |
 | `Ctrl+Alt+[` / `Ctrl+Alt+]` (macOS `Cmd+Option+[` / `Cmd+Option+]`) | Switch to the previous / next space |
-| `Ctrl+[` / `Ctrl+]` (macOS `Cmd+[` / `Cmd+]`) | Switch to the previous / next agent |
-| `Cmd+B` (macOS) | Show or hide the left sidebar |
-| `Cmd+W` / `Cmd+Shift+W` (macOS) | Close the current tab / pane (confirms non-last tabs, unsaved editors, and worktree removal) |
+| `Ctrl+Alt+Up` / `Ctrl+Alt+Down` (macOS `Cmd+[` / `Cmd+]`) | Switch to the previous / next agent |
+| `Ctrl+Alt+B` (macOS `Cmd+B`) | Show or hide the left sidebar |
+| `Cmd+W` / `Cmd+Shift+W` (macOS) | Close the current tab / pane (clean editor and Diff tabs close immediately; confirms unsaved editors, terminal tabs, and worktree removal) |
 | `Cmd+N` / `Cmd+Shift+N` (macOS) | Open the New worktree / New project dialog |
-| `Shift+Delete` | Delete the selected Files rows (also `Delete` or `Backspace` when the panel holds keyboard focus). Goes to the trash; a permanent delete is offered when the machine has no trash. |
-| `↑` / `↓` | Move the Files highlight through the tree; wraps at the ends. The highlight alone never opens a file. |
+| `Delete` / `Backspace` / `Shift+Delete` | Delete the selected Files rows when the Files tree holds keyboard focus. Goes to the trash; a permanent delete is offered when the machine has no trash. |
+| `↑` / `↓` (`Shift+↑` / `Shift+↓`) | Move the Files highlight through the tree (wraps at the ends) or extend the selection range. The highlight alone never opens a file. |
 | `←` / `→` | Close a folder or step out to its parent; open a folder or step into its first child. |
 | `Enter` | Open the highlighted file, or toggle the highlighted folder. |
 | `Ctrl+Alt+Page Up` / `Ctrl+Alt+Page Down` (macOS `Cmd+Option+Page Up` / `Cmd+Option+Page Down`) | Move the current tab left / right, wrapping at the ends |
+| `Shift+Enter` | Insert a newline in the terminal |
+| `Alt+Left` / `Alt+Right` | Move the cursor backward / forward one word in the terminal |
 | `Ctrl+Shift+L` | Change the layout |
 
-In the `herdr-ade` layout on macOS, `Cmd+G` opens the Diff tab (while `Cmd+G` / `Ctrl+G` inside an editor view goes to a line), and `Cmd+K` / `Cmd+T` omit `Shift`.
+In the `herdr-ade` layout on macOS, `Cmd+G` opens the Diff tab outside ADE views (while `Cmd+G` / `Ctrl+G` inside ADE views goes to a line; use `Cmd+Shift+D` to open Diff from any view including the drawer and editor), and `Cmd+K` / `Cmd+T` omit `Shift`.
 On Windows and Linux, use `Ctrl+Shift+D` for Diff (`Ctrl+G` goes to a line inside editor views).
+Editor shortcuts (`Ctrl+S`, `Ctrl+F`, `Ctrl+G`, `Ctrl+/`, `Ctrl+Shift+O`) apply only to the focused editor pane.
 
 ## Editor
 
@@ -148,8 +153,8 @@ Dirty tabs also write periodic recovery copies (`1500` ms) so reopening after an
 
 ### Find File
 
-`Ctrl+P` (or `Ctrl+Shift+K` / macOS `Cmd+K`) opens the Finder: type part of a path and the results list (up to 200 matches; non-Git folders scan up to 20,000 files) sits beside a 180-line live preview of the highlighted file.
-`Enter` opens it; `path:line[:col]` jumps to that spot; an empty query lists recent files first; images and binary files show a binary-file notice instead of text.
+`Ctrl+Shift+K` (macOS `Cmd+K`; `Ctrl+P`/`Cmd+P` in ADE views) toggles the Finder: type part of a path and the results list (up to 200 matches; non-Git folders scan up to 20,000 files) sits beside a 180-line live preview of the highlighted file.
+Use `↑`/`↓` to move the selection, `Enter` to open it (`path:line[:col]` jumps to that spot), and `Esc` to close; an empty query lists recent files first; images and binary files show a binary-file notice instead of text.
 
 ![Finder with live side-by-side preview](docs/images/finder.png)
 

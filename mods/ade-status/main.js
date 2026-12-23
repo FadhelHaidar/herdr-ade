@@ -19,15 +19,39 @@ export default class WorkspaceStatus extends View {
     const mac = window()?.platform === "macos";
     const all = keys();
     if (all === this.hintKeysRef && mac === this.hintMac && this.cachedHint !== undefined) return this.cachedHint;
-    const b = Array.isArray(all) ? all.find((k) => k.section === "global" && k.action === "app.palette") : null;
-    const raw = b?.keys ?? "";
+    const hasMod = (raw, mod) => raw.trim().split(/\s+/).some((stroke) => {
+      const parts = stroke.split("-");
+      parts.pop();
+      return parts.some((p) => p.toLowerCase() === mod);
+    });
+    const list = Array.isArray(all) ? all : [];
+    let b = null;
+    for (const section of ["layout:herdr-ade", "global"]) {
+      const candidates = list.filter((k) => k.section === section && k.action === "app.palette" && k.keys?.trim());
+      const usable = mac ? candidates : candidates.filter((k) => !hasMod(k.keys, "cmd"));
+      b = usable.find((k) => hasMod(k.keys, mac ? "cmd" : "ctrl") || hasMod(k.keys, "secondary")) ?? usable[0] ?? null;
+      if (b) break;
+    }
+    const raw = b?.keys?.trim() ?? "";
     if (raw === this.hintRaw && mac === this.hintMac && this.cachedHint !== undefined) {
       this.hintKeysRef = all;
       return this.cachedHint;
     }
-    const mod = { cmd: mac ? "⌘" : "Ctrl+", secondary: mac ? "⌘" : "Ctrl+", super: mac ? "⌘" : "Win+", win: "Win+", ctrl: mac ? "⌃" : "Ctrl+", shift: mac ? "⇧" : "Shift+", alt: mac ? "⌥" : "Alt+", option: mac ? "⌥" : "Alt+" };
-    const parts = b && raw.endsWith("--") ? [...raw.slice(0, -2).split("-"), "-"] : (b ? raw.split("-") : null);
-    const key = parts && parts.map((p) => mod[p.toLowerCase()] ?? p.toUpperCase()).join("");
+    const names = mac ? { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", fn: "fn" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Super", fn: "Fn" };
+    const alias = { secondary: mac ? "cmd" : "ctrl", super: "cmd", win: "cmd", option: "alt" };
+    const pretty = { pageup: "PgUp", pagedown: "PgDn", escape: "Esc", enter: "Enter", return: "Enter", space: "Space" };
+    const key = raw
+      ? raw.split(/\s+/).map((stroke) => {
+          const parts = stroke.split("-");
+          let k = parts.pop();
+          if (k === "") { k = "-"; parts.pop(); }
+          const held = new Set(parts.map((m) => alias[m.toLowerCase()] ?? m.toLowerCase()));
+          if (/^[A-Z]$/.test(k)) held.add("shift");
+          const lower = k.toLowerCase();
+          const label = pretty[lower] ?? (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + lower.slice(1));
+          return [...Object.keys(names).filter((m) => held.has(m)).map((m) => names[m]), label].join(mac ? "" : "+");
+        }).join(" ")
+      : "";
     this.hintKeysRef = all;
     this.hintMac = mac;
     this.hintRaw = raw;

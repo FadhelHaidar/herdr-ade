@@ -113,6 +113,63 @@ test("Drawer lazy-initializes tabs, avoids render-phase child init, stops watche
   panelHidden = true;
   const hiddenTree = nodeOf(drawer.render(cx));
   assert.deepEqual(hiddenTree.children, [], "hidden drawer short-circuits render");
+
+  // Re-opening panel with a fresh Drawer ignores stale persisted herdr-ade.command,
+  // honors a fresh live command during lazy init, clears consumed commands outside render,
+  // clears pendingSearchFocus on tab switch, and forwards focus to Scm.
+  panelHidden = false;
+  store.clear();
+  sharedMap["herdr-ade.command"] = { name: "search", nonce: "stale-boot", at: Date.now() - 10_000 };
+  const freshDrawer = new Drawer();
+  freshDrawer.init({}, cx);
+  assert.equal(freshDrawer.activeTab, "scm", "stale persisted command is ignored on boot");
+  freshDrawer.render(cx);
+  assert.equal(freshDrawer.activeTab, "scm");
+
+  afterTimers.length = 0;
+  sharedMap["herdr-ade.command"] = { name: "search", nonce: "live-mount", at: Date.now() };
+  const lazyDrawer = new Drawer();
+  lazyDrawer.init({}, cx);
+  lazyDrawer.render(cx);
+  assert.equal(lazyDrawer.activeTab, "search", "fresh live command is NOT swallowed when Drawer mounts lazily");
+  lazyDrawer.select("files", cx);
+  assert.equal(lazyDrawer.pendingFocusTab, null, "switching tabs cancels pendingFocusTab");
+  await lazyDrawer.close(cx);
+
+  afterTimers.length = 0;
+  sharedMap["herdr-ade.command"] = { name: "scm", nonce: "live-scm", at: Date.now() };
+  freshDrawer.activeTab = "files";
+  let scmAutoFocused = 0;
+  freshDrawer.children.scm = { command: (name) => { if (name === "focus") scmAutoFocused++; }, render: () => ({}), close() {} };
+  freshDrawer.render(cx);
+  assert.equal(freshDrawer.activeTab, "scm");
+  const clearTimer = afterTimers.find((t) => t.ms === 0 && !t.cancelled);
+  assert.ok(clearTimer, "clears consumed command via timer.after(0)");
+  clearTimer.fn(cx);
+  assert.equal(sharedMap["herdr-ade.command"], null);
+  const scmFocusTimer = afterTimers.find((t) => t.ms === 30 && !t.cancelled);
+  assert.ok(scmFocusTimer, "schedules auto-focus for scm command");
+  scmFocusTimer.fn(cx);
+  assert.equal(scmAutoFocused, 1, "scm auto-focuses on herdr-ade.scm");
+
+  afterTimers.length = 0;
+  sharedMap["herdr-ade.command"] = { name: "files", nonce: "live-files", at: Date.now() };
+  let filesAutoFocused = 0;
+  freshDrawer.children.files = { command: (name) => { if (name === "focus") filesAutoFocused++; }, render: () => ({}), close() {} };
+  freshDrawer.render(cx);
+  assert.equal(freshDrawer.activeTab, "files");
+  const filesFocusTimer = afterTimers.find((t) => t.ms === 30 && !t.cancelled);
+  assert.ok(filesFocusTimer, "schedules auto-focus for files command");
+  filesFocusTimer.fn(cx);
+  assert.equal(filesAutoFocused, 1, "files auto-focuses on herdr-ade.files");
+
+  let scmFocused = 0;
+  freshDrawer.activeTab = "scm";
+  freshDrawer.children.scm = { command: (name) => { if (name === "focus") scmFocused++; }, render: () => ({}), close() {} };
+  freshDrawer.command("focus", cx);
+  assert.equal(scmFocused, 1, "Drawer forwards focus to Scm");
+
+  await freshDrawer.close(cx);
   await drawer.close(cx);
 });
 

@@ -147,9 +147,16 @@ function toggleButton(id, th, name, on, onClick, label) {
 }
 
 export class EditorPart {
-  static COMMANDS = ["save", "findInFile", "gotoLine", "toggleComment", "toggleWrap", "toggleAutoSave", "splitRight"];
+  static COMMANDS = ["focus", "save", "findInFile", "gotoLine", "toggleComment", "toggleWrap", "toggleAutoSave", "splitRight"];
 
   command(name, cx) {
+    if (name === "focus") {
+      if (!this.isShown()) return;
+      if (this.find) this.find.input.focus();
+      else if (this.state && (this.kind === "text" || this.mode !== "preview")) this.state.focus();
+      else this.rootFocus?.focus?.();
+      return;
+    }
     if (!this.front()) return;
     if (name === "save") return this.save(cx);
     if (name === "findInFile") this.openFind("find", cx);
@@ -168,16 +175,11 @@ export class EditorPart {
     openInSplit({ space: this.space, path: this.path, on: this.on, root: this.root, line: at?.line, column: at?.column });
   }
 
-  // Commands belong to the editor in front. A terminal pane's keys are not ours
-  // (its own scope takes them), and background tabs ignore commands for another tab.
+  // Commands belong strictly to the visible editor instance holding keyboard
+  // focus, so split copies never both fire and the right drawer never leaks in.
   front() {
-    const f = focused();
-    if (!f) return true;
-    if (this.space && f.space && f.space !== this.space) return false;
-    const mine = this.ownTab();
-    if (mine && f.tab && f.tab !== mine) return false;
-    const pane = f.pane ? panes().find((p) => p.pane === f.pane) : null;
-    return !pane || pane.mod === "herdr-ade";
+    if (this.closed || !this.isShown()) return false;
+    return Boolean(this.editorFocused || this.findFocused || this.rootFocus?.is_focused?.());
   }
 
   init(p, cx) {
@@ -185,6 +187,12 @@ export class EditorPart {
     this.paneId = p.pane ?? null;
     this.isSplit = p.split === true;
     this.closed = false;
+    this.rootFocus = cx.focus_handle?.() ?? null;
+    this.editorFocused = false;
+    this.findFocused = false;
+    this.initialFocusTask = null;
+    this.findFocusTask = null;
+    this.findRefocusTask = null;
     this.key = fileKey(this.path, this.on);
     this.recoveryKey = hash(this.key);
     this.id = `${this.recoveryKey}-${++editorSeq}`;
@@ -246,6 +254,18 @@ export class EditorPart {
     pruneImageCache().catch(() => {});
   }
 
+  // Focus after load/wake/mode-switch once GPUI mounts the newly drawn control.
+  scheduleInitialFocus(cx) {
+    if (this.closed || this.pendingJump || !this.isShown()) return;
+    this.initialFocusTask?.cancel?.();
+    this.initialFocusTask = cx.timer.after(30, () => {
+      this.initialFocusTask = null;
+      if (this.closed || !this.isShown() || this.find || this.findFocused || this.editorFocused || this.rootFocus?.is_focused?.()) return;
+      if (this.state && (this.kind === "text" || this.mode !== "preview")) this.state.focus();
+      else this.rootFocus?.focus?.();
+    });
+  }
+
   async load(cx) {
     try {
       if (isSvg(this.path)) {
@@ -260,6 +280,7 @@ export class EditorPart {
           const rec = await fs.readFile(this.recovery, "utf8").catch(() => null);
           if (rec !== null && rec !== text) this.banner = { kind: "recover", text: rec };
         }
+        this.scheduleInitialFocus(cx);
         return;
       }
       if (isImage(this.path)) {
@@ -274,6 +295,7 @@ export class EditorPart {
         if (prevRel && prevRel !== rel) fs.unlink(`${home}/${prevRel}`).catch(() => {});
         pruneImageCache().catch(() => {});
         this.kind = "image";
+        this.scheduleInitialFocus(cx);
         return;
       }
       const text = await readText(this.path, this.on);
@@ -291,6 +313,7 @@ export class EditorPart {
         const rec = await fs.readFile(this.recovery, "utf8").catch(() => null);
         if (rec !== null && rec !== text) this.banner = { kind: "recover", text: rec };
       }
+      this.scheduleInitialFocus(cx);
     } catch (e) {
       this.kind = "error"; this.error = String(e?.message ?? e);
     } finally { cx.notify(); }
@@ -499,6 +522,8 @@ export class EditorPart {
       syntax: { keyword: th.ansi5, string: th.ansi2, comment: th.dim, function: th.ansi4, type: th.ansi3, number: th.ansi1, constant: th.ansi6 },
     });
     this.state.on("change", (_e, cx) => this.changed(cx));
+    this.state.on("focus", () => { this.editorFocused = true; });
+    this.state.on("blur", () => { this.editorFocused = false; });
   }
 
   changed(cx) {
@@ -611,6 +636,11 @@ export class EditorPart {
     this.hibernatedCursor = this.state?.selected_range?.() ?? null;
     this.state?.release?.();
     this.state = null;
+    this.editorFocused = false;
+    this.findFocused = false;
+    this.initialFocusTask?.cancel?.(); this.initialFocusTask = null;
+    this.findFocusTask?.cancel?.(); this.findFocusTask = null;
+    this.findRefocusTask?.cancel?.(); this.findRefocusTask = null;
     for (const k of Object.keys(this.inputs ?? {})) {
       this.inputs[k]?.release?.();
       delete this.inputs[k];
@@ -712,26 +742,45 @@ export class EditorPart {
     return this.ownTab() ?? focused()?.tab ?? null;
   }
 
-  // Find in the file and go to a line share one bar: the query goes in, and
-  // Enter moves the caret to the next match (the caret's own reveal is what
-  // scrolls it into view, so the keyboard hands itself to the editor).
+  // Find in the file and go to a line share one bar: Enter/Shift+Enter briefly
+  // reveal the match in the editor, then return focus to the Find input so
+  // repeated steps keep navigating instead of typing a newline over the match.
   inputFor(mode) {
     if (this.inputs[mode]) return this.inputs[mode];
     const input = InputState.new({ placeholder: mode === "line" ? t("goToLine") : t("findInFile") });
     input.on("change", (_e, cx) => { if (this.find) { this.find.at = -1; cx.notify(); } });
     input.on("submit", (_e, cx) => this.step(1, cx));
+    input.on("focus", () => { if (this.find?.input === input) this.findFocused = true; });
+    input.on("blur", () => { if (this.find?.input === input) this.findFocused = false; });
     this.inputs[mode] = input;
     return input;
   }
 
   openFind(mode, cx) {
     if (!this.state) return;
+    this.initialFocusTask?.cancel?.();
+    this.initialFocusTask = null;
+    this.findFocusTask?.cancel?.();
+    this.findFocusTask = null;
+    this.findRefocusTask?.cancel?.();
+    this.findRefocusTask = null;
     this.find = { mode, at: -1, input: this.inputFor(mode) };
+    this.findFocused = true;
     cx.notify();
-    cx.timer.after(30, (cx) => { this.find?.input.focus(); cx.notify(); });
+    this.findFocusTask = cx.timer.after(30, (cx) => {
+      this.findFocusTask = null;
+      if (this.closed || !this.isShown() || !this.find) return;
+      this.find.input.focus();
+      cx.notify();
+    });
   }
 
   closeFind(cx) {
+    this.findFocusTask?.cancel?.();
+    this.findFocusTask = null;
+    this.findRefocusTask?.cancel?.();
+    this.findRefocusTask = null;
+    this.findFocused = false;
     this.find = null;
     for (const k of Object.keys(this.inputs ?? {})) {
       this.inputs[k]?.release?.();
@@ -759,7 +808,16 @@ export class EditorPart {
     if (!found.length) { cx.notify(); return; }
     f.at = ((f.at + dir) % found.length + found.length) % found.length;
     this.state.set_selected_range({ start: found[f.at].start, end: found[f.at].end });
+    // Briefly focus the editor to reveal the match, then return focus to the
+    // Find input so repeated Enter / Shift+Enter keep stepping instead of typing.
     this.state.focus();
+    this.findRefocusTask?.cancel?.();
+    this.findRefocusTask = cx.timer.after(0, (nextCx) => {
+      this.findRefocusTask = null;
+      if (this.closed || this.find !== f) return;
+      f.input.focus();
+      nextCx.notify();
+    });
     cx.notify();
   }
 
@@ -769,18 +827,11 @@ export class EditorPart {
     const offset = lineColumnOffset(this.state.value(), Number(m[1]), m[2] ? Number(m[2]) : 1);
     if (offset === null) return;
     this.state.set_selected_range({ start: offset, end: offset });
-    this.state.focus();
-    this.find = null;
-    cx.notify();
+    this.closeFind(cx);
   }
 
   toggleComment(cx) {
     if (!this.state || this.readonly) return;
-    // Two copies of one file side by side: only the one with the keyboard acts,
-    // as in VS Code. A lone pane has no second copy to compare with, so the
-    // common case does not depend on the focused flag being right.
-    const mine = this.paneId ? panes().find((p) => p.pane === this.paneId) : null;
-    if (mine && !mine.focused && panes().some((p) => p.tab === mine.tab && p.mod === "herdr-ade" && p.pane !== this.paneId)) return;
     const text = this.state.value(), sel = this.state.selected_range() ?? { start: 0, end: 0 };
     const out = toggleComments(text, sel.start ?? 0, sel.end ?? sel.start ?? 0, commentLang(this.path));
     if (!out) return;
@@ -873,6 +924,14 @@ export class EditorPart {
     this.recoveryTask?.cancel();
     this.wakeTask?.cancel?.();
     this.wakeTask = null;
+    this.initialFocusTask?.cancel?.();
+    this.initialFocusTask = null;
+    this.findFocusTask?.cancel?.();
+    this.findFocusTask = null;
+    this.findRefocusTask?.cancel?.();
+    this.findRefocusTask = null;
+    this.editorFocused = false;
+    this.findFocused = false;
     this.cancelMdScrollTimers();
     this.mdMounted = false;
     this.restoringMdScroll = false;
@@ -885,6 +944,8 @@ export class EditorPart {
     if (this.image?.rel) await fs.unlink(`${normalizedAppHome()}/${this.image.rel}`).catch(() => {});
     this.state?.release?.();
     this.state = null;
+    this.rootFocus?.release?.();
+    this.rootFocus = null;
     this.saved = null;
     this.recoveredHash = null;
     this.lastSplitText = null;
@@ -925,11 +986,12 @@ export class EditorPart {
   }
 
   findRow(th) {
-    const f = this.find, found = this.matches(), count = found.length ? `${f.at >= 0 ? f.at + 1 : 1}/${found.length}` : "0/0";
+    const f = this.find, found = this.matches(), count = found.length ? `${f.at >= 0 ? f.at + 1 : 0}/${found.length}` : "0/0";
     return h_flex().id("find-bar").h(36).flex_none().px(space.md).gap(space.md).items_center().bg(th.raised).border_b(1).border_color(th.border)
       .on_key_down((e, cx) => {
-        if (e.key === "escape") { cx.stop_propagation(); this.closeFind(cx); }
-        else if (e.key === "enter" && e.modifiers?.shift) { cx.stop_propagation(); this.step(-1, cx); }
+        const m = e.modifiers ?? {};
+        if (e.key === "escape" && !m.control && !m.platform && !m.alt && !m.shift) { cx.stop_propagation(); this.closeFind(cx); }
+        else if ((e.key === "enter" || e.key === "return") && m.shift && !m.control && !m.platform && !m.alt) { cx.stop_propagation(); this.step(-1, cx); }
       })
       .child(icon(f.mode === "line" ? "arrow-up" : "search", iconSize.inline).text_color(th.dim))
       .child(div().w(240).flex_none().child(Input.new(f.input).h(24).text_size(type.body).text_color(th.foreground)))
@@ -1137,6 +1199,11 @@ export class EditorPart {
       }
       this.hiddenSince ??= Date.now();
       this.wasShown = false;
+      this.editorFocused = false;
+      this.findFocused = false;
+      this.initialFocusTask?.cancel?.(); this.initialFocusTask = null;
+      this.findFocusTask?.cancel?.(); this.findFocusTask = null;
+      this.findRefocusTask?.cancel?.(); this.findRefocusTask = null;
       return div();
     }
     this.hiddenSince = null;
@@ -1155,6 +1222,7 @@ export class EditorPart {
     const seg = (mode, label) => div().id(`m-${mode}`).h(24).px(space.lg).flex().items_center().rounded(radius.tiny).cursor_pointer().text_size(type.meta)
       .bg(this.mode === mode ? th.background : th.raised).text_color(this.mode === mode ? th.foreground : th.dim)
       .on_click((_e, cx) => {
+        const wasPreview = this.mode === "preview";
         if (this.kind === "markdown" && this.mode !== "edit") this.captureMdScroll();
         if (mode !== this.mode) this.mdMounted = false;
         this.mode = mode;
@@ -1162,6 +1230,12 @@ export class EditorPart {
         if (mode === "edit") {
           this.lastSplitText = null;
           this.lastSplitSegments = null;
+        }
+        if (mode === "preview") {
+          this.editorFocused = false;
+          if (!this.find) this.rootFocus?.focus?.();
+        } else if (wasPreview && this.state && !this.find) {
+          this.scheduleInitialFocus(cx);
         }
         if (this.kind === "svg" && mode !== "edit" && this.state) {
           cx.spawn(async (cx) => { try { await this.writeSvgCache(this.state.value()); cx.notify(); } catch {} });
@@ -1177,6 +1251,19 @@ export class EditorPart {
       .bg(th.raised).text_color(th.muted).hover((s) => s.bg(th.hover).text_color(th.foreground)).tooltip(tip)
       .on_click(onClick).child(label);
     return v_flex().id(`editor-${this.id}`).size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(type.body)
+      .when(Boolean(this.rootFocus), (el) => el.track_focus(this.rootFocus))
+      .on_mouse_down("left", () => {
+        if (!this.find && (this.kind === "image" || (this.kind !== "text" && this.mode === "preview"))) {
+          this.rootFocus?.focus?.();
+        }
+      })
+      .on_key_down((e, cx) => {
+        const m = e.modifiers ?? {};
+        if (this.find && e.key === "escape" && !m.control && !m.platform && !m.alt && !m.shift) {
+          cx.stop_propagation();
+          this.closeFind(cx);
+        }
+      })
       .child(h_flex().h(36).flex_none().px(space.xl).gap(space.lg).items_center().border_b(1).border_color(th.border)
         .child(image(fileIcon(this.path, false, false, settings().dark)).size(16).flex_none())
         .child(div().flex_1().min_w(0).truncate().text_size(type.body).text_color(th.muted).child(rel))

@@ -419,3 +419,67 @@ test("Host ignores stale focused().tab/pane on editor tabs and enriches editor m
   assert.deepEqual(runCalls, [["tab.select", { id: "t3" }]]);
   host.close();
 });
+
+test("Host suppresses metadata-less reopened tab until adopted and falls back to space:null when closed", async () => {
+  const sharedState = {
+    "herdr-ade.editors": {
+      "t-ed": { space: "s1", path: "/repo/a.js", root: "/repo", on: "wsl" },
+    },
+  };
+  const runCalls = [];
+  let currentSpaces = [
+    { id: "s1", machine: "wsl", active: true, folder: "/repo", tabs: [{ id: "t-ed", active: true }] },
+    { id: "s2", machine: null, active: false, folder: "/local", tabs: [{ id: "t-local", active: true }] },
+  ];
+  let currentFocus = { space: "s1", tab: "t-ed", pane: null };
+
+  const { PARTS } = await harness.loadPanel("../mods/herdr-ade/main.js?reopen=1", {
+    shared: (k) => sharedState[k],
+    setShared: (k, v) => { sharedState[k] = v; },
+    spaces: () => currentSpaces,
+    panes: () => [{ pane: "p-local", tab: "t-local" }],
+    focused: () => currentFocus,
+    run: (cmd, args) => { runCalls.push([cmd, args]); return null; },
+  });
+
+  const cx = context();
+  const host = new PARTS.host();
+  host.init({}, cx);
+  host.render(cx);
+
+  // Close s1 (including t-ed) and move to local space s2.
+  currentSpaces = [{ id: "s2", machine: null, active: true, folder: "/local", tabs: [{ id: "t-local", active: true }] }];
+  delete sharedState["herdr-ade.editors"]["t-ed"];
+  currentFocus = { space: "s2", tab: "t-local", pane: "p-local" };
+  host.render(cx);
+  assert.equal(host.nav.entries.length, 2);
+
+  // Add a second wsl space s3 so spaceFor(null, "wsl") can find it when s1 is gone.
+  currentSpaces = [
+    { id: "s2", machine: null, active: true, folder: "/local", tabs: [{ id: "t-local", active: true }] },
+    { id: "s3", machine: "wsl", active: false, folder: "/repo2", tabs: [{ id: "t-wsl3", active: true }] },
+  ];
+  host.command("navBack", cx);
+  assert.ok(runCalls.some(([cmd, args]) => cmd === "tab.new" && args.space === "s3" && args.props?.path === "/repo/a.js"));
+
+  // Simulate new tab appearing BEFORE adoptEditorTab populates herdr-ade.editors.
+  currentSpaces[1].tabs[0].active = false;
+  currentSpaces[1].tabs.push({ id: "t-ed-new", active: true });
+  currentSpaces[1].active = true;
+  currentSpaces[0].active = false;
+  host.render(cx);
+  assert.equal(host.nav.entries.length, 2, "metadata-less reopened tab does not wipe forward stack");
+  assert.equal(host.nav.index, 0);
+
+  // Now adoptEditorTab lands: entry updates tab/space/pane in place and a subsequent
+  // render must NOT push a duplicate or wipe the forward stack.
+  sharedState["herdr-ade.editors"]["t-ed-new"] = { space: "s3", path: "/repo/a.js", root: "/repo", on: "wsl" };
+  host.render(cx);
+  host.render(cx);
+  assert.equal(host.nav.entries.length, 2);
+  assert.equal(host.nav.index, 0);
+  assert.equal(host.nav.entries[0].tab, "t-ed-new");
+  assert.equal(host.nav.entries[0].space, "s3");
+  assert.equal(host.nav.entries[0].pane, null);
+  host.close();
+});

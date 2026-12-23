@@ -3,7 +3,7 @@
 // opens one in its own tab.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { props, theme, settings, exec, closeOverlay, checking } from "herdr";
+import { props, theme, settings, exec, closeOverlay, checking, shared, setShared } from "herdr";
 import { t } from "../lib/i18n.js";
 import { READ, repoOf } from "../lib/git.js";
 import { fileIcon } from "../lib/fileIcons.js";
@@ -166,6 +166,8 @@ export class Finder {
 
   close() {
     this.closed = true;
+    const ov = props()?.overlay;
+    if (ov && shared("herdr-ade.finderOpen") === ov) setShared("herdr-ade.finderOpen", null);
     this.focusTask?.cancel();
     this.previewTask?.cancel();
     this.previewTask = null;
@@ -271,8 +273,13 @@ export class Finder {
   }
 
   key(e, cx) {
+    const m = e.modifiers ?? {};
+    if (e.key === "escape" && !m.control && !m.platform && !m.alt && !m.shift) {
+      cx.stop_propagation();
+      return closeOverlay(props().overlay);
+    }
+    if (m.control || m.platform || m.alt || m.shift) return;
     const n = this.shown().length;
-    if (e.key === "escape") return closeOverlay(props().overlay);
     if ((e.key === "down" || e.key === "up") && n) {
       this.at = (this.at + (e.key === "down" ? 1 : n - 1)) % n;
       this.scroll?.scroll_to_item?.(this.at);

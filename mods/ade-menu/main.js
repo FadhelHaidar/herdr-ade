@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared, checking } from "herdr";
+import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared, checking, window } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -95,12 +95,53 @@ function menuIcon(it) {
   return `mods/herdr-ade/icons/${name}.svg`;
 }
 
+function formatKeys(raw, mac) {
+  const names = mac ? { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", fn: "fn" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Super", fn: "Fn" };
+  const alias = { secondary: mac ? "cmd" : "ctrl", super: "cmd", win: "cmd", option: "alt" };
+  const pretty = { pageup: "PgUp", pagedown: "PgDn", escape: "Esc", enter: "Enter", return: "Enter", space: "Space" };
+  return raw.trim().split(/\s+/).map((stroke) => {
+    const parts = stroke.split("-");
+    let key = parts.pop();
+    if (key === "") { key = "-"; parts.pop(); }
+    const held = new Set(parts.map((m) => alias[m.toLowerCase()] ?? m.toLowerCase()));
+    if (/^[A-Z]$/.test(key)) held.add("shift");
+    const lower = key.toLowerCase();
+    const label = pretty[lower] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + lower.slice(1));
+    return [...Object.keys(names).filter((m) => held.has(m)).map((m) => names[m]), label].join(mac ? "" : "+");
+  }).join(" ");
+}
+
+function hasMod(raw, mod) {
+  return raw.trim().split(/\s+/).some((stroke) => {
+    const parts = stroke.split("-");
+    parts.pop();
+    return parts.some((p) => p.toLowerCase() === mod);
+  });
+}
+
 // The key bound to a command, for the hint on the right.
 function shortcut(name, args, allKeys) {
+  if (!Array.isArray(allKeys)) return "";
+  const mac = window()?.platform === "macos";
+  const base = name.startsWith("ade-tabs.close-tab:")
+    ? "ade-tabs.close-tab"
+    : name.startsWith("ade-tabs.close-pane:")
+      ? "ade-tabs.close-pane"
+      : name;
   // `pane.split:right` binds pane.split with { direction: "right" }.
   const value = args && Object.values(args)[0];
-  const k = allKeys.find((b) => (b.section === "global" || b.section === "layout:herdr-ade") && (b.action === name || b.action === `${name}:${value}`));
-  return k ? k.keys : "";
+  const actions = base === "tab.new"
+    ? ["herdr-ade.newTerminal", "tab.new"]
+    : [base, ...(value !== undefined ? [`${base}:${value}`] : [])];
+  for (const section of ["layout:herdr-ade", "global"]) {
+    for (const action of actions) {
+      const candidates = allKeys.filter((b) => b.section === section && b.action === action && b.keys?.trim());
+      const usable = mac ? candidates : candidates.filter((b) => !hasMod(b.keys, "cmd"));
+      const preferred = usable.find((b) => hasMod(b.keys, mac ? "cmd" : "ctrl") || hasMod(b.keys, "secondary")) ?? usable[0];
+      if (preferred) return formatKeys(preferred.keys, mac);
+    }
+  }
+  return "";
 }
 
 export default class Menu extends View {
@@ -163,11 +204,14 @@ export default class Menu extends View {
       .bg(t.popover)
       .text_size(12)
       .on_key_down((e, cx) => {
+        const m = e.modifiers ?? {};
+        if (m.control || m.platform || m.alt || m.shift || !list.length) return;
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
-        else if (e.key === "enter") this.choose(this.at, cx);
+        else if (e.key === "enter" || e.key === "return") this.choose(this.at, cx);
         else if (e.key === "escape") closeOverlay(props()?.overlay);
         else return;
+        cx.stop_propagation();
         cx.notify();
       })
       .children(

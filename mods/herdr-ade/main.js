@@ -3,7 +3,7 @@
 // Editor, Diff, Review, Finder, FileMenu, DrawerTabs, and the 0px Host) live
 // here and the layout picks a part with `props.part`.
 import { View, div } from "gpui-kit";
-import { props, nextCommand, run, setShared, shared, checking, openOverlay, window, spaces, panes, focused } from "herdr";
+import { props, nextCommand, run, setShared, shared, checking, openOverlay, closeOverlay, window, spaces, panes, focused } from "herdr";
 import { resolveLocale } from "./lib/i18n.js";
 import { here } from "./lib/git.js";
 import { openDiffTab, openFile, pruneEditors, editorTabs, diffTabs, fileKey } from "./lib/editor.js";
@@ -21,13 +21,22 @@ import { Brand } from "./parts/brand.js";
 // Diff, Search), locale detection, and tab pruning keep working even
 // when the right panel is hidden.
 class Host {
-  static COMMANDS = ["newTerminal", "focusSidebar", "find", "diff", "search", "navBack", "navForward"];
+  static COMMANDS = ["newTerminal", "focusSidebar", "find", "diff", "files", "search", "scm", "navBack", "navForward"];
 
   init(_p, cx) {
     this.nav = new NavHistory();
     this.suppressFromKey = null;
     this.suppressTarget = null;
     this.suppressUntil = 0;
+    this.suppressReopening = false;
+    this.suppressKnownTabs = null;
+    this.finderOverlayId = null;
+    if (!checking()) {
+      // Clear persisted one-shot handoff keys so restarts/layout switches never
+      // replay a stale search/scm command or think a closed Finder is still open.
+      if (shared("herdr-ade.command") != null) setShared("herdr-ade.command", null);
+      if (shared("herdr-ade.finderOpen") != null) setShared("herdr-ade.finderOpen", null);
+    }
     if (cx.spawn && !checking()) {
       cx.spawn(async () => { await resolveLocale(); });
       cx.spawn(async () => { await pruneImageCache(); });
@@ -109,22 +118,32 @@ class Host {
       const entryKey = navEntryKey(entry);
       const sameTarget = entryKey === navEntryKey(this.suppressTarget)
         || Boolean(this.suppressTarget.tab && entry.tab === this.suppressTarget.tab && !this.suppressTarget.pane)
-        || Boolean(this.suppressTarget.path && entry.path === this.suppressTarget.path);
+        || Boolean(this.suppressTarget.path && entry.path === this.suppressTarget.path && (entry.on ?? null) === (this.suppressTarget.on ?? null));
       if (sameTarget) {
-        if (this.suppressTarget.path && entry.tab) this.suppressTarget.tab = entry.tab;
+        if (this.suppressTarget.path && entry.tab) {
+          this.suppressTarget.tab = entry.tab;
+          this.suppressTarget.space = entry.space ?? this.suppressTarget.space;
+          this.suppressTarget.pane = entry.pane ?? null;
+        }
         if (entry.path && !this.suppressTarget.path) this.suppressTarget.path = entry.path;
         this.suppressTarget = null;
         this.suppressFromKey = null;
         this.suppressUntil = 0;
+        this.suppressReopening = false;
+        this.suppressKnownTabs = null;
         return;
       }
       // Still on the previous tab waiting for `tab.select` to land: ignore.
       if (entryKey === this.suppressFromKey) return;
+      // Waiting for a newly reopened editor tab to receive its metadata.
+      if (this.suppressReopening && entry.tab && !entry.path && !this.suppressKnownTabs?.has(entry.tab)) return;
       // Landed on a brand new user-selected location: stop suppressing and record it.
     }
     this.suppressTarget = null;
     this.suppressFromKey = null;
     this.suppressUntil = 0;
+    this.suppressReopening = false;
+    this.suppressKnownTabs = null;
     this.nav.push(entry);
   }
 
@@ -146,6 +165,8 @@ class Host {
     this.suppressFromKey = fromKey;
     this.suppressTarget = target;
     this.suppressUntil = Date.now() + 600;
+    this.suppressReopening = false;
+    this.suppressKnownTabs = null;
     const activeSpace = allSpaces.find((s) => s.active)?.id ?? null;
     if (target.space && liveSpaces.has(target.space) && target.space !== activeSpace) {
       run("space.select", { id: target.space });
@@ -160,8 +181,10 @@ class Host {
       return true;
     }
     if (target.path) {
+      this.suppressReopening = true;
+      this.suppressKnownTabs = liveTabs;
       openFile(cx, {
-        space: target.space && liveSpaces.has(target.space) ? target.space : activeSpace,
+        space: target.space && liveSpaces.has(target.space) ? target.space : null,
         path: target.path,
         on: target.on,
         root: target.root,
@@ -180,16 +203,28 @@ class Host {
     } else if (name === "focusSidebar") {
       run("layout.show", { id: "sidebar" });
     } else if (name === "find") {
+      if (this.finderOverlayId && shared("herdr-ade.finderOpen") === this.finderOverlayId) {
+        const openId = this.finderOverlayId;
+        this.finderOverlayId = null;
+        setShared("herdr-ade.finderOpen", null);
+        closeOverlay(openId);
+        return;
+      }
       const { space, cwd, on } = here();
-      if (cwd) openOverlay({ mod: "herdr-ade", kind: "dialog", width: 920, height: 0.65, props: { part: "finder", space: space?.id, cwd, on } });
+      if (cwd) {
+        const id = openOverlay({ mod: "herdr-ade", kind: "dialog", width: 920, height: 0.65, props: { part: "finder", space: space?.id, cwd, on } });
+        this.finderOverlayId = id;
+        setShared("herdr-ade.finderOpen", id);
+      }
     } else if (name === "diff") {
       const { space, cwd, on } = here();
       if (!openDiffTab({ space: space?.id, root: cwd, on })) {
         openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", tab: "changes" } });
       }
-    } else if (name === "search") {
+    } else if (name === "files" || name === "search" || name === "scm") {
       run("layout.show", { id: "panel" });
-      setShared("herdr-ade.command", { name: "search", nonce: `${Date.now()}:${++commandSeq}` });
+      const now = Date.now();
+      setShared("herdr-ade.command", { name, nonce: `${now}:${++commandSeq}`, at: now });
     } else if (name === "navBack") {
       this.navigate(-1, cx);
     } else if (name === "navForward") {

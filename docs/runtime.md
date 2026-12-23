@@ -27,11 +27,12 @@ An overlay mod copy also gets `View.close()` when the host closes its overlay
 
 A part that is not drawn never receives a request to act.
 Thus the layout keeps a 0 px `ade-host` block (`part: "host"`) mounted at all times.
-It makes the global `herdr-ade.*` commands (`newTerminal`, `focusSidebar`, `find`, `diff`, `search`, `navBack`, `navForward`) operate while the right panel is hidden.
+It makes the global `herdr-ade.*` commands (`newTerminal`, `focusSidebar`, `find`, `diff`, `files`, `search`, `scm`, `navBack`, `navForward`) operate while the right panel is hidden.
 
 Panel-owned commands run through that host too: `Host.command` handles them in the same switch.
-For `search` it must show the `panel` block,
-*then* hand `{ name, nonce }` to the part on `shared("herdr-ade.command")`.
+For `files`, `search`, and `scm` it must show the `panel` block,
+*then* hand `{ name, nonce, at }` to the part on `shared("herdr-ade.command")`.
+`Host.init()` clears any persisted `herdr-ade.command` and `herdr-ade.finderOpen` on startup, and `Drawer.takeCommand()` clears consumed commands outside `render()` so reloads never replay a stale command.
 A panel entry point that assumes it is already visible causes the fault "command does nothing on first use".
 
 ## QuickJS `buffer`, `crypto`, and Missing APIs

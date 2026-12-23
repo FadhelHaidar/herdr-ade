@@ -2,8 +2,13 @@
   "layout:herdr-ade": {
     "cmd-t": "herdr-ade.newTerminal",
     "ctrl-shift-t": "herdr-ade.newTerminal",
-    "shift-delete": "herdr-ade.deleteSelected",
     "cmd-b": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "sidebar"
+      }
+    },
+    "ctrl-alt-b": {
       "command": "layout.toggle",
       "args": {
         "id": "sidebar"
@@ -21,18 +26,10 @@
         "id": "panel"
       }
     },
-    "ctrl-shift-g": {
-      "command": "layout.toggle",
-      "args": {
-        "id": "panel"
-      }
-    },
-    "cmd-shift-g": {
-      "command": "layout.toggle",
-      "args": {
-        "id": "panel"
-      }
-    },
+    "ctrl-shift-e": "herdr-ade.files",
+    "cmd-shift-e": "herdr-ade.files",
+    "ctrl-shift-g": "herdr-ade.scm",
+    "cmd-shift-g": "herdr-ade.scm",
     "cmd-alt-]": "ade-tabs.next-space",
     "cmd-alt-[": "ade-tabs.prev-space",
     "ctrl-alt-]": "ade-tabs.next-space",
@@ -63,8 +60,8 @@
     },
     "cmd-]": "ade-tabs.next-agent",
     "cmd-[": "ade-tabs.prev-agent",
-    "ctrl-]": "ade-tabs.next-agent",
-    "ctrl-[": "ade-tabs.prev-agent",
+    "ctrl-alt-down": "ade-tabs.next-agent",
+    "ctrl-alt-up": "ade-tabs.prev-agent",
     "cmd-w": "ade-tabs.close-tab",
     "cmd-shift-w": "ade-tabs.close-pane",
     "cmd-n": "mod.open:ade-new-worktree",
@@ -79,8 +76,8 @@
     "shift-enter": "send:\n",
     "alt-left": "send:\u001bb",
     "alt-right": "send:\u001bf",
-    "alt-[": "herdr-ade.navBack",
-    "alt-]": "herdr-ade.navForward"
+    "alt-[": "tab.prev",
+    "alt-]": "tab.next"
   },
   "mod:herdr-ade": {
     "cmd-s": "herdr-ade.save",

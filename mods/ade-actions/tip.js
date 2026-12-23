@@ -5,20 +5,38 @@ import { div } from "gpui-kit";
 import { v_flex, HoverCard } from "gpui-base";
 import { keys, window } from "herdr";
 
+function hasMod(raw, mod) {
+  return raw.trim().split(/\s+/).some(stroke => {
+    const parts = stroke.split("-");
+    parts.pop();
+    return parts.some(p => p.toLowerCase() === mod);
+  });
+}
+
 // An action's key as the new menu writes it: ⇧⌘O. Read from the bindings, so a rebound key says so.
 function keyOf(action) {
-  const k = keys().find(b => b.action === action);
-  if (!k?.keys.trim()) return "";
+  const all = keys();
+  if (!Array.isArray(all)) return "";
   const mac = window()?.platform === "macos";
+  let k = null;
+  for (const section of ["layout:herdr-ade", "global"]) {
+    const candidates = all.filter(b => b.section === section && b.action === action && b.keys?.trim());
+    const usable = mac ? candidates : candidates.filter(b => !hasMod(b.keys, "cmd"));
+    k = usable.find(b => hasMod(b.keys, mac ? "cmd" : "ctrl") || hasMod(b.keys, "secondary")) ?? usable[0] ?? null;
+    if (k) break;
+  }
+  if (!k?.keys?.trim()) return "";
   const names = mac ? { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", fn: "fn" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Super", fn: "Fn" };
-  const alias = { secondary: mac ? "cmd" : "ctrl", super: "cmd", win: "cmd" };
+  const alias = { secondary: mac ? "cmd" : "ctrl", super: "cmd", win: "cmd", option: "alt" };
+  const pretty = { pageup: "PgUp", pagedown: "PgDn", escape: "Esc", enter: "Enter", return: "Enter", space: "Space" };
   return k.keys.trim().split(/\s+/).map(stroke => {
     const parts = stroke.split("-");
     let key = parts.pop();
     if (key === "") { key = "-"; parts.pop(); }
     const held = new Set(parts.map(m => alias[m.toLowerCase()] ?? m.toLowerCase()));
     if (/^[A-Z]$/.test(key)) held.add("shift");
-    const label = key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1).toLowerCase();
+    const lower = key.toLowerCase();
+    const label = pretty[lower] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + lower.slice(1));
     return [...Object.keys(names).filter(m => held.has(m)).map(m => names[m]), label].join(mac ? "" : "+");
   }).join(" ");
 }

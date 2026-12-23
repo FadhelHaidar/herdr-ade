@@ -26,11 +26,13 @@
       "words": "changes review commit"
     },
     {
+      "title": "Herdr ADE: Files",
+      "command": "herdr-ade.files",
+      "words": "explorer tree files"
+    },
+    {
       "title": "Herdr ADE: Source Control",
-      "command": "layout.show",
-      "args": {
-        "id": "panel"
-      },
+      "command": "herdr-ade.scm",
       "words": "git index stage commit"
     },
     {

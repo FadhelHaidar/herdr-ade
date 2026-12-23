@@ -129,7 +129,7 @@ export class Files {
     this.entryRev = 0; this.entrySigs = new Map(); this.markSig = "0:0:0"; this.dirtySig = "0:0:0"; this.ignoredSig = "0:0:0"; this.untrackedSig = "0:0:0"; this.shown = null; this.untrackedDirs = new Set(); this.listingCache = new Map();
     this.watchHandle = null; this.watchDebounce = null; this.watchPaths = new Set(); this.watched = null; this.watchFailed = null; this.needsRefreshOnShow = false;
     this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingScan = null;
-    this.selected = new Set(); this.anchor = null; this.order = []; this.press = null; this.drop = null;
+    this.selected = new Set(); this.anchor = null; this.cursor = null; this.order = []; this.press = null; this.drop = null;
     this.h = cx.focus_handle();
     this.treeScroll = ScrollHandle.new();
     if (this.isVisible()) this.refresh(cx);
@@ -365,7 +365,7 @@ export class Files {
       this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set(); this.error = null;
       this.capped = new Set(); this.limited = false;
       this.entryRev = 0; this.entrySigs = new Map(); this.markSig = "0:0:0"; this.dirtySig = "0:0:0"; this.ignoredSig = "0:0:0"; this.untrackedSig = "0:0:0"; this.shown = null; this.untrackedDirs = new Set();
-      this.selected = new Set(); this.anchor = null; this.order = []; this.press = null; this.drop = null;
+      this.selected = new Set(); this.anchor = null; this.cursor = null; this.order = []; this.press = null; this.drop = null;
       this.loading = false;
       scope = allScope();
     } else {
@@ -517,15 +517,17 @@ export class Files {
       const from = this.order.indexOf(this.anchor), to = this.order.indexOf(abs);
       if (from >= 0 && to >= 0) {
         this.selected = new Set(this.order.slice(Math.min(from, to), Math.max(from, to) + 1));
+        this.cursor = abs;
         return;
       }
     }
     if (toggle) {
       if (this.selected.has(abs)) this.selected.delete(abs); else this.selected.add(abs);
       this.anchor = abs;
+      this.cursor = abs;
       return;
     }
-    this.selected = new Set([abs]); this.anchor = abs;
+    this.selected = new Set([abs]); this.anchor = abs; this.cursor = abs;
   }
 
   // A dragged set cannot land inside itself or inside one of its own folders.
@@ -586,6 +588,8 @@ export class Files {
       try {
         const { done, skipped } = await movePaths(paths, folder, this.on);
         this.selected = new Set();
+        this.anchor = null;
+        this.cursor = null;
         this.invalidateAndRefresh(cx);
         notify({ title: t("movedMany", { done, skipped }), timeout: 3000 });
       } catch (e) { notify({ title: String(e?.message ?? e), level: "error" }); }
@@ -604,6 +608,7 @@ export class Files {
       if (!(this.entries.get(folder) ?? []).some((e) => e.name === name)) this.selected.delete(abs);
     }
     if (this.anchor && !this.selected.has(this.anchor)) this.anchor = null;
+    if (this.cursor && !this.selected.has(this.cursor)) this.cursor = null;
   }
 
   toggle(path, cx) {
@@ -658,8 +663,9 @@ export class Files {
   // keyboard) deletes the selection instead of reaching the terminal, and the
   // arrows move inside the tree.
   key(e, cx) {
+    const m = e.modifiers ?? {};
     if (e.key === "delete" || e.key === "backspace") {
-      if (!this.selected.size) return;
+      if (m.platform || m.control || m.alt || this.loading || !this.root || !this.selected.size) return;
       cx.stop_propagation();
       this.openDeleteDialog();
       return;
@@ -672,18 +678,31 @@ export class Files {
 
   // The rows the last frame drew, so an open folder's children are simply the
   // next rows (row index in `order` is the tree's direct child index). Up and
-  // Down wrap. Left closes or steps out to the parent; Right opens or steps
-  // into the first child. Only the highlight and the scroll move: a row opens
-  // on Enter, not by being passed over.
+  // Down wrap (Shift+Up/Down extend the range without wrapping). Left closes or
+  // steps out to the parent; Right opens or steps into the first child. Only
+  // the highlight and the scroll move: a row opens on Enter, not by passing over.
   nav(e, cx) {
     const m = e.modifiers ?? {};
     if (m.platform || m.control || m.alt) return false;
     const order = this.order, n = order.length;
     if (!n) return false;
-    const at = order.indexOf(this.anchor ?? [...this.selected][0]);
-    const go = (index) => { this.select(order[index]); this.treeScroll?.scroll_to_item?.(index); cx.notify(); return true; };
-    if (e.key === "down") return go(at < 0 ? 0 : (at + 1) % n);
-    if (e.key === "up") return go(at < 0 ? n - 1 : (at + n - 1) % n);
+    const at = [this.cursor, this.anchor, ...this.selected].map((p) => (p ? order.indexOf(p) : -1)).find((i) => i >= 0) ?? -1;
+    const go = (index, range = false) => {
+      if (range && this.anchor) this.select(order[index], { range: true });
+      else this.select(order[index]);
+      this.treeScroll?.scroll_to_item?.(index);
+      cx.notify();
+      return true;
+    };
+    if (e.key === "down") {
+      if (m.shift) return go(at < 0 ? 0 : Math.min(n - 1, at + 1), true);
+      return go(at < 0 ? 0 : (at + 1) % n);
+    }
+    if (e.key === "up") {
+      if (m.shift) return go(at < 0 ? n - 1 : Math.max(0, at - 1), true);
+      return go(at < 0 ? n - 1 : (at + n - 1) % n);
+    }
+    if (m.shift) return false;
     // No row under the highlight yet: the first press lands on an end of the list.
     if (at < 0) return e.key === "right" ? go(0) : e.key === "left" ? go(n - 1) : false;
     const abs = order[at], path = this.relOf(abs), entry = this.entryFor(abs);
@@ -790,12 +809,12 @@ export class Files {
     return v_flex().id("files").size_full().min_h(0).bg(th.background).text_color(th.foreground).text_size(type.body)
       .child(div().flex_1().min_w(0).min_h(0).relative()
         .child(v_flex().id("files-tree").absolute().inset_0().overflow_y_scroll().py(space.sm).track_scroll(this.treeScroll).children(this.rows("", 0, [], th, dark))
-          .track_focus(this.h).on_key_down((e, cx) => this.key(e, cx))
+          .track_focus(this.h).tab_stop(true).on_key_down((e, cx) => this.key(e, cx))
           .on_mouse_down("left", (_e, cx) => {
             this.h?.focus();
             // A row's press arrives here too; only the empty space clears.
             if (this.rowHit) this.rowHit = false;
-            else { this.selected = new Set(); this.anchor = null; cx.notify(); }
+            else { this.selected = new Set(); this.anchor = null; this.cursor = null; cx.notify(); }
           })
           .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rootMenu(); })
           .on_mouse_up("left", (_e, cx) => this.cancelPress(cx))

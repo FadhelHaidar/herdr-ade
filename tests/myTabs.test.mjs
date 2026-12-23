@@ -164,7 +164,7 @@ function fixture(options = {}) {
     get root() { return root; },
     get notifications() { return notifications; },
     get stops() { return stops; },
-    key: (key) => callOf(node("tab-scroll"), "on_key_down")({ key }, cx),
+    key: (key, modifiers = {}) => callOf(node("tab-scroll"), "on_key_down")({ key, modifiers }, cx),
     wheel: (delta) => callOf(root, "on_scroll_wheel")({ delta }, cx),
   };
 }
@@ -485,4 +485,128 @@ test("Page-key move bindings preserve host direction arguments", () => {
   for (const [key, by] of [["cmd-alt-pageup", -1], ["cmd-alt-pagedown", 1], ["ctrl-alt-pageup", -1], ["ctrl-alt-pagedown", 1]]) {
     assert.deepEqual(keys[key], { command: "tab.move", args: { by } });
   }
+  assert.equal(keys["shift-delete"], undefined);
+  assert.equal(keys["ctrl-["], undefined);
+  assert.equal(keys["ctrl-]"], undefined);
+  assert.equal(keys["ctrl-alt-up"], "ade-tabs.prev-agent");
+  assert.equal(keys["ctrl-alt-down"], "ade-tabs.next-agent");
+  assert.equal(keys["alt-["], "tab.prev");
+  assert.equal(keys["alt-]"], "tab.next");
+});
+
+test("keyTabs ignores modified chords so app shortcuts pass through", () => {
+  const f = fixture();
+  f.render();
+  f.view.tabFocus.focus();
+  for (const [key, modifiers] of [["left", { alt: true }], ["right", { control: true }], ["left", { shift: true }], ["home", { platform: true }]]) {
+    f.key(key, modifiers);
+  }
+  assert.equal(f.runs.length, 0);
+  assert.equal(f.stops, 0);
+});
+
+test("close-tab prefers active tab over stale focused() and closes clean editor/diff tabs without confirm", async () => {
+  const overlays = [];
+  const runs = [];
+  let resolveCmd;
+  const host = {
+    spaces: () => [{
+      id: "s1", active: true,
+      tabs: [
+        { id: "t-term", name: "term", active: false },
+        { id: "t-ed", name: "app.js", active: true },
+        { id: "t-diff", name: "Diff", active: false },
+      ],
+    }],
+    panes: () => [{ pane: "p-term", tab: "t-term", focused: true }],
+    focused: () => ({ space: "s1", tab: "t-term", pane: "p-term" }),
+    layout: () => ({ id: "root", children: [] }),
+    window: () => ({ platform: "macos", active: true }),
+    settings: () => ({ zoom: 1, dark: true }),
+    shared: (k) => ({
+      "herdr-ade.editors": { "t-ed": { path: "/repo/app.js", on: null } },
+      "herdr-ade.diffTabs": { "t-diff": { space: "s1", root: "/repo", on: null } },
+      "herdr-ade.dirty": {},
+    })[k],
+    run: (name, args) => { runs.push([name, args]); },
+    openOverlay: (spec) => { overlays.push(spec); return "ov"; },
+    nextCommand: () => new Promise((resolve) => { resolveCmd = resolve; }),
+  };
+  const { default: TabsMod } = await loadPanel("../mods/ade-tabs/main.js?closetab=1", host);
+  const cx = context();
+  const view = new TabsMod();
+  view.init({}, cx);
+  // Bare close-tab targets active clean editor tab t-ed (not stale focused t-term) and closes immediately.
+  resolveCmd("close-tab");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(runs, [["tab.close", { id: "t-ed" }]]);
+  assert.equal(overlays.length, 0);
+
+  // Clean diff tab (active) closes immediately on bare close-tab (ask=true) without confirm dialog.
+  host.spaces = () => [{
+    id: "s1", active: true,
+    tabs: [
+      { id: "t-term", name: "term", active: false },
+      { id: "t-ed", name: "app.js", active: false },
+      { id: "t-diff", name: "Diff", active: true },
+    ],
+  }];
+  resolveCmd("close-tab");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(runs.at(-1), ["tab.close", { id: "t-diff" }]);
+  assert.equal(overlays.length, 0);
+
+  // An editor tab that contains a split terminal pane still asks before closing.
+  host.spaces = () => [{
+    id: "s1", active: true,
+    tabs: [
+      { id: "t-term", name: "term", active: false },
+      { id: "t-ed", name: "app.js", active: true },
+    ],
+  }];
+  host.panes = () => [
+    { pane: "p-term", tab: "t-term", terminal: "term-1", focused: true },
+    { pane: "p-ed", tab: "t-ed", mod: "herdr-ade", focused: false },
+    { pane: "p-ed-term", tab: "t-ed", terminal: "term-2", focused: false },
+  ];
+  resolveCmd("close-tab");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(overlays.length, 1);
+  assert.equal(overlays[0].mod, "confirm");
+  assert.deepEqual(overlays[0].props.command, { name: "tab.close", args: { id: "t-ed" } });
+
+  // Bare close-pane with stale focused().pane targets active tab t-diff instead of background t-term.
+  overlays.length = 0;
+  runs.length = 0;
+  host.spaces = () => [{
+    id: "s1", active: true,
+    tabs: [
+      { id: "t-term", name: "term", active: false },
+      { id: "t-diff", name: "Diff", active: true },
+    ],
+  }];
+  host.panes = () => [
+    { pane: "p-term", tab: "t-term", terminal: "term-1", focused: true },
+    { pane: "p-diff", tab: "t-diff", mod: "herdr-ade", focused: false },
+  ];
+  resolveCmd("close-pane");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(runs.at(-1), ["tab.close", { id: "t-diff" }]);
+  assert.equal(overlays.length, 0);
+
+  // Terminal tab still opens confirmation dialog when Cmd+W requests ask=true.
+  host.spaces = () => [{
+    id: "s1", active: true,
+    tabs: [
+      { id: "t-term", name: "term", active: true },
+      { id: "t-ed", name: "app.js", active: false },
+    ],
+  }];
+  host.panes = () => [{ pane: "p-term", tab: "t-term", terminal: "term-1", focused: true }];
+  resolveCmd("close-tab");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(overlays.length, 1);
+  assert.equal(overlays[0].mod, "confirm");
+  assert.deepEqual(overlays[0].props.command, { name: "tab.close", args: { id: "t-term" } });
+  view.close();
 });

@@ -188,7 +188,9 @@ export class FileDelete {
     const th = theme(), paths = this.paths(), name = paths[0].split("/").pop();
     return v_flex().size_full().p(space.xxl).gap(space.lg).bg(th.popover).text_color(th.foreground).text_size(type.body)
       .track_focus(this.handle).on_key_down((e, cx) => {
-        if (e.key === "enter") { cx.stop_propagation(); this.go(cx); }
+        const m = e.modifiers ?? {};
+        if (m.control || m.platform || m.alt || m.shift) return;
+        if (e.key === "enter" || e.key === "return") { cx.stop_propagation(); this.go(cx); }
         else if (e.key === "escape") { cx.stop_propagation(); closeOverlay(props().overlay); }
       })
       .child(div().text_size(type.title).font_semibold().child(paths.length > 1 ? t("deleteItemsTitle", { count: paths.length }) : t("deleteFileTitle", { name })))
@@ -205,8 +207,15 @@ export class FileDelete {
 // Closing a tab with unsaved edits: Save / Don't Save / Cancel. The file's
 // editor is shown (its tab was selected first) and acts on the request.
 export class Unsaved {
-  init(p) {
+  init(p, cx) {
     this.p = p;
+    this.handle = cx.focus_handle?.() ?? null;
+    this.handle?.focus?.();
+  }
+
+  close() {
+    this.handle?.release?.();
+    this.handle = null;
   }
 
   answer(action) {
@@ -217,6 +226,13 @@ export class Unsaved {
   render() {
     const th = theme();
     return v_flex().size_full().p(space.xxl).gap(space.lg).bg(th.popover).text_color(th.foreground).text_size(type.body)
+      .when(Boolean(this.handle), (el) => el.track_focus(this.handle))
+      .on_key_down((e, cx) => {
+        const m = e.modifiers ?? {};
+        if (m.control || m.platform || m.alt || m.shift) return;
+        if (e.key === "enter" || e.key === "return") { cx.stop_propagation(); this.answer("save-close"); }
+        else if (e.key === "escape") { cx.stop_propagation(); closeOverlay(props().overlay); }
+      })
       .child(div().text_size(type.title).font_semibold().child(t("unsavedTitle", { name: baseName(this.p.path) })))
       .child(div().text_color(th.muted).child(t("unsavedBody")))
       .child(div().flex_1())

@@ -15,6 +15,38 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 PRESERVED_NAMES = {"jsconfig.json", "runtime.json"}
 KEY_SCOPES = ("layout:herdr-ade", "mod:herdr-ade")
+RETIRED_KEYS = {
+    "layout:herdr-ade": {
+        "ctrl-[": ("ade-tabs.prev-agent", "my-tabs.prev-agent", "better-sidebar.prev-agent"),
+        "ctrl-]": ("ade-tabs.next-agent", "my-tabs.next-agent", "better-sidebar.next-agent"),
+        "shift-delete": ("herdr-ade.deleteSelected",),
+        "alt-[": ("herdr-ade.navBack",),
+        "alt-]": ("herdr-ade.navForward",),
+        "ctrl-shift-e": ({"command": "layout.toggle", "args": {"id": "panel"}},),
+        "cmd-shift-e": ("herdr-ade.focusSidebar",),
+        "cmd-e": ({"command": "layout.toggle", "args": {"id": "panel"}},),
+        "ctrl-shift-j": ("herdr-ade.focusSidebar",),
+        "ctrl-shift-g": (
+            {"command": "layout.toggle", "args": {"id": "panel"}},
+            {"command": "layout.toggle", "args": {"id": "drawer"}},
+            "herdr-ade.diff",
+        ),
+        "cmd-shift-g": (
+            {"command": "layout.toggle", "args": {"id": "panel"}},
+            {"command": "layout.toggle", "args": {"id": "drawer"}},
+        ),
+    },
+}
+
+
+def remove_retired_keys(bindings, scope):
+    """Remove unmodified retired ADE bindings while preserving user overrides."""
+    removed = 0
+    for key, commands in RETIRED_KEYS.get(scope, {}).items():
+        if key in bindings and bindings[key] in commands:
+            del bindings[key]
+            removed += 1
+    return removed
 
 
 def is_preserved(rel):
@@ -203,6 +235,7 @@ def uninstall(parser, root, home, owned_mods):
             bindings = merged.get(scope)
             if not isinstance(bindings, dict):
                 continue
+            removed_keys += remove_retired_keys(bindings, scope)
             for key, command in defaults[scope].items():
                 if key in bindings and bindings[key] == command:
                     del bindings[key]
@@ -274,10 +307,12 @@ def main():
         merged = read_keys(previous) if previous is not None else {}
         defaults = read_keys((root / "keys.json").read_bytes())
         added = 0
+        removed = 0
         for scope in KEY_SCOPES:
             bindings = merged.setdefault(scope, {})
             if not isinstance(bindings, dict):
                 raise ValueError(f"{scope} must be an object")
+            removed += remove_retired_keys(bindings, scope)
             for key, command in defaults[scope].items():
                 if key not in bindings:
                     bindings[key] = command
@@ -299,7 +334,7 @@ def main():
             expected_by_mod[rel.parts[0]].add(Path(*rel.parts[1:]))
     pruned = sum(prune_mod(home, name, expected_by_mod[name]) for name in owned_mods)
 
-    if added:
+    if added or removed:
         if (keys.read_bytes() if keys.exists() else None) != previous:
             parser.error("keys.json changed during sync; rerun to merge the new bindings")
         if previous is not None:
@@ -307,6 +342,8 @@ def main():
         put(keys, (json.dumps(merged, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
     details = [f"{added} new bindings"]
+    if removed:
+        details.append(f"{removed} retired removed")
     if pruned:
         details.append(f"{pruned} stale removed")
     print(f"Herdr ADE synced to {home} ({', '.join(details)})")

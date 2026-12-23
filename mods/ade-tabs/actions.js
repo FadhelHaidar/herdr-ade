@@ -23,20 +23,37 @@ const primary = ({ list, last }) => list.find((a) => a.id === last) ?? list[0];
 const editor = (id) => openOverlay({ mod: OVERLAY_MOD, kind: "dialog", width: 440, height: 410, props: { actions: "edit", id } });
 const underBar = (press) => press && { x: press.x - 8, y: 42 * (Number(settings()?.zoom) || 1) };
 
+function hasMod(raw, mod) {
+  return raw.trim().split(/\s+/).some((stroke) => {
+    const parts = stroke.split("-");
+    parts.pop();
+    return parts.some((p) => p.toLowerCase() === mod);
+  });
+}
+
 function keyOf(action) {
   const all = keys();
-  const k = Array.isArray(all) ? all.find((b) => b.action === action) : null;
-  if (!k?.keys?.trim()) return "";
+  if (!Array.isArray(all)) return "";
   const mac = window()?.platform === "macos";
+  let k = null;
+  for (const section of ["layout:herdr-ade", "global"]) {
+    const candidates = all.filter((b) => b.section === section && b.action === action && b.keys?.trim());
+    const usable = mac ? candidates : candidates.filter((b) => !hasMod(b.keys, "cmd"));
+    k = usable.find((b) => hasMod(b.keys, mac ? "cmd" : "ctrl") || hasMod(b.keys, "secondary")) ?? usable[0] ?? null;
+    if (k) break;
+  }
+  if (!k?.keys?.trim()) return "";
   const names = mac ? { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", fn: "fn" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Super", fn: "Fn" };
-  const alias = { secondary: mac ? "cmd" : "ctrl", super: "cmd", win: "cmd" };
+  const alias = { secondary: mac ? "cmd" : "ctrl", super: "cmd", win: "cmd", option: "alt" };
+  const pretty = { pageup: "PgUp", pagedown: "PgDn", escape: "Esc", enter: "Enter", return: "Enter", space: "Space" };
   return k.keys.trim().split(/\s+/).map((stroke) => {
     const parts = stroke.split("-");
     let key = parts.pop();
     if (key === "") { key = "-"; parts.pop(); }
     const held = new Set(parts.map((m) => alias[m.toLowerCase()] ?? m.toLowerCase()));
     if (/^[A-Z]$/.test(key)) held.add("shift");
-    const label = key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1).toLowerCase();
+    const lower = key.toLowerCase();
+    const label = pretty[lower] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + lower.slice(1));
     return [...Object.keys(names).filter((m) => held.has(m)).map((m) => names[m]), label].join(mac ? "" : "+");
   }).join(" ");
 }

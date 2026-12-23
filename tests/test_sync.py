@@ -277,3 +277,56 @@ class SyncTest(unittest.TestCase):
                              capture_output=True, text=True, timeout=20)
         self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("HERDR_APP_EXE", run.stderr)
+
+    def test_migrates_unmodified_retired_keys_and_preserves_overrides(self):
+        self.dev.mkdir(parents=True)
+        keys = self.dev / "keys.json"
+        old = {
+            "layout:herdr-ade": {
+                "ctrl-[": "my-tabs.prev-agent",
+                "ctrl-]": "user.custom-next-agent",
+                "shift-delete": "herdr-ade.deleteSelected",
+                "alt-[": "herdr-ade.navBack",
+                "alt-]": "user.custom-next-tab",
+                "ctrl-shift-e": {"command": "layout.toggle", "args": {"id": "panel"}},
+                "cmd-shift-e": "herdr-ade.focusSidebar",
+                "cmd-e": {"command": "layout.toggle", "args": {"id": "panel"}},
+                "ctrl-shift-j": "herdr-ade.focusSidebar",
+                "ctrl-shift-g": {"command": "layout.toggle", "args": {"id": "drawer"}},
+                "cmd-shift-g": {"command": "user.custom-g", "args": {}},
+            }
+        }
+        original = json.dumps(old).encode("utf-8")
+        keys.write_bytes(original)
+        run = self.sync("--dev")
+        self.assertIn("8 retired removed", run.stdout)
+        merged = json.loads(keys.read_text())
+        self.assertNotIn("ctrl-[", merged["layout:herdr-ade"])
+        self.assertNotIn("shift-delete", merged["layout:herdr-ade"])
+        self.assertNotIn("cmd-e", merged["layout:herdr-ade"])
+        self.assertNotIn("ctrl-shift-j", merged["layout:herdr-ade"])
+        self.assertEqual(merged["layout:herdr-ade"]["ctrl-]"], "user.custom-next-agent")
+        self.assertEqual(merged["layout:herdr-ade"]["ctrl-alt-up"], "ade-tabs.prev-agent")
+        self.assertEqual(merged["layout:herdr-ade"]["ctrl-alt-down"], "ade-tabs.next-agent")
+        self.assertEqual(merged["layout:herdr-ade"]["alt-["], "tab.prev")
+        self.assertEqual(merged["layout:herdr-ade"]["alt-]"], "user.custom-next-tab")
+        self.assertEqual(merged["layout:herdr-ade"]["ctrl-shift-e"], "herdr-ade.files")
+        self.assertEqual(merged["layout:herdr-ade"]["cmd-shift-e"], "herdr-ade.files")
+        self.assertEqual(merged["layout:herdr-ade"]["ctrl-shift-g"], "herdr-ade.scm")
+        self.assertEqual(merged["layout:herdr-ade"]["cmd-shift-g"], {"command": "user.custom-g", "args": {}})
+        self.assertEqual([p.read_bytes() for p in self.dev.glob("keys.json.bak-*")], [original])
+
+        # Uninstall cleans any unmodified retired default while preserving the override.
+        keys.write_text(json.dumps({"layout:herdr-ade": {
+            "ctrl-[": "ade-tabs.prev-agent",
+            "ctrl-]": "user.custom-next-agent",
+            "alt-[": "herdr-ade.navBack",
+            "ctrl-shift-e": {"command": "layout.toggle", "args": {"id": "panel"}},
+            "cmd-shift-e": "herdr-ade.focusSidebar",
+            "cmd-e": {"command": "layout.toggle", "args": {"id": "panel"}},
+            "ctrl-shift-j": "herdr-ade.focusSidebar",
+            "ctrl-shift-g": {"command": "layout.toggle", "args": {"id": "drawer"}},
+        }}, indent=2) + "\n")
+        self.sync("--dev", "--uninstall")
+        remaining = json.loads(keys.read_text())
+        self.assertEqual(remaining["layout:herdr-ade"], {"ctrl-]": "user.custom-next-agent"})

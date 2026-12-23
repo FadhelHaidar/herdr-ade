@@ -23,15 +23,21 @@ const closingTabs = new Set();
 // Unsaved herdr-ade editor tabs always ask before closing.
 // ask: keys (cmd-w) confirm first; the last tab already asks through tab.close or the worktree dialog.
 function closeTab(id, cx, ask = false) {
-  const tab = id || focused()?.tab, s = spaces().find((x) => x.tabs.some((c) => c.id === tab));
+  const allSpaces = spaces();
+  const activeSpace = allSpaces.find((x) => x.active);
+  const tab = id || activeSpace?.tabs.find((c) => c.active)?.id || focused()?.tab;
+  const s = allSpaces.find((x) => x.tabs.some((c) => c.id === tab));
   const editors = shared("herdr-ade.editors");
   const file = editors && typeof editors === "object" ? editors[tab] : null;
+  const diffs = shared("herdr-ade.diffTabs");
+  const isDiff = Boolean(diffs && typeof diffs === "object" && diffs[tab]);
   const dirty = shared("herdr-ade.dirty");
   if (file && dirty?.[`${file.on ?? ""}:${file.path}`]) {
     run("tab.select", { id: tab });
     return openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 200, props: { part: "unsaved", path: file.path, on: file.on ?? null, tab } });
   }
-  if (s && s.tabs.length > 1 && ask) {
+  const hasTerminal = panes().some((p) => p.tab === tab && p.terminal);
+  if (s && s.tabs.length > 1 && ask && (hasTerminal || (!file && !isDiff))) {
     const name = s.tabs.find((c) => c.id === tab)?.name;
     return openOverlay({ mod: "confirm", kind: "dialog", width: 400, height: 170, props: {
       title: `Close tab “${name}”?`,
@@ -55,8 +61,17 @@ function closeTab(id, cx, ask = false) {
 
 // The last pane of a tab closes the tab, so it goes through closeTab's worktree check.
 function closePane(id, cx, ask = false) {
-  const pane = id || focused()?.pane, p = panes().find((x) => x.pane === pane);
-  if (!p || panes().filter((x) => x.tab === p.tab).length > 1) return run("pane.close", pane ? { pane } : {});
+  const allPanes = panes();
+  const activeTab = spaces().find((x) => x.active)?.tabs.find((c) => c.active)?.id;
+  let pane = id;
+  if (!pane) {
+    const fPane = focused()?.pane;
+    const inActive = fPane && allPanes.find((x) => x.pane === fPane && (!activeTab || x.tab === activeTab));
+    pane = inActive?.pane ?? allPanes.find((x) => x.tab === activeTab)?.pane ?? null;
+  }
+  const p = pane ? allPanes.find((x) => x.pane === pane) : null;
+  if (!p && activeTab) return closeTab(activeTab, cx, ask);
+  if (!p || allPanes.filter((x) => x.tab === p.tab).length > 1) return run("pane.close", pane ? { pane } : {});
   closeTab(p.tab, cx, ask);
 }
 
@@ -295,6 +310,8 @@ export default class Tabs extends View {
   }
 
   keyTabs(e, cx, shown) {
+    const m = e.modifiers ?? {};
+    if (m.control || m.platform || m.alt || m.shift) return;
     if (!shown.length || (this.tabFocus.is_focused && !this.tabFocus.is_focused())) return;
     const active = shown.findIndex((c) => c.active);
     const highlighted = shown.findIndex((c) => c.id === this.tabHighlight);

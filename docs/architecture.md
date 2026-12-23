@@ -93,14 +93,14 @@ export const PARTS = { host: Host, brand: Brand, diff: Diff, review: Review, edi
 | `review` | Shows the diff-and-comment dialog, sends notes with `hc send` (or copies to clipboard) |
 | `finder` | Shows quick file finder with live side-by-side preview, `:line[:col]` jumps, and recent files |
 | `fileMenu`, `filePrompt`, `fileDelete`, `unsaved` | Show file CRUD menus and the unsaved-close prompt (opened by `ade-tabs` on unsaved editors) |
-| `drawer` | Combines `drawerTabs` and lazy-mounted active `files` / `scm` / `search` in one VM, remembers active tab per space (`workspace.panels` filter), clears hidden search hits after 60 s, and handles `focus`/`deleteSelected` |
+| `drawer` | Combines `drawerTabs` and lazy-mounted active `files` / `scm` / `search` in one VM, remembers active tab per space (`workspace.panels` filter), clears hidden search hits after 60 s, switches to and focuses `files`/`scm`/`search` on `herdr-ade.command` (then clears it), and forwards `focus` (to `files`/`scm`/`search`) and `deleteSelected` |
 
 `drawerTabs`, `files`, `scm`, and `search` are instantiated internally by `Drawer` rather than appearing in `PARTS`.
 
 `link.js` is the terminal `Ctrl+Click` handler (`kind: "file"`, pattern `.+`, from `mod.json`).
 Most commands arrive through `nextCommand()`; each part declares the ones it handles in its class's `COMMANDS` and dispatches them itself.
 `Host.command` is the global dispatcher for the panel commands, an if/else chain over `Host.COMMANDS`.
-For `search` it shows the `panel` block, then hands `{ name, nonce }` on `shared("herdr-ade.command")`.
+For `files`, `search`, and `scm` it shows the `panel` block, then hands `{ name, nonce, at }` on `shared("herdr-ade.command")`.
 
 Libraries (`lib/`) that are not a UI:
 
