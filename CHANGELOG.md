@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/FadhelHaidar/herdr-ade/compare/v0.2.1...v0.2.2) (2026-12-21)
+
+
+### Features
+
+* **ade-tabs:** follow pointer with tab drag ghost and empty origin slot ([e7a4b14](https://github.com/FadhelHaidar/herdr-ade/commit/e7a4b14426e024f5cf8b39a8157792e1e2bf3e8c))
+
 ## [0.2.1](https://github.com/FadhelHaidar/herdr-ade/compare/v0.2.0...v0.2.1) (2026-12-20)
 
 
