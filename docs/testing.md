@@ -4,7 +4,7 @@
 python3 -m unittest discover -s tests -v
 node --test tests/*.test.mjs
 find mods -name '*.js' -print0 | xargs -0 -n1 node --check
-python3 -c 'import json, glob; [json.load(open(f)) for f in glob.glob("**/*.json", recursive=True)]'
+python3 -c 'import json, glob; [json.load(open(f, encoding="utf-8")) for f in glob.glob("**/*.json", recursive=True)]'
 ```
 
 Run all four commands before each commit.
@@ -24,34 +24,34 @@ and an unbalanced brace in a JSON layout.
 | `search.test.mjs` | Tests `rg --vimgrep` and `git grep` output, grouping, literal/case flags, `replaceInText`/`previewSegments`, safe `replaceInFiles` (dirty skip + conflict check), and fallback when `rg` is absent or refuses |
 | `checkouts.test.mjs` | Tests `ade-sidebar`'s ref-only checkout reads against real repositories: unborn, upstream, detached and linked worktrees, non-git folders |
 | `projectIcons.test.mjs` | Tests the repo-logo fallback against real checkouts: only a shallow raster logo wins; SVG, empty and vanished files are not drawn |
-| `panelHarness.mjs` + `filesPanel` / `scmPanel` / `searchPanel` / `drawerTabs` / `brand` | Tests the panel element trees, headless |
+| `panelHarness.mjs` + `filesPanel.test.mjs` / `scmPanel.test.mjs` / `searchPanel.test.mjs` / `drawerTabs.test.mjs` / `brand.test.mjs` / `newMenu.test.mjs` / `paneHeader.test.mjs` | Tests panel, menu, and pane-header element trees, headless (also shared by `spaceMenu`, `livePorts`, `myTabs`, `diffTarget`, `dxFeatures`, `memoryOptimizations`, and `auditFixes`) |
 | `fileSelection.test.mjs` | Tests Files row selection: one click, ctrl-click, shift range, a drag onto a folder, and rows that disappear |
 | `tokens.test.mjs` | Tests that every `text_size` in `mods/herdr-ade` is a `lib/tokens.js` step, and that a numeric radius only rounds a dot or a hairline |
-| `mainDispatch.test.mjs` | Tests a key or palette entry for a hidden panel: `main.js` shows its tab and transfers the command |
+| `mainDispatch.test.mjs` | Tests `Host.command`, palette/keybinding/layout part resolution (`mountedModCount === 6`), `EditorPart.splitRight` + `editorJump`, SVG preview controls, and Markdown scroll containers |
 | `diffTarget.test.mjs` | Tests a Diff tab re-targeting itself after render, since the host refuses `cx.notify()` during render |
 | `editor-link.test.mjs` | Tests `./path/to/file:12:3` parsing: diagnostics kept, remote paths kept, URLs and bare names rejected |
-| `myTabs.test.mjs` | Tests press selection, drag threshold and cancellation, exact bidirectional drop indices, ghost and marker geometry, zoom conversion, tab semantics, keyboard navigation, native close controls, and Page-key move bindings |
+| `myTabs.test.mjs` | Tests press selection, drag threshold and cancellation, ghost and marker geometry, exact bidirectional drop indices, zoom conversion, tab semantics, keyboard navigation, native close controls, and Page-key move bindings |
 | `spaceMenu.test.mjs` | Tests that the space menu closes the hover card and the ports popup first, and nothing else |
 | `images.test.mjs` | Tests base64 over `exec`, decode, cache write, and the metadata path for an image that is too large |
-| `editors.test.mjs` | Tests the editor rows' Zed URLs, CLI arguments, ssh host lookup, and the probe script |
+| `editors.test.mjs` | Tests the editor rows' Zed URLs, CLI arguments, ssh host lookup, WSL distro detection, and the probe script |
 | `mermaid.test.mjs` | Tests the Mermaid parser and SVG renderer: flowcharts, sequence/state/pie/class/ER, escaping, unsupported types, the `mmdc` probe |
 | `agents.test.mjs` | Tests which agent receives a review (pure: no window, no Herdr call) |
-| `memoryOptimizations.test.mjs` | Tests lazy tab init, released find inputs, virtualized Diff rows, stopped watchers, and Search hit expiry |
+| `memoryOptimizations.test.mjs` | Tests lazy tab init, released find inputs, Editor/Markdown scroll restore and hibernation, Diff hibernation/virtualization, stopped watchers, Search hit expiry, `ade-tabs` cleanup, `ade-status`/`ade-ports` cadence, and `ade-sidebar` embedded footer |
 | `livePorts.test.mjs` | Tests that the ports popup forgets itself on close, and scanner port ownership in `ade-status/ports-scan.js` |
 | `i18n.test.mjs` | Tests that `en` and `zh` state the same things: no missing key, no duplicate, matching `{placeholders}` |
 | `platform.test.mjs` | Tests that a remote POSIX space keeps its own file operations on a Windows host. Windows creation quotes literal paths. |
-| `auditFixes.test.mjs` | Tests regression guards from the layout audit: scroll containers, runtime crash guards, host command dedup, editor ID uniqueness |
+| `auditFixes.test.mjs` | Tests regression guards: scroll containers, `.d.ts` runtime exports, `ade-*` naming/`cloned_from`-free manifests/bundled SVGs, host command dedup, editor ID uniqueness, capture-phase `on_window_mouse_up`, FileMenu WSL/macOS reveal, Diff diagonal scroll lock, `docs/architecture.md` `PARTS` sync, `Finder.shown()` memoization, `EditorPart.poll()` skip, `Spaces` watch filter & icon cache, and `ade-status` port backoff |
 | `dxFeatures.test.mjs` | Tests Finder `:line:col` & recents, Diff hunk chips & Viewed marks, SCM Stash UI, Search & Replace panel, File Duplicate, and Back/Forward `NavHistory` / `Host` dispatch |
 | `test_sync.py` | Tests `sync.py` (and `sync.sh` wrapper) primary/dev app-home selection, key merge, backups, stale-file pruning, `--check`, `--uninstall`, `--dev` isolation, and `--launch` checks |
 
 ## The Panel Harness
 
-`tests/panelHarness.mjs` installs a stand-in for `gpui` and the Herdr host (`registerHooks` from `node:module`).
+`tests/panelHarness.mjs` installs a stand-in for `gpui-kit`, `gpui-base`, and `herdr` (`registerHooks` from `node:module`).
 It renders a part and returns the element tree.
 Panels use chain-heavy builders, and a lost closing paren still parses.
 It only nests one block quietly inside a different block.
 That occurred once, so the shape is asserted and not eyeballed:
-five parts side by side below the root, the summary inside the commit box, one row per side of each change, one row per commit in the graph, hits below their file header.
+five vertical sections below the `Scm` root (`header`, `syncRow`, `list`, `graphSection`, `commitBox`), the summary inside the commit box, one row per side of each change, one row per commit in the graph, hits below their file header.
 
 When you add a panel, assert its *shape* here, not its style.
 
@@ -77,7 +77,7 @@ sections the Files tree (`docs/images/files.png`), the editor (`docs/images/edit
 Control drawer (`docs/images/source-control.png`), the Diff tab (`docs/images/diff.png`), Project
 Search (`docs/images/search.png`) and the Finder (`docs/images/finder.png`).
 Retake them after a visible change.
-`app.theme` cannot force the light theme, so every shot is dark (`atom-one-dark`).
+`ade-menu` only offers dark themes (`graphite`, `ink`, `moss`, `atom-one-dark`), and `app.theme` cannot switch to the bundled light themes (`themes/herdr-ade-*light.json`), so every shot uses dark mode (`atom-one-dark`).
 Then resize to 1600 px before you commit:
 
 ```sh

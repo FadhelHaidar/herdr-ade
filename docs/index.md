@@ -39,10 +39,10 @@ It has its own layouts, keys, mods, shared state and window size.
 The primary config stays untouched, so the two homes never interfere.
 
 `--launch` (which requires `--dev`) starts the window with `HERDR_APP_HOME` set.
-On WSL it adds `WSLENV=HERDR_APP_HOME`.
+On WSL it appends `HERDR_APP_HOME` to `WSLENV` (`:`-joined if already set).
 This is the only way a Win32 child sees that variable.
 It prints the launched program, app home, and switch shortcut.
-Without `--launch`, `sync.sh --dev` prints the PowerShell commands for manual start.
+Without `--launch`, `sync.sh --dev` prints the PowerShell commands on Windows/WSL or the `export` commands on Linux/macOS for manual start.
 Switch the dev window with `Ctrl+Shift+L` → `herdr-ade`.
 
 **What is *not* separate: herdr-core.**
@@ -100,7 +100,7 @@ it restores the `main` layout and moves a broken `keys.json` aside.
 python3 -m unittest discover -s tests -v
 node --test tests/*.test.mjs
 find mods -name '*.js' -print0 | xargs -0 -n1 node --check
-python3 -c 'import json, glob; [json.load(open(f)) for f in glob.glob("**/*.json", recursive=True)]'
+python3 -c 'import json, glob; [json.load(open(f, encoding="utf-8")) for f in glob.glob("**/*.json", recursive=True)]'
 ```
 
 Run all four commands before each commit.
@@ -115,15 +115,15 @@ The Node suites run POSIX fixtures against a mocked Herdr host API.
 ## Where Files Are
 
 ```
-layouts/herdr-ade.json     the 3-column layout, the 0 px ade-host block
+layouts/herdr-ade.json     the 3-column body, 42 px tabs-row, 28 px status-row, ade-pane headers, and 0 px ade-host block
 themes/herdr-ade-*.json    four themes: classic and modern, dark and light
-keys.json                  the source bindings sync.sh merges into an app home
-mods/herdr-ade/            the IDE mod: main.js, parts/, lib/, icons/, .d.ts
+keys.json                  the source bindings sync.py (wrapped by sync.sh) merges into an app home
+mods/herdr-ade/            the IDE mod: mod.json, main.js, link.js, parts/, lib/, icons/, NOTICE, LICENSE-Herdr.txt, jsconfig.json, gitignored .d.ts
 mods/<14 ade-* mods>/      the shell mods, all chrome icons bundled locally
 scripts/sync.py            cross-platform deployer (Windows, macOS, Linux)
 scripts/sync.sh            thin POSIX wrapper around scripts/sync.py
 tests/                     node --test suites + the panel harness, Python sync tests
-plans/                     planning notes (historical)
+plans/                     planning notes (gitignored, historical when present locally)
 ```
 
 All UI chrome icons are bundled inside this repo. Only Herdr's host dialogs (`picker`, `confirm`, `machine-add`) are opened by name.

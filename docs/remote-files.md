@@ -24,7 +24,7 @@ One `exec("sh", ["-c", SAVE_SCRIPT, "herdr-ade", path, want, ...chunks], { on })
 2. It finds a base64 decoder (`-d`, else macOS `-D`) and **exits 4** when neither exists.
    No SHA-256 tool **exits 3**.
    Both report `unavailable`, so the editor does not show the save as a merge problem.
-3. It writes to `.$dir/.herdr-ade-$$.tmp` and moves it over the target with `mv -f`.
+3. It writes to `$dir/.herdr-ade-$$.tmp` and moves it over the target with `mv -f`.
    Thus a save is complete or absent (`5` write fault, `6` rename fault).
    The temporary file is first copied from the target with `cp -p`, so **the mode remains**.
    A `chmod +x` script stays executable.
@@ -47,8 +47,8 @@ Thus `payloadChunks` cuts the base64 into **60 000-byte** chunks.
 `MAX_REMOTE_BYTES = 512 * 1024` keeps the full call well below both limits.
 A larger file throws `tooLarge` (the message includes the byte count).
 It is not truncated.
-Text reads use Herdr `readTextFile` and its 1 MiB read limit.
-Only image bytes use the `exec` route below.
+Text reads (including `.svg` files opened in the editor) use Herdr `readTextFile` and its 1 MiB read limit.
+Remote image reads, remote git image-diff blobs, remote repo logos (`ade-sidebar/git/project-icons.js`, 2 MiB cap), and remote hunk patches (`applyHunk` in `lib/scm.js`) pass base64 over `exec`.
 
 ## The Encoder Is Ours by Design
 
@@ -63,10 +63,11 @@ The encoder and hasher were also checked byte for byte against Node inside the r
 
 `readBytes(path, on)` returns a `Uint8Array` or null:
 `readFile` here, or `base64 < "$1"` on the far machine, decoded in JS and limited to **5 MiB** (`MAX_BYTES` in `remoteFs.js`, `MAX_REMOTE_BLOB_BYTES` in `images.js`).
-Null means "absent or too large", and the editor shows metadata and not a picture.
+On a remote space, `cacheImage` throws if `readBytes` returns `null` (absent or over 5 MiB), and the editor shows its unreadable-file error state (`this.kind = "error"`); on the local machine, `cacheImage` copies the file directly without enforcing the 5 MiB cap.
+In `Diff`, `imageVersions` catches failed or oversized sides and leaves them blank (`-`).
 
-`lib/images.js` reads the natural dimensions itself:
-PNG, JPEG, GIF, WebP (`VP8`/`VP8L`/`VP8X`), BMP, ICO, and SVG (`width`/`height` or `viewBox`).
+`lib/images.js` reads natural dimensions itself:
+PNG, JPEG, GIF, WebP (`VP8`/`VP8L`/`VP8X`), BMP, ICO, and SVG (`width`/`height` or `viewBox`), and `ensureDrawable` converts JPEG, BMP, ICO, TIFF, and AVIF to local PNGs so GPUI `image()` can render them.
 Thus a preview keeps its true aspect ratio before the image layout is complete.
 Before/after image diffs come from `git cat-file blob <rev>:<path> | base64` on remote machines and a plain read here.
 Thus they operate on both.
