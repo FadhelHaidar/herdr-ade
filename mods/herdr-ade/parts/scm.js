@@ -99,8 +99,6 @@ function chip(id, th, label, onClick, { primary = false, active = false, disable
 }
 
 export class Scm {
-  static COMMANDS = ["focus"];
-
   command(name) {
     if (name === "focus" && this.isVisible()) this.summaryState?.focus?.();
   }

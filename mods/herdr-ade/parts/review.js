@@ -82,14 +82,12 @@ export class Review {
       .when(!list.some((agent) => agent.address), (el) => el.child(div().text_size(type.body).text_color(th.dim).child(t("noAgent"))));
   }
 
-  copy(cx, clear) {
+  copy(cx) {
     const list = reviewList(this.root);
     if (!list.length) return;
     cx.write_to_clipboard(formatForAgent(list));
-    if (clear) setReviewList(this.root, []);
     this.copied = true;
     cx.notify();
-    if (clear) closeOverlay(props().overlay);
   }
 
   render() {
@@ -118,7 +116,7 @@ export class Review {
       .child(h_flex().px(space.xxl).py(space.xl).gap(space.lg).items_center().border_t(1).border_color(th.border)
         .child(div().flex_1().min_w(0).truncate().text_size(type.body).text_color(this.error ? th.ansi1 : th.dim).child(this.error ?? (this.copied ? t("copied") : "")))
         .child(button("close", th, t("close"), () => closeOverlay(props().overlay)))
-        .child(button("copy", th, h_flex().gap(space.sm).items_center().child(icon("copy", iconSize.inline)).child(t("copyForAgent")), (_e, cx) => this.copy(cx, false), { disabled: !list.length }))
+        .child(button("copy", th, h_flex().gap(space.sm).items_center().child(icon("copy", iconSize.inline)).child(t("copyForAgent")), (_e, cx) => this.copy(cx), { disabled: !list.length }))
         .child(button("send", th, this.busy ? t("sending") : t("sendToAgent"), (_e, cx) => this.send(cx), { primary: true, disabled: !list.length || !pickAgent(running, this.target) || this.busy })));
   }
 }

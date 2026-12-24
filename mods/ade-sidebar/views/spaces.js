@@ -155,7 +155,6 @@ export class Spaces {
     this.worktreeIds = {}; // repo key -> its worktree spaces' ids
     this.agents = new SpaceAgents();
     this.footer = new Footer();
-    this.footer.init(_props, cx);
     this.scroll = ScrollHandle.new();
     this.owners = [];
     this.lastAgentOrder = null;
@@ -209,7 +208,6 @@ export class Spaces {
     for (const handle of this.watches.values()) handle?.cancel?.();
     this.watches.clear();
     this.watching.clear();
-    this.footer?.close?.();
     this.scroll?.release?.();
   }
 
@@ -582,22 +580,16 @@ export class Spaces {
 
   // ── Space navigation and worktree/machine grouping ────────────────────────
 
-  // Tells the agents block, a separate copy, which main space each space belongs
-  // to: the repository's open main checkout, else the repository's folder name.
+  // Tells ade-menu which repository each space belongs to, so Move to folder…
+  // files a worktree with the repo's other spaces.
   publishParents(sp, ps) {
-    const projSettings = shared("ade.projects.settings");
-    const sig = `${this.gitGen}|${sp.map((w) => `${w.id}:${w.name}:${w.named ? 1 : 0}:${checkoutKey(w, ps)}`).join(",")}`;
-    if (sig === this.parentsInputSig && projSettings === this.parentsProjSettings) return;
+    const sig = `${this.gitGen}|${sp.map((w) => `${w.id}:${checkoutKey(w, ps)}`).join(",")}`;
+    if (sig === this.parentsInputSig) return;
     this.parentsInputSig = sig;
-    this.parentsProjSettings = projSettings;
-    const known = sp.map((w) => ({ w, g: this.git[checkoutKey(w, ps)] })).filter((r) => r.g);
-    const mainByRepo = new Map();
-    for (const r of known) if (!r.g.linked && !mainByRepo.has(r.g.repo)) mainByRepo.set(r.g.repo, r);
     const parents = {};
-    for (const { w, g } of known) {
-      const main = mainByRepo.get(g.repo);
-      const folder = repoRoot(g).split("/").pop();
-      parents[w.id] = { key: g.repo, label: (main && shownName(main.w, main.g)) || folder };
+    for (const w of sp) {
+      const g = this.git[checkoutKey(w, ps)];
+      if (g) parents[w.id] = { key: g.repo };
     }
     const text = JSON.stringify(parents);
     if (text === this.parentsText) return;
@@ -1434,8 +1426,6 @@ export class Spaces {
       props: {
         view: "card",
         space: w.id,
-        folder: spaceFolder(w, panes()),
-        machine: w.machine ?? null,
       },
     });
     this.card = { id, space: w.id };

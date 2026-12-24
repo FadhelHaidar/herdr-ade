@@ -97,7 +97,7 @@ export function openDiffTab({ space = null, root = null, on = null, file = null,
     ...(fresh != null ? { fresh: Boolean(fresh) } : {}),
     ...(from ? { from } : {}),
   };
-  const target = { space: targetSpace.id, root, on, file, staged, commit, tab, ...hint, nonce: `${Date.now()}:${++diffSequence}` };
+  const target = { space: targetSpace.id, file, staged, commit, tab, ...hint, nonce: `${Date.now()}:${++diffSequence}` };
   setShared("herdr-ade.diffTarget", target);
   const mine = new Set(targetSpace.tabs.map((t) => t.id));
   const existing = Object.entries(diffTabs()).find(([id, d]) => mine.has(id) && (d.space ?? targetSpace.id) === targetSpace.id)?.[0] ?? null;
@@ -298,7 +298,7 @@ function requestEditorJump({ space = null, path, on = null, line, column }) {
     nonce: `${Date.now()}:${++jumpSequence}`,
   };
   const current = shared("herdr-ade.editorJump");
-  const jumps = current && typeof current === "object" && !current.nonce ? { ...current } : {};
+  const jumps = current && typeof current === "object" ? { ...current } : {};
   jumps[key] = request;
   setShared("herdr-ade.editorJump", jumps);
   return request;

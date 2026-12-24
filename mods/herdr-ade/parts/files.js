@@ -115,8 +115,6 @@ export class Files {
   // Key commands ("herdr-ade.<name>" in keys.json) reach every shown copy; this
   // part takes the host's "focus" (pane.go, and after a popup closes) and the
   // delete binding, because a click alone gives a layout block no keyboard.
-  static COMMANDS = ["focus", "deleteSelected"];
-
   command(name) {
     if (name === "focus") { if (this.isVisible()) this.h?.focus(); return; }
     if (name === "deleteSelected" && this.isVisible() && !this.loading && this.root) this.openDeleteDialog();
@@ -655,8 +653,7 @@ export class Files {
   // Right-click on the empty space below the tree: new file or folder in the root.
   rootMenu() {
     if (!this.root) return;
-    const activeSpace = spaces().find((s) => s.active)?.id;
-    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: 112, props: { part: "fileMenu", blank: true, dir: true, root: this.root, on: this.on, space: activeSpace } });
+    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: 112, props: { part: "fileMenu", blank: true, root: this.root, on: this.on } });
   }
 
   // The tree holds the keyboard after a click, so Delete (Backspace on a Mac

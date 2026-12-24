@@ -3,8 +3,6 @@ import { resolveHostPath } from "./fileops.js";
 
 const platform = () => window()?.platform ?? "linux";
 
-export { resolveHostPath };
-
 // Opens a folder, or reveals/selects a file, in Finder / Explorer / the desktop's file manager.
 export async function reveal(path, { dir = true, on = null } = {}) {
   const target = await resolveHostPath(path, on);

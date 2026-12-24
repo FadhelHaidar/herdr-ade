@@ -31,7 +31,7 @@ const CHUNK = 60_000;
 export const MAX_REMOTE_BYTES = 512 * 1024;
 
 // A shell exit is one byte, so a status like 409 would arrive as 153.
-const EXIT = { conflict: 40, noHasher: 3, noDecoder: 4, write: 5, rename: 6 };
+const EXIT = { conflict: 40, noHasher: 3, noDecoder: 4 };
 
 // $1 path, $2 expected SHA-256 (or "-" for a file that must not exist yet),
 // $3.. base64 text in chunks. Keeps the target's mode (and so its +x bit) by

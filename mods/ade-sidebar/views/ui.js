@@ -17,7 +17,7 @@ export const TEXT = {
   body: 13,
 };
 export const RADIUS = { small: 4, control: 6, row: 6, card: 8 };
-export const SIZE = { group: 30, menu: 31, row: 28, icon: 26, iconSmall: 20 };
+export const SIZE = { menu: 31, row: 28, icon: 26 };
 
 // Apply a 2-hex-digit alpha channel to any #rgb / #rrggbb / #rrggbbaa color.
 export function withAlpha(color, alpha) {

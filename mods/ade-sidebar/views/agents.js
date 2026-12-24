@@ -63,26 +63,13 @@ export function agentLabel(spaceList = spaces(), paneList = panes()) {
   };
 }
 
-// An agent's status mark; compact: a ! for blocked where a header already says "Needs you".
-export function statusMark(t, status, compact = false) {
+// An agent's status mark.
+export function statusMark(t, status) {
   const a = { status };
   const color = t[a.status] ?? t.dim;
   const slot = (child) => div().w(20).h(20).flex_none().flex().items_center().justify_center().child(child);
   if (a.status === "working")
     return slot(Icon("spinner").size(12).text_color(t.working).spin(900));
-  if (a.status === "blocked" && compact)
-    return div()
-      .size(14)
-      .flex_none()
-      .rounded(4)
-      .bg(t.blocked + "26")
-      .text_size(TEXT.avatar)
-      .font_bold()
-      .text_color(t.blocked)
-      .flex()
-      .items_center()
-      .justify_center()
-      .child("!");
   if (a.status === "blocked")
     return div()
       .flex_none()

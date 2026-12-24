@@ -1,4 +1,4 @@
-// Worktree removal dialog: { space, action: "remove" }.
+// Worktree removal dialog: { space }.
 // Creation and opening live in `ade-new-worktree`.
 
 import { View, div, svg } from "gpui-kit";

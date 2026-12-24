@@ -1,6 +1,6 @@
 // The hover card beside a worktree row: its live ports and its note, drawn like Herdr's
 // menus. Opened by spaces.js as a window overlay with props
-// { view: "card", space, folder, machine }.
+// { view: "card", space }.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, theme, shared, setShared, closeOverlay, settings, spaces } from "herdr";

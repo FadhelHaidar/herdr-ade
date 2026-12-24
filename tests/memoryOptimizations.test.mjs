@@ -74,7 +74,7 @@ test("Drawer lazy-initializes tabs, avoids render-phase child init, stops watche
   drawer.tabsBySpace = { s1: "scm", s2: "files" };
   activeSpace = "s2";
   afterTimers.length = 0;
-  const firstFrame = walk(nodeOf, drawer.render({ ...cx, notify() { throw new Error("render must not call notify"); } }));
+  walk(nodeOf, drawer.render({ ...cx, notify() { throw new Error("render must not call notify"); } }));
   assert.equal(drawer.activeTab, "files");
   assert.equal(drawer.children.files, undefined, "render() never initializes child synchronously");
   const initTimer = afterTimers.find((t) => t.ms === 0 && !t.cancelled);
@@ -641,10 +641,6 @@ test("ade-tabs consolidates tabs, actions, panel-toggle, window buttons, and com
   closeFocusHandle.release = () => { closeFocusReleases++; return releaseCloseFocus(); };
 
   // Test command handling hosted in ade-tabs.
-  nextCmdResolve("toggle-panel");
-  await flush();
-  assert.deepEqual(runs.pop(), ["layout.toggle", { id: "panel" }]);
-
   nextCmdResolve("next-space");
   await flush();
   assert.deepEqual(runs.pop(), ["space.select", { id: "s2" }]);

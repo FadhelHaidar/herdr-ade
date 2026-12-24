@@ -48,9 +48,9 @@ export default class NewWorktree extends View {
     this.agent = localStorage.getItem("agent");
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
-    this.search = this.field_(cx, "", MODES.find((m) => m.id === this.mode).hint, (v, cx) => this.typed(v, cx));
-    this.branch = this.field_(cx, "", "branch name", () => {});
-    this.name = this.field_(cx, "", "Follows the folder name", () => {});
+    this.search = this.field_("", MODES.find((m) => m.id === this.mode).hint, (v, cx) => this.typed(v, cx));
+    this.branch = this.field_("", "branch name", () => {});
+    this.name = this.field_("", "Follows the folder name", () => {});
     (this.mode === "new" ? this.branch : this.search).focus();
     if (!checking()) {
       cx.spawn(async (cx) => this.load(p.folder, cx));
@@ -82,7 +82,7 @@ export default class NewWorktree extends View {
     this.scroll = null;
   }
 
-  field_(cx, value, placeholder, onChange) {
+  field_(value, placeholder, onChange) {
     const state = InputState.new({ value, placeholder });
     state.on("change", (_e, cx) => { this.error = ""; onChange(state.value(), cx); cx.notify(); });
     state.on("submit", (_e, cx) => this.go(cx));

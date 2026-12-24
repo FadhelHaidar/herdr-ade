@@ -278,11 +278,11 @@ test("NavHistory enforces cap, deduplicates consecutive entries, truncates forwa
   const nav = new NavHistory(3);
   assert.equal(MAX_ENTRIES, 30);
 
-  assert.equal(nav.push({ space: "s1", tab: "t1", pane: "p1", kind: "tab" }), true);
-  assert.equal(nav.push({ space: "s1", tab: "t1", pane: "p1", kind: "tab" }), false); // dedup
-  assert.equal(nav.push({ space: "s1", tab: "t2", path: "/repo/a.js", root: "/repo", kind: "editor" }), true);
-  assert.equal(nav.push({ space: "s1", tab: "t3", pane: "p3", kind: "tab" }), true);
-  assert.equal(nav.push({ space: "s1", tab: "t4", pane: "p4", kind: "tab" }), true);
+  assert.equal(nav.push({ space: "s1", tab: "t1", pane: "p1" }), true);
+  assert.equal(nav.push({ space: "s1", tab: "t1", pane: "p1" }), false); // dedup
+  assert.equal(nav.push({ space: "s1", tab: "t2", path: "/repo/a.js", root: "/repo" }), true);
+  assert.equal(nav.push({ space: "s1", tab: "t3", pane: "p3" }), true);
+  assert.equal(nav.push({ space: "s1", tab: "t4", pane: "p4" }), true);
   assert.equal(nav.entries.length, 3); // capped at 3 (t1 evicted)
 
   // Suppose terminal t3 closed, editor t2 closed (but has path so can reopen), t4 is live.
@@ -297,7 +297,7 @@ test("NavHistory enforces cap, deduplicates consecutive entries, truncates forwa
 
   // Pushing after stepping back truncates forward entries.
   nav.step(-1, isLive);
-  nav.push({ space: "s1", tab: "t5", pane: "p5", kind: "tab" });
+  nav.push({ space: "s1", tab: "t5", pane: "p5" });
   assert.equal(nav.index, nav.entries.length - 1);
   assert.equal(nav.current().tab, "t5");
 });

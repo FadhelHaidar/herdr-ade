@@ -77,7 +77,7 @@ sections the Files tree (`docs/images/files.png`), the editor (`docs/images/edit
 Control drawer (`docs/images/source-control.png`), the Diff tab (`docs/images/diff.png`), Project
 Search (`docs/images/search.png`) and the Finder (`docs/images/finder.png`).
 Retake them after a visible change.
-`ade-menu` only offers dark themes (`graphite`, `ink`, `moss`, `atom-one-dark`), and `app.theme` cannot switch to the bundled light themes (`themes/herdr-ade-*light.json`), so every shot uses dark mode (`atom-one-dark`).
+Every shot uses dark mode: `app.theme` cannot switch to the bundled light themes (`themes/herdr-ade-*light.json`).
 Then resize to 1600 px before you commit:
 
 ```sh

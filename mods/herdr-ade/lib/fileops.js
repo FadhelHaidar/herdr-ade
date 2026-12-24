@@ -175,17 +175,6 @@ export async function removeManyPermanently(paths, on = null) {
   return list.length;
 }
 
-export async function remove(path, on) {
-  if (localWindows(on)) return powershell(`param($p)
-    Add-Type -AssemblyName Microsoft.VisualBasic
-    if (Test-Path -LiteralPath $p -PathType Container) {
-      [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
-    } else {
-      [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
-    }`, [path]);
-  ok(await sh('if [ -x /usr/bin/trash ]; then /usr/bin/trash -- "$1"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$1"; else echo "Trash is unavailable" >&2; exit 1; fi', [path], on));
-}
-
 // Opens a file with the system's default app (local paths, plus WSL paths on Windows).
 export async function openDefault(path, on = null) {
   const target = await resolveHostPath(path, on);

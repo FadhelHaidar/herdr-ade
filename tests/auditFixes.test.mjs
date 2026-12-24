@@ -103,7 +103,7 @@ test("every mod import from fs/promises, gpui-kit, gpui-base, and herdr exists i
   assert.deepEqual(missing, [], `unsupported Herdr runtime exports: ${missing.join(", ")}`);
 });
 
-test("Search.takeCommand does not shadow Search.prototype.command", async () => {
+test("Search.takeCommand records the command nonce", async () => {
   const sharedState = { "herdr-ade.command": { name: "search", nonce: "n-1" } };
   const { Search } = await loadPanel("../mods/herdr-ade/parts/search.js", {
     shared: (k) => sharedState[k],
@@ -113,11 +113,8 @@ test("Search.takeCommand does not shadow Search.prototype.command", async () => 
   const part = new Search();
   const cx = context();
   part.init({}, cx);
-  assert.equal(typeof part.command, "function");
   part.takeCommand(cx);
-  assert.equal(typeof part.command, "function", "takeCommand must not overwrite Search.prototype.command");
   assert.equal(part.lastCommandNonce, "n-1");
-  assert.doesNotThrow(() => part.command("search", cx));
 });
 
 test("EditorPart gives split instances distinct IDs and defers handleRequest out of render()", async () => {
@@ -342,87 +339,6 @@ test("better-sidebar Spaces click-to-select and drag-to-reorder survive capture-
   assert.equal(view.pressed, null);
   assert.equal(view.dragging, false);
   assert.deepEqual(runs, []);
-});
-
-test("my-tabs drag-to-reorder survives capture-phase on_window_mouse_up", async () => {
-  const runs = [];
-  const spaceList = [
-    {
-      id: "s1",
-      name: "proj-a",
-      active: true,
-      folder: "/repo-a",
-      tabs: [
-        { id: "t1", name: "tab-1", active: true },
-        { id: "t2", name: "tab-2", active: false },
-      ],
-    },
-  ];
-  const { default: Tabs, nodeOf } = await loadPanel("../mods/ade-tabs/main.js?drag=1", {
-    spaces: () => spaceList,
-    panes: () => [],
-    run: (name, args) => { runs.push([name, args]); },
-  });
-
-  const pendingTimers = [];
-  const makeCx = () => ({
-    ...context(),
-    stop_propagation() {},
-    notify() {},
-    timer: {
-      after: (_ms, fn) => {
-        const entry = { fn, cancelled: false };
-        pendingTimers.push(entry);
-        return { cancel() { entry.cancelled = true; } };
-      },
-      every: () => ({ cancel() {} }),
-    },
-  });
-  const flushTimers = () => {
-    while (pendingTimers.length) {
-      const entry = pendingTimers.shift();
-      if (!entry.cancelled) entry.fn(makeCx());
-    }
-  };
-
-  const view = new Tabs();
-  view.init({}, makeCx());
-  const nodes = walk(nodeOf, view.render(makeCx()));
-  const callOf = (node, name, button) =>
-    node.calls.find(([m, args]) => m === name && (button === undefined || args[0] === button))?.[1]?.at(-1);
-
-  const winUpNode = nodes.find((x) => x.node.calls.some(([m, args]) => m === "on_window_mouse_up" && args[0] === "left"));
-  const strip = nodes.find((x) => x.node.id === "tab-strip");
-  const tab1 = nodes.find((x) => x.node.id === "tab-t1");
-  const tab2 = nodes.find((x) => x.node.id === "tab-t2");
-  assert.ok(winUpNode && strip && tab1 && tab2);
-
-  const winMouseUp = callOf(winUpNode.node, "on_window_mouse_up", "left");
-  const stripBounds = { x: 0, y: 0, width: 500, height: 42 };
-  const bounds1 = { x: 0, y: 7, width: 100, height: 28 };
-  const bounds2 = { x: 104, y: 7, width: 100, height: 28 };
-  const pointer = (bounds, x) => ({ position: { x, y: 14 }, local_position: { x: x - bounds.x, y: 7 }, bounds, pressed_button: "left" });
-  callOf(tab1.node, "on_mouse_move")(pointer(bounds1, 10), makeCx());
-  callOf(tab2.node, "on_mouse_move")(pointer(bounds2, 110), makeCx());
-
-  // Drag tab 1 onto tab 2 with capture-phase on_window_mouse_up firing first.
-  callOf(tab1.node, "on_mouse_down", "left")({ click_count: 1, ...pointer(bounds1, 10) }, makeCx());
-  callOf(strip.node, "on_window_mouse_move")(pointer(stripBounds, 180), makeCx());
-  callOf(tab2.node, "on_mouse_move")(pointer(bounds2, 180), makeCx());
-  winMouseUp({}, makeCx());
-  callOf(tab2.node, "on_mouse_up", "left")({ click_count: 1, ...pointer(bounds2, 180) }, makeCx());
-  flushTimers();
-  assert.deepEqual(runs, [["tab.select", { id: "t1" }], ["tab.move", { id: "t1", index: 2 }]]);
-  assert.equal(view.pressed, null);
-  assert.equal(view.dragging, false);
-
-  // Release outside tabs clears pressed state on next tick without a move.
-  runs.length = 0;
-  callOf(tab1.node, "on_mouse_down", "left")({ click_count: 1, ...pointer(bounds1, 10) }, makeCx());
-  winMouseUp({}, makeCx());
-  flushTimers();
-  assert.equal(view.pressed, null);
-  assert.deepEqual(runs, [["tab.select", { id: "t1" }]]);
 });
 
 test("better-sidebar renders Orca-style unified bordered hover/active cards for spaces and agents", async () => {

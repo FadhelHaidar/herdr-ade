@@ -10,12 +10,12 @@ function spaceOrder() {
   return [...known, ...live.filter((id) => !known.includes(id))];
 }
 
-function subTree(all, addr, childrenByParent, seen = new Set([addr])) {
+function subTree(addr, childrenByParent, seen = new Set([addr])) {
   const kids = childrenByParent.get(addr) ?? [];
   return kids.flatMap((k) => {
     if (seen.has(k.address)) return [];
     seen.add(k.address);
-    return [k.address, ...subTree(all, k.address, childrenByParent, seen)];
+    return [k.address, ...subTree(k.address, childrenByParent, seen)];
   });
 }
 
@@ -46,7 +46,7 @@ export function stepAgent(dir) {
     bucket.push(a);
   }
   const order = spaceOrder().flatMap((id) =>
-    (bySpace.get(id) ?? []).flatMap((a) => [a.address, ...subTree(all, a.address, childrenByParent).filter((x) => status.has(x))]));
+    (bySpace.get(id) ?? []).flatMap((a) => [a.address, ...subTree(a.address, childrenByParent).filter((x) => status.has(x))]));
   const at = order.indexOf(focused()?.agent);
   if (at < 0) return run(dir > 0 ? "agent.next" : "agent.prev", {});
   run("agent.focus", { terminal: order[(at + dir + order.length) % order.length] });

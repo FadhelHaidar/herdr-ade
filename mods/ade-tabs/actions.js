@@ -3,7 +3,7 @@
 // standalone ade-actions menu/editor overlays on demand (0 extra idle QuickJS VMs).
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, HoverCard } from "gpui-base";
-import { run, openOverlay, shared, setShared, home, focused, panes, spaces, settings, keys, window } from "herdr";
+import { run, openOverlay, shared, setShared, home, focused, panes, spaces, settings, window } from "herdr";
 
 const OVERLAY_MOD = "ade-actions";
 const KEY = "ade.actions";
@@ -23,47 +23,10 @@ const primary = ({ list, last }) => list.find((a) => a.id === last) ?? list[0];
 const editor = (id) => openOverlay({ mod: OVERLAY_MOD, kind: "dialog", width: 440, height: 410, props: { actions: "edit", id } });
 const underBar = (press) => press && { x: press.x - 8, y: 42 * (Number(settings()?.zoom) || 1) };
 
-function hasMod(raw, mod) {
-  return raw.trim().split(/\s+/).some((stroke) => {
-    const parts = stroke.split("-");
-    parts.pop();
-    return parts.some((p) => p.toLowerCase() === mod);
-  });
-}
-
-function keyOf(action) {
-  const all = keys();
-  if (!Array.isArray(all)) return "";
-  const mac = window()?.platform === "macos";
-  let k = null;
-  for (const section of ["layout:herdr-ade", "global"]) {
-    const candidates = all.filter((b) => b.section === section && b.action === action && b.keys?.trim());
-    const usable = mac ? candidates : candidates.filter((b) => !hasMod(b.keys, "cmd"));
-    k = usable.find((b) => hasMod(b.keys, mac ? "cmd" : "ctrl") || hasMod(b.keys, "secondary")) ?? usable[0] ?? null;
-    if (k) break;
-  }
-  if (!k?.keys?.trim()) return "";
-  const names = mac ? { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", fn: "fn" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Super", fn: "Fn" };
-  const alias = { secondary: mac ? "cmd" : "ctrl", super: "cmd", win: "cmd", option: "alt" };
-  const pretty = { pageup: "PgUp", pagedown: "PgDn", escape: "Esc", enter: "Enter", return: "Enter", space: "Space" };
-  return k.keys.trim().split(/\s+/).map((stroke) => {
-    const parts = stroke.split("-");
-    let key = parts.pop();
-    if (key === "") { key = "-"; parts.pop(); }
-    const held = new Set(parts.map((m) => alias[m.toLowerCase()] ?? m.toLowerCase()));
-    if (/^[A-Z]$/.test(key)) held.add("shift");
-    const lower = key.toLowerCase();
-    const label = pretty[lower] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + lower.slice(1));
-    return [...Object.keys(names).filter((m) => held.has(m)).map((m) => names[m]), label].join(mac ? "" : "+");
-  }).join(" ");
-}
-
-function tip(hot, t, id, label, trigger, { action, hint, below, delay = 150 } = {}) {
-  const key = action ? keyOf(action) : "";
-  return HoverCard.new(`tip-${id}`).anchor(below ? "top_center" : "bottom_center").open_delay(delay).close_delay(0).trigger(trigger)
+function tip(hot, t, id, label, trigger, { below } = {}) {
+  return HoverCard.new(`tip-${id}`).anchor(below ? "top_center" : "bottom_center").open_delay(150).close_delay(0).trigger(trigger)
     .content(hot !== id ? div() : v_flex().when(below, (el) => el.mt(4)).when(!below, (el) => el.mb(4)).px(8).py(4).rounded(6).border(1).border_color(t.border).bg(t.chrome).shadow_md().text_size(12).text_color(t.foreground)
-      .child(div().child(key ? `${label} (${key})` : label))
-      .when(Boolean(hint), (el) => el.child(div().text_color(t.muted).child(hint))));
+      .child(div().child(label)));
 }
 
 // Where the action runs. A copy of open-vscode's `folderOf`, which a mod cannot import:
@@ -79,7 +42,7 @@ function folderOf(f, space, all) {
     || "";
 }
 
-export function runAction(a) {
+function runAction(a) {
   const s = state();
   if (s.last !== a.id) setShared(KEY, { ...s, last: a.id });
   const f = focused();

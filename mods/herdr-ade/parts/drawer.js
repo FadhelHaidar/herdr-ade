@@ -35,9 +35,8 @@ export class Drawer {
     const live = spaces();
     const activeSpace = live.find((s) => s.active);
     this.space = activeSpace?.id ?? null;
-    const enabled = this.enabledTabs();
     const initial = this.space ? this.tabsBySpace[this.space] : null;
-    this.activeTab = initial && enabled.includes(initial) ? initial : (enabled.includes("scm") ? "scm" : enabled[0]);
+    this.activeTab = initial && VALID_TABS.includes(initial) ? initial : "scm";
     const bootCmd = shared("herdr-ade.command");
     const staleBootCmd = bootCmd && (!bootCmd.at || Date.now() - bootCmd.at > 2000);
     this.lastCommandNonce = staleBootCmd ? bootCmd.nonce : null;
@@ -55,13 +54,6 @@ export class Drawer {
     if (!checking()) {
       this.cleanupTask = cx.timer.every(CLEANUP_MS, () => this.tickCleanup());
     }
-  }
-
-  enabledTabs() {
-    const configured = shared("workspace.panels");
-    if (!Array.isArray(configured)) return VALID_TABS;
-    const valid = configured.filter((id) => VALID_TABS.includes(id));
-    return valid.length ? valid : VALID_TABS;
   }
 
   isPanelVisible() {
@@ -147,9 +139,8 @@ export class Drawer {
     const space = spaces().find((s) => s.active);
     if (!space || space.id === this.space) return;
     this.space = space.id;
-    const enabled = this.enabledTabs();
     const stored = this.tabsBySpace[space.id];
-    if (stored && enabled.includes(stored)) {
+    if (stored && VALID_TABS.includes(stored)) {
       if (stored !== this.activeTab) {
         this.children[this.activeTab]?.onHide?.();
         if (this.activeTab === "search") this.searchHiddenAt = Date.now();
@@ -265,7 +256,6 @@ export class Drawer {
     this.clearCommandTask = null;
     this.cleanupTask?.cancel?.();
     this.cleanupTask = null;
-    await this.tabs?.close?.(cx);
     for (const child of Object.values(this.children)) await child?.close?.(cx);
     this.children = {};
   }

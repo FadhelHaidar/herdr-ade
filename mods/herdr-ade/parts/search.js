@@ -3,7 +3,7 @@
 // line, the same entry point the Files tree and terminal links use.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
-import { theme, settings, shared, run, layout } from "herdr";
+import { theme, settings, shared, layout } from "herdr";
 import { t, locale } from "../lib/i18n.js";
 import { search, groupByFile, previewSegments, replaceInFiles } from "../lib/search.js";
 import { invalidate } from "../lib/repoCache.js";
@@ -16,22 +16,10 @@ import { iconSize, radius, space, type } from "../lib/tokens.js";
 const DEBOUNCE_MS = 250;
 
 export class Search {
-  static COMMANDS = ["search"];
-
-  // The key also brings the panel forward: searching a panel nobody can see is
-  // nothing, and the input only takes the keyboard once the tab is shown.
-  command(name, cx) {
-    if (name !== "search") return;
-    run("layout.show", { id: "panel" });
-    this.input.focus();
-    this.focusTask?.cancel();
-    this.focusTask = cx.timer.after(60, (cx) => { this.focusTask = null; this.input.focus(); cx.notify(); });
-  }
-
   init(p, cx) {
     this.visibilityCheck = p?.isVisible ?? null;
     this.makeInput();
-    this.root = null; this.on = null; this.context = null;
+    this.root = null; this.on = null;
     this.query = ""; this.groups = []; this.hits = 0; this.tool = null;
     this.caseSensitive = false; this.replaceOpen = false; this.replaceValue = "";
     this.replaceInput = null; this.replacing = false; this.replaceNote = null; this.confirmReplaceAll = false;

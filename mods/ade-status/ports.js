@@ -121,7 +121,7 @@ export class PortsController {
     const v = this.viewport;
     const b = this.anchor ?? (v && { x: v.width - 40, y: v.height - 24, width: 32, height: 20 });
     const at = b ? { x: Math.max(8, b.x + b.width - SIZE.width * zoom), y: Math.max(8, b.y - height * zoom - 6) } : "pointer";
-    const id = openOverlay({ mod: "ade-ports", kind: "popup", at, props: { view: "popup", height }, width: SIZE.width, height });
+    const id = openOverlay({ mod: "ade-ports", kind: "popup", at, props: { height }, width: SIZE.width, height });
     setShared(OPEN_KEY, { id });
     if (cx) {
       this.scan(cx);

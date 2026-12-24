@@ -137,7 +137,7 @@ The full window at the top of this page is the editor beside the Files tree, wit
 
 ![Editor on a modified file beside the Source Control drawer](docs/images/editor.png)
 
-Tabs can show writable files from any machine in the space (or read-only views when `readonly` is set).
+Tabs can show writable files from any machine in the space.
 Supported types: text, Markdown (`.md`, `.mdx`, `.markdown`), Mermaid (`.mmd`, `.mermaid`), SVG (`.svg`), and images.
 Markdown and Mermaid files open with **`Edit | Split | Preview`** (default Split), and Mermaid cards in Markdown preview include a Code / Diagram toggle.
 The built-in renderer supports `flowchart`/`graph`, `sequenceDiagram`, `stateDiagram`, `classDiagram`, `erDiagram`, and `pie`, with an optional local `mmdc` fallback for additional diagram types.

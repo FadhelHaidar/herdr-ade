@@ -93,7 +93,7 @@ export const PARTS = { host: Host, brand: Brand, diff: Diff, review: Review, edi
 | `review` | Shows the diff-and-comment dialog, sends notes with `hc send` (or copies to clipboard) |
 | `finder` | Shows quick file finder with live side-by-side preview, `:line[:col]` jumps, and recent files |
 | `fileMenu`, `filePrompt`, `fileDelete`, `unsaved` | Show file CRUD menus and the unsaved-close prompt (opened by `ade-tabs` on unsaved editors) |
-| `drawer` | Combines `drawerTabs` and lazy-mounted active `files` / `scm` / `search` in one VM, remembers active tab per space (`workspace.panels` filter), clears hidden search hits after 60 s, switches to and focuses `files`/`scm`/`search` on `herdr-ade.command` (then clears it), and forwards `focus` (to `files`/`scm`/`search`) and `deleteSelected` |
+| `drawer` | Combines `drawerTabs` and lazy-mounted active `files` / `scm` / `search` in one VM, remembers active tab per space, clears hidden search hits after 60 s, switches to and focuses `files`/`scm`/`search` on `herdr-ade.command` (then clears it), and forwards `focus` (to `files`/`scm`/`search`) and `deleteSelected` |
 
 `drawerTabs`, `files`, `scm`, and `search` are instantiated internally by `Drawer` rather than appearing in `PARTS`.
 
@@ -116,7 +116,7 @@ Libraries (`lib/`) that are not a UI:
 | `mermaid.js` | The pure-JS Mermaid parser, Markdown block splitter, and GPUI-safe SVG renderer, with the optional `mmdc` fallback |
 | `changes.js`, `fileops.js`, `fileLink.js`, `fileIcons.js`, `images.js` | Change/diff/hunk/history helpers, file CRUD, link parsing, icon map, image caching/transcoding/diffing/dimension parsing |
 | `navHistory.js` | Bounded Back/Forward navigation stack (`NavHistory`, `navEntryKey`, `MAX_ENTRIES = 30`) |
-| `agents.js` | Pure agent grouping/selection (`groupAgents`, `agentOrder`, `pickAgent`) |
+| `agents.js` | Which agent a review or note goes to (`pickAgent`) |
 | `i18n.js` | `en` and `zh` strings |
 | `tokens.js` | The UI scale (type, spacing, radius, icon sizes) the IDE parts share; shell mods mirror it by hand |
 | `ui.js`, `os.js`, `powershell.js` | Drawing helpers, OS reveal differences, Windows PowerShell escaping & invocation |

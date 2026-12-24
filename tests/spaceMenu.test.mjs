@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { context } = await import("./panelHarness.mjs");
 const sharedMap = {};
 const overlays = { opened: [], closed: [] };
 const { Spaces } = await import("./panelHarness.mjs").then((h) => h.loadPanel("../mods/ade-sidebar/views/spaces.js", {

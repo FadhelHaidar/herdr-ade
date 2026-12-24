@@ -52,7 +52,6 @@ export const Button = { new: (id) => {
   return el;
 } };
 export const Textarea = { new: () => div() };
-export const Popover = { new: () => div() };
 export const HoverCard = { new: (id) => {
   const el = div();
   el.__node.tag = "hover_card";

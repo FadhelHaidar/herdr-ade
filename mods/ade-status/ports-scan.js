@@ -40,7 +40,7 @@ function parseListeners(out) {
       if (!m || !pid) continue;
       const port = Number(m[2]);
       const k = `${pid}:${port}`;
-      if (!seen.has(k)) seen.set(k, { pid, port, name, host: m[1] });
+      if (!seen.has(k)) seen.set(k, { pid, port, name });
     }
   }
   return [...seen.values()].sort((a, b) => a.port - b.port);

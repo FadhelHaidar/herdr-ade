@@ -26,7 +26,6 @@ export class NavHistory {
   push(entry) {
     if (!entry || (!entry.tab && !entry.pane && !entry.path)) return false;
     const normalized = {
-      kind: entry.kind ?? (entry.path ? "editor" : "tab"),
       space: entry.space ?? null,
       tab: entry.tab ?? null,
       pane: entry.pane ?? null,
@@ -39,7 +38,6 @@ export class NavHistory {
     const cur = this.current();
     if (cur && navEntryKey(cur) === navEntryKey(normalized)) {
       if (normalized.path && !cur.path) cur.path = normalized.path;
-      if (normalized.kind !== "tab" && cur.kind === "tab") cur.kind = normalized.kind;
       if (normalized.line != null) cur.line = normalized.line;
       if (normalized.column != null) cur.column = normalized.column;
       if (normalized.root && !cur.root) cur.root = normalized.root;

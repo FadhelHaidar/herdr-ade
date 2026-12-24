@@ -12,7 +12,7 @@ export function findNode(node, id) {
   return null;
 }
 
-export function togglePanel(root) {
+function togglePanel(root) {
   const panel = findNode(root, "panel");
   if (panel) run("layout.toggle", { id: panel.id });
 }

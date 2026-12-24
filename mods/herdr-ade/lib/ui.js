@@ -3,7 +3,6 @@ import { iconSize, radius, space, type } from "./tokens.js";
 
 const ICON = "mods/herdr-ade/icons";
 export const icon = (name, size = iconSize.inline) => svg(`${ICON}/${name}.svg`).size(size).flex_none();
-export const stop = (_e, cx) => cx.stop_propagation();
 
 // herdr-ade's agent dots: running pulses, waiting is yellow, finished is green.
 export function dot(status, t) {

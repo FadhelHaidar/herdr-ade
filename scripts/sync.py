@@ -10,7 +10,6 @@ import shlex
 import shutil
 import stat
 import subprocess
-import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 PRESERVED_NAMES = {"jsconfig.json", "runtime.json"}

@@ -2,7 +2,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand, checking } from "herdr";
 import { renderActionsControl, deleteAction } from "./actions.js";
-import { renderPanelToggle, togglePanel, panelToggleButton, findNode } from "./panel-toggle.js";
+import { renderPanelToggle, panelToggleButton, findNode } from "./panel-toggle.js";
 import { stepSpace, stepAgent } from "./space-nav.js";
 
 // Whether a space is a linked git worktree (as the menu mod tells), from its first terminal's folder.
@@ -51,7 +51,7 @@ function closeTab(id, cx, ask = false) {
   cx.spawn(async () => {
     try {
       const linked = await isWorktree(s).catch(() => false);
-      if (linked) openOverlay({ mod: "ade-worktree", kind: "dialog", width: 460, height: 350, props: { space: s.id, action: "remove" } });
+      if (linked) openOverlay({ mod: "ade-worktree", kind: "dialog", width: 460, height: 350, props: { space: s.id } });
       else run("tab.close", { id: tab });
     } finally {
       closingTabs.delete(tab);
@@ -141,7 +141,6 @@ export default class Tabs extends View {
         if (c === "close-tab" || c.startsWith("close-tab:")) closeTab(c.slice("close-tab:".length), cx, c === "close-tab");
         else if (c === "close-pane" || c.startsWith("close-pane:")) closePane(c.slice("close-pane:".length), cx, c === "close-pane");
         else if (c.startsWith("delete-action:")) deleteAction(c.slice("delete-action:".length));
-        else if (c === "toggle-panel") togglePanel(layout());
         else if (c === "next-space") stepSpace(1);
         else if (c === "prev-space") stepSpace(-1);
         else if (c === "next-agent") stepAgent(1);

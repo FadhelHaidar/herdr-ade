@@ -4,13 +4,11 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, updates, layout } from "herdr";
 import { findNode } from "./find-node.js";
-import { inlineAgents, readAgents, tally, subTree, allSpaceIds } from "./space-agents.js";
+import { inlineAgents, tally, subTree, allSpaceIds } from "./space-agents.js";
 import { kidStatus } from "./agents.js";
 
 export class Footer {
-  init() {}
-
-  render(sharedAgentView = null) {
+  render(sharedAgentView) {
     const t = theme();
     const collapsed = (findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
     const row = (id, icon, label, dim, action) => h_flex().id(id).h(28).px(8).gap(9).items_center().rounded(8)
@@ -26,8 +24,7 @@ export class Footer {
   }
 
   // "6 agents · 3 need you" while agents show in spaces; colored count jumps to the first.
-  summary(t, sharedAgentView = null) {
-    const view = sharedAgentView ?? readAgents();
+  summary(t, view) {
     const { count, blocked } = tally(view, allSpaceIds());
     if (!count) return div();
     return h_flex().flex_none().gap(4).items_center().pr(4).text_size(12).text_color(t.dim)

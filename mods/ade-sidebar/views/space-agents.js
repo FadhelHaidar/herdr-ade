@@ -13,7 +13,7 @@ export const inlineAgents = () => shared(INLINE_KEY) ?? true;
 const urgent = (statuses) => statuses.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
 
 // Everything one render needs: top-level agents per space and every live terminal.
-export function readAgents() {
+function readAgents() {
   const listed = agents();
   const all = terminals();
   const status = new Map(listed.map((a) => [a.address, a.status]));

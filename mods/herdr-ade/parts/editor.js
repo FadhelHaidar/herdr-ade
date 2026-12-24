@@ -88,9 +88,6 @@ export function pickScrollRestoreIndex(saved, heights, count, currentViewportH =
     const idx = Math.min(count - 1, Math.max(0, Math.round(frac * count) - 1));
     return idx > 0 ? idx : null;
   }
-  if (Number.isInteger(saved.bottomIdx) && saved.bottomIdx > 0) {
-    return Math.min(count - 1, saved.bottomIdx);
-  }
   return null;
 }
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
@@ -184,7 +181,6 @@ export class EditorPart {
 
   init(p, cx) {
     this.path = p.path; this.on = p.on ?? null; this.root = p.root ?? null; this.space = p.space ?? null;
-    this.paneId = p.pane ?? null;
     this.isSplit = p.split === true;
     this.closed = false;
     this.rootFocus = cx.focus_handle?.() ?? null;
@@ -221,7 +217,6 @@ export class EditorPart {
     this.lastSplitText = null;
     this.lastSplitSegments = null;
     this.recoveryTask = null;
-    this.readonly = p.readonly === true;
     this.autoSave = localStorage.getItem(AUTOSAVE_KEY) === "on";
     this.wrap = localStorage.getItem(WRAP_KEY) === "on";
     this.state = null; this.saved = null; this.dirty = false; this.banner = null; this.request = null;
@@ -276,10 +271,8 @@ export class EditorPart {
         this.makeState(text);
         await this.writeSvgCache(text);
         this.kind = "svg";
-        if (!this.readonly) {
-          const rec = await fs.readFile(this.recovery, "utf8").catch(() => null);
-          if (rec !== null && rec !== text) this.banner = { kind: "recover", text: rec };
-        }
+        const rec = await fs.readFile(this.recovery, "utf8").catch(() => null);
+        if (rec !== null && rec !== text) this.banner = { kind: "recover", text: rec };
         this.scheduleInitialFocus(cx);
         return;
       }
@@ -309,10 +302,8 @@ export class EditorPart {
       if (this.kind === "mermaid" || this.kind === "markdown") {
         await this.syncMermaid(text, theme(), cx);
       }
-      if (!this.readonly) {
-        const rec = await fs.readFile(this.recovery, "utf8").catch(() => null);
-        if (rec !== null && rec !== text) this.banner = { kind: "recover", text: rec };
-      }
+      const rec = await fs.readFile(this.recovery, "utf8").catch(() => null);
+      if (rec !== null && rec !== text) this.banner = { kind: "recover", text: rec };
       this.scheduleInitialFocus(cx);
     } catch (e) {
       this.kind = "error"; this.error = String(e?.message ?? e);
@@ -334,18 +325,16 @@ export class EditorPart {
     this.mdScrollVerifyTask?.cancel?.(); this.mdScrollVerifyTask = null;
   }
 
-  captureMdScroll({ allowZero = true } = {}) {
+  captureMdScroll() {
     if (this.closed || !this.mdScroll || this.restoringMdScroll) return;
     const off = this.mdScroll.offset?.();
     const vp = this.mdScroll.viewport_size?.();
     const cs = this.mdScroll.content_size?.();
     if (!off || typeof off.y !== "number" || !vp || !(vp.height > 0) || !cs || !(cs.height > 0)) return;
     const y = Math.max(0, Math.abs(off.y));
-    if (!allowZero && y < 1) return;
     const count = this.lastSplitSegments?.length ?? 0;
     const topIdx = blockTopIndex(y, this.mdBlockHeights, count);
-    const bottomIdx = pickScrollRestoreIndex({ y, viewportH: vp.height, contentH: cs.height }, this.mdBlockHeights, count, vp.height, this.mode) ?? 0;
-    this.savedMdScroll = { y, viewportH: vp.height, contentH: cs.height, topIdx, bottomIdx, mode: this.mode };
+    this.savedMdScroll = { y, viewportH: vp.height, contentH: cs.height, topIdx, mode: this.mode };
   }
 
   // Captures scrollbar thumb drags on mouse release without putting a JS hook
@@ -517,7 +506,7 @@ export class EditorPart {
   makeState(text) {
     const th = theme(), ext = this.path.includes(".") ? this.path.split(".").pop().toLowerCase() : "txt";
     this.state = EditorState.new({
-      language: LANG[ext] ?? ext, value: text, readonly: this.readonly, soft_wrap: this.wrap,
+      language: LANG[ext] ?? ext, value: text, soft_wrap: this.wrap,
       font_family: settings().font_family, font_size: 13,
       syntax: { keyword: th.ansi5, string: th.ansi2, comment: th.dim, function: th.ansi4, type: th.ansi3, number: th.ansi1, constant: th.ansi6 },
     });
@@ -560,7 +549,7 @@ export class EditorPart {
   }
 
   queueRecovery(cx) {
-    if (this.readonly || !this.state) return;
+    if (!this.state) return;
     this.recoveryTask?.cancel();
     if (!this.dirty) { this.keepRecovery(); return; }
     this.recoveryTask = cx.timer.after(RECOVERY_MS, () => { this.recoveryTask = null; this.keepRecovery(); });
@@ -569,14 +558,14 @@ export class EditorPart {
   // Auto-save is off until the person turns it on in the toolbar: it writes
   // after a pause in typing, and a failed save stops it until the next change.
   queueAutoSave(cx) {
-    if (!this.autoSave || !this.dirty || this.readonly || this.saving || this.banner) return;
+    if (!this.autoSave || !this.dirty || this.saving || this.banner) return;
     this.autoSaveTask?.cancel();
     this.autoSaveTask = cx.timer.after(AUTOSAVE_MS, (cx) => { this.autoSaveTask = null; this.save(cx); });
   }
 
   // While unsaved, a copy lives in the mod's cache; it goes once saved or discarded.
   keepRecovery() {
-    if (this.readonly || !this.state) return;
+    if (!this.state) return;
     const text = this.dirty ? this.state.value() : null;
     const sig = text === null ? null : `${text.length}:${hash(text)}`;
     if (sig === this.recoveredHash) return;
@@ -592,7 +581,7 @@ export class EditorPart {
   }
 
   save(cx, then) {
-    if (this.readonly || !this.state || this.saving) return;
+    if (!this.state || this.saving) return;
     if (!this.dirty) { then?.(); return; }
     const text = this.state.value();
     this.saving = true; cx.notify();
@@ -831,7 +820,7 @@ export class EditorPart {
   }
 
   toggleComment(cx) {
-    if (!this.state || this.readonly) return;
+    if (!this.state) return;
     const text = this.state.value(), sel = this.state.selected_range() ?? { start: 0, end: 0 };
     const out = toggleComments(text, sel.start ?? 0, sel.end ?? sel.start ?? 0, commentLang(this.path));
     if (!out) return;
@@ -863,7 +852,7 @@ export class EditorPart {
   // the caret's own reveal is what brings a long line into view.
   takeJump(cx) {
     const jumps = shared("herdr-ade.editorJump");
-    const req = jumps?.[this.key] ?? (jumps?.key === this.key ? jumps : null);
+    const req = jumps?.[this.key];
     if (req && req.key === this.key && req.nonce !== this.jumpNonce
       && (req.space == null || this.space == null || req.space === this.space)) {
       this.jumpNonce = req.nonce;
@@ -892,8 +881,6 @@ export class EditorPart {
         const next = { ...current };
         delete next[this.key];
         setShared("herdr-ade.editorJump", Object.keys(next).length ? next : null);
-      } else if (current?.nonce === this.jumpNonce) {
-        setShared("herdr-ade.editorJump", null);
       }
       cx.notify();
     });
@@ -937,7 +924,7 @@ export class EditorPart {
     this.restoringMdScroll = false;
     this.savedMdScroll = null;
     this.mdBlockHeights = [];
-    if (this.dirty && this.state && !this.readonly) {
+    if (this.dirty && this.state) {
       await fs.mkdir(`${normalizedAppHome()}/${IMAGE_CACHE}/recovery`, { recursive: true }).catch(() => {});
       await fs.writeFile(this.recovery, this.state.value()).catch(() => {});
     }
@@ -1268,7 +1255,6 @@ export class EditorPart {
         .child(image(fileIcon(this.path, false, false, settings().dark)).size(16).flex_none())
         .child(div().flex_1().min_w(0).truncate().text_size(type.body).text_color(th.muted).child(rel))
         .when(this.dirty, (el) => el.child(div().size(7).rounded(4).bg(th.foreground).flex_none()))
-        .when(this.readonly && Boolean(this.state), (el) => el.child(div().text_size(type.meta).text_color(th.dim).child(t("readOnly"))))
         .when(showVisualControls, (el) => el
           .child(h_flex().p(space.xs).gap(space.xs).rounded(radius.control).bg(th.raised)
             .child(bgChip("canvas", t("bgCanvas")))
@@ -1282,7 +1268,7 @@ export class EditorPart {
           .child(toggleButton("img-reload", th, "undo", false, (_e, cx) => { cx.spawn(async (cx) => { await this.load(cx); }); }, t("refresh"))))
         .when(isRich, (el) => el.child(h_flex().p(space.xs).gap(space.xs).rounded(radius.control).bg(th.raised)
           .child(seg("edit", t("mdEdit"))).child(seg("split", t("mdSplit"))).child(seg("preview", t("mdPreview")))))
-        .when(Boolean(this.state) && !this.readonly && !(this.kind === "svg" && this.mode === "preview"), (el) => el
+        .when(Boolean(this.state) && !(this.kind === "svg" && this.mode === "preview"), (el) => el
           .child(toggleButton("ed-find", th, "search", Boolean(this.find), (_e, cx) => (this.find ? this.closeFind(cx) : this.openFind("find", cx)), t("findInFile")))
           .child(toggleButton("ed-wrap", th, "rows", this.wrap, (_e, cx) => this.toggleWrap(cx), t("softWrap")))
           .child(toggleButton("ed-autosave", th, "clock", this.autoSave, (_e, cx) => this.toggleAutoSave(cx), t("autoSave")))

@@ -598,7 +598,6 @@ test("the arrows walk the tree the panel holds the keyboard for", async () => {
 
 test("shift-delete routes the same dialog, and only for a visible panel", async () => {
   const { part, overlays, focused } = await localPanel();
-  assert.deepEqual(Files.COMMANDS, ["focus", "deleteSelected"], "the host dispatches only these");
 
   part.command("focus");
   assert.equal(focused(), 1, "the host's focus command puts the keyboard on the tree");

@@ -33,7 +33,7 @@ const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((
  */
 export function previewWindow(text, targetLine = null, maxLines = PREVIEW_MAX_LINES) {
   const src = String(text ?? "");
-  if (!src) return { lines: [], totalLines: 0, truncated: false };
+  if (!src) return { lines: [], totalLines: 0 };
   const clipped = src.length > PREVIEW_MAX_CHARS ? src.slice(0, PREVIEW_MAX_CHARS) : src;
   const all = clipped.replace(/\r?\n$/, "").split(/\r?\n/);
   const totalLines = all.length;
@@ -49,7 +49,7 @@ export function previewWindow(text, targetLine = null, maxLines = PREVIEW_MAX_LI
       hit: hitLine === i + 1,
     });
   }
-  return { lines, totalLines, truncated: src.length > PREVIEW_MAX_CHARS || endIdx < totalLines };
+  return { lines, totalLines };
 }
 
 async function nonRepoFiles(root, on) {
@@ -94,7 +94,6 @@ export function parseFinderQuery(raw) {
 // Subsequence match: consecutive letters, word starts and the file name score
 // higher; shorter paths win ties. Null when the query isn't in the path.
 function score(query, path) {
-  if (!query) return 0;
   const q = query.toLowerCase(), p = path.toLowerCase(), base = p.lastIndexOf("/") + 1;
   let s = 0, at = -1, run = 0;
   for (const ch of q) {

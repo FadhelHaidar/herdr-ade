@@ -1,23 +1,17 @@
 // Context menus (Herdr's items). Opened as a popup with
-// props { tab: "pane" | "tab" | "space" | "global", target }.
+// props { tab: "pane" | "tab" | "space", target }.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
 // a command "worktree" opens the worktree dialog instead.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared, checking, window } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared, checking, window } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
-
-// This Mac: its home; another machine: space.new starts in that machine's home by itself.
-const newSpaceArgs = () => {
-  const m = spaces().find((x) => x.id === focusedNow()?.space)?.machine ?? null;
-  return m ? { machine: m } : { machine: "", folder: home() };
-};
 
 // A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
 async function checkout(folder, on) {
@@ -75,15 +69,7 @@ function items(p, git) {
         git === "linked" ? ["Close & remove worktree", "worktree", { space: tg.id, action: "remove" }] : ["Close", "space.close", { id: tg.id }],
       ];
     default:
-      return [
-        // At home, not in the focused (maybe worktree) folder: a second space there shares its removal.
-        ["New space", "space.new", newSpaceArgs()],
-        ["Keybinds", "app.help", {}],
-        ["Theme: graphite", "app.theme", { name: "graphite" }],
-        ["Theme: ink", "app.theme", { name: "ink" }],
-        ["Theme: moss", "app.theme", { name: "moss" }],
-        ["Theme: atom one dark", "app.theme", { name: "atom-one-dark" }],
-      ];
+      return [];
   }
 }
 
@@ -91,7 +77,7 @@ const closes = (it) => it[0].startsWith("Close");
 
 function menuIcon(it) {
   const command = it[1];
-  const name = closes(it) ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "move-folder" ? "folder" : command === "note" ? "file-text" : command === "app.help" ? "terminal" : command === "app.theme" || command === "project-settings" ? "settings" : command === "pane.split" ? "panel-right" : command === "pane.zoom" ? "square" : "terminal";
+  const name = closes(it) ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "move-folder" ? "folder" : command === "note" ? "file-text" : command === "project-settings" ? "settings" : command === "pane.split" ? "panel-right" : command === "pane.zoom" ? "square" : "terminal";
   return `mods/herdr-ade/icons/${name}.svg`;
 }
 
@@ -176,7 +162,7 @@ export default class Menu extends View {
     closeOverlay(props()?.overlay);
     // Remove uses ade-worktree's restyled confirm.
     if (it[1] === "project-settings") openOverlay({ mod: "ade-project-settings", kind: "dialog", width: 660, height: 700, props: it[2] });
-    else if (it[1] === "worktree" && it[2].action === "remove") openOverlay({ mod: "ade-worktree", kind: "dialog", width: 460, height: 350, props: it[2] });
+    else if (it[1] === "worktree" && it[2].action === "remove") openOverlay({ mod: "ade-worktree", kind: "dialog", width: 460, height: 350, props: { space: it[2].space } });
     // New and open use the Create worktree dialog (ade-new-worktree); open starts on its Branch tab.
     else if (it[1] === "worktree") openOverlay({ mod: "ade-new-worktree", kind: "dialog", width: 560, height: 780, props: { space: it[2].space, ...(it[2].action === "open" ? { mode: "branch" } : {}) } });
     else if (it[1] === "move-folder") {
@@ -217,7 +203,7 @@ export default class Menu extends View {
       .children(
         list.map((it, i) =>
           v_flex()
-            .when(i > 0 && (closes(it) || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+            .when(i > 0 && closes(it), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
             .child(h_flex()
             .id(`mi-${i}`)
             .h(31)

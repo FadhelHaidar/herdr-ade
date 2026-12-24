@@ -86,7 +86,6 @@ class Host {
     if (ed?.path) {
       const jump = shared("herdr-ade.editorJump")?.[fileKey(ed.path, ed.on ?? null)];
       return {
-        kind: "editor",
         space: sp?.id ?? ed.space ?? null,
         tab: tab.id,
         pane,
@@ -100,7 +99,6 @@ class Host {
     const df = tab ? diffTabs()[tab.id] : null;
     if (df) {
       return {
-        kind: "diff",
         space: sp?.id ?? df.space ?? null,
         tab: tab.id,
         pane,
@@ -108,7 +106,7 @@ class Host {
         on: df.on ?? sp?.on ?? null,
       };
     }
-    return { kind: "tab", space: sp?.id ?? null, tab: tab?.id ?? null, pane };
+    return { space: sp?.id ?? null, tab: tab?.id ?? null, pane };
   }
 
   recordCurrent() {
