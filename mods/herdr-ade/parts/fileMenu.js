@@ -219,7 +219,7 @@ export class Unsaved {
   }
 
   answer(action) {
-    requestEditor(this.p.path, this.p.on ?? null, action, this.p.tab ?? null);
+    requestEditor(this.p.path, this.p.on ?? null, action, this.p.tab ?? null, this.p.pane ?? null);
     closeOverlay(props().overlay);
   }
 

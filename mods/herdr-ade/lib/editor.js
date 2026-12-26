@@ -2,7 +2,8 @@
 // tab whose only pane is the `editor` part. Herdr keeps those tabs (and their
 // props) with the space, so open files come back after a restart.
 // shared "herdr-ade.editors": { [tabId]: { path, on, space } } maps tabs to
-// files, and shared "herdr-ade.dirty": { [fileKey]: true } marks unsaved ones.
+// files, "herdr-ade.editorPanes": { [paneId]: { path, on, space, tab } } maps
+// split editor panes, and "herdr-ade.dirty": { [fileKey]: true } marks unsaved ones.
 import { spaces, panes, focused, run, shared, setShared } from "herdr";
 
 export const fileKey = (path, on) => `${on ?? ""}:${path}`;
@@ -58,6 +59,11 @@ export function editorTabs() {
   return v && typeof v === "object" ? v : {};
 }
 
+export function editorPanes() {
+  const v = shared("herdr-ade.editorPanes");
+  return v && typeof v === "object" ? v : {};
+}
+
 export function setDirty(path, on, dirty) {
   const all = { ...(shared("herdr-ade.dirty") ?? {}) }, key = fileKey(path, on);
   if (Boolean(all[key]) === dirty) return;
@@ -65,11 +71,14 @@ export function setDirty(path, on, dirty) {
   setShared("herdr-ade.dirty", all);
 }
 
-// Forgets tabs that no longer exist.
+// Forgets tabs and split panes that no longer exist.
 export function pruneEditors() {
   const live = new Set(spaces().flatMap((s) => s.tabs.map((t) => t.id)));
   const all = editorTabs(), kept = Object.fromEntries(Object.entries(all).filter(([id]) => live.has(id)));
   if (Object.keys(kept).length !== Object.keys(all).length) setShared("herdr-ade.editors", kept);
+  const livePanes = new Set(panes().map((p) => p.pane));
+  const allPanes = editorPanes(), keptPanes = Object.fromEntries(Object.entries(allPanes).filter(([id]) => livePanes.has(id)));
+  if (Object.keys(keptPanes).length !== Object.keys(allPanes).length) setShared("herdr-ade.editorPanes", keptPanes);
   const diffs = diffTabs(), keptDiffs = Object.fromEntries(Object.entries(diffs).filter(([id]) => live.has(id)));
   if (Object.keys(keptDiffs).length !== Object.keys(diffs).length) setShared("herdr-ade.diffTabs", keptDiffs);
 }
@@ -284,6 +293,22 @@ function recordEditorTab(tabId, { path, on = null, space = null }) {
   setShared("herdr-ade.editors", { ...all, [tabId]: { path, on, ...(space ? { space } : {}) } });
 }
 
+export function recordEditorPane(paneId, { path, on = null, space = null, tab = null }) {
+  if (!paneId || typeof path !== "string") return;
+  const all = editorPanes(), old = all[paneId];
+  if (old && old.path === path && (old.on ?? null) === (on ?? null) && (old.space ?? null) === (space ?? null) && (old.tab ?? null) === (tab ?? null)) return;
+  setShared("herdr-ade.editorPanes", { ...all, [paneId]: { path, on, ...(space ? { space } : {}), ...(tab ? { tab } : {}) } });
+}
+
+export function forgetEditorPane(paneId) {
+  if (!paneId) return;
+  const all = editorPanes();
+  if (!(paneId in all)) return;
+  const next = { ...all };
+  delete next[paneId];
+  setShared("herdr-ade.editorPanes", next);
+}
+
 let jumpSequence = 0;
 
 // Asks the editor of a file in a space to move its caret to a 1-based
@@ -368,9 +393,12 @@ export function openEditor({ space = null, path, on = null, root = null, line = 
 export function openInSplit({ space = null, path, on = null, root = null, line = null, column = null, direction = "right" }) {
   if (typeof path !== "string" || !path) return null;
   const target = jumpPosition(line, column);
+  const before = new Set(panes().map((p) => p.pane));
   const props = { part: "editor", path, on, root, split: true, ...(space ? { space } : {}), ...(target ?? {}) };
   run("pane.split", { direction, mod: "herdr-ade", props });
-  return { split: true, space };
+  const created = panes().find((p) => !before.has(p.pane) && p.mod === "herdr-ade");
+  if (created) recordEditorPane(created.pane, { path, on, space: space ?? spaces().find((s) => s.active)?.id ?? null, tab: created.tab ?? null });
+  return { split: true, space, ...(created ? { pane: created.pane } : {}) };
 }
 
 // Shows a file: its tab if one is open in the space, else a new tab. The view
@@ -410,7 +438,40 @@ export function adoptEditorTab(cx, { space = null, path, on = null }) {
   attempt();
 }
 
+// A split editor pane claims its pane id when it starts so closePane / closeTab
+// can detect unsaved changes even when the pane lives beside a terminal.
+export function adoptEditorPane(cx, { space = null, path, on = null }, onAdopt = null) {
+  if (typeof path !== "string") return null;
+  let tries = 20;
+  let task = null;
+  const attempt = () => {
+    task = null;
+    const allSpaces = spaces();
+    const sp = space != null ? allSpaces.find((s) => s.id === space) : allSpaces.find((s) => s.active);
+    const activeTab = (sp?.tabs ?? []).find((t) => t.active)?.id ?? focused()?.tab ?? null;
+    const knownPanes = editorPanes();
+    const knownTabs = editorTabs();
+    const sameTab = panes().filter((p) => p.mod === "herdr-ade" && (!activeTab || p.tab === activeTab));
+    const candidates = sameTab.filter((p) => !knownPanes[p.pane] && (sameTab.length > 1 || !knownTabs[p.tab]));
+    const picked = candidates.find((p) => p.focused) ?? candidates.at(-1) ?? null;
+    if (picked) {
+      recordEditorPane(picked.pane, { path, on, space: sp?.id ?? space, tab: picked.tab ?? activeTab });
+      onAdopt?.(picked.pane);
+      return;
+    }
+    const already = sameTab.filter((p) => knownPanes[p.pane]?.path === path && (knownPanes[p.pane]?.on ?? null) === (on ?? null));
+    const matched = already.find((p) => p.focused) ?? already.at(-1) ?? null;
+    if (matched) {
+      onAdopt?.(matched.pane);
+      return;
+    }
+    if (--tries > 0) task = cx.timer.after(100, attempt);
+  };
+  attempt();
+  return { cancel() { tries = 0; task?.cancel?.(); task = null; } };
+}
+
 // Asks the shown editor of a file to save, discard or close (it reads this in render).
-export function requestEditor(path, on, action, tab = null) {
-  setShared("herdr-ade.editorRequest", { key: fileKey(path, on), action, ...(tab ? { tab } : {}), nonce: Date.now() + Math.random() });
+export function requestEditor(path, on, action, tab = null, pane = null) {
+  setShared("herdr-ade.editorRequest", { key: fileKey(path, on), action, ...(tab ? { tab } : {}), ...(pane ? { pane } : {}), nonce: Date.now() + Math.random() });
 }

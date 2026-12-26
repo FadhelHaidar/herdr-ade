@@ -133,7 +133,7 @@ test("EditorPart previews SVG files with zoom, backdrop, and Edit/Split/Preview 
     timer: { after: () => ({ cancel() {} }), every: () => ({ cancel() {} }) },
   };
   part.init({ path: "/repo/logo.svg", on: null, root: "/repo", space: "s1" }, cx);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  for (let i = 0; i < 40 && part.kind === "loading"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(part.kind, "svg");
   assert.equal(part.mode, "preview");
   assert.deepEqual(part.image.size, { w: 24, h: 24 });
@@ -297,16 +297,76 @@ test("EditorPart gates shortcuts strictly to focused copy and keeps focus in Fin
   assert.equal(a.find, null);
   assert.equal(findTimer.cancelled, true, "closeFind cancels pending 30ms focus timer");
 
-  // find-bar handles Shift+Return as previous match.
+  // find-bar handles Shift+Return as previous match, including wrapping to the last match when at=-1.
   a.openFind("find", cx);
   a.find.input.value = () => "line";
-  a.find.at = 1;
   const bar = walk(nodeOf, a.render(cx)).find((x) => x.node.id === "find-bar")?.node;
   const barKey = bar?.calls.find(([m]) => m === "on_key_down")?.[1]?.[0];
   assert.ok(barKey);
   barKey({ key: "return", modifiers: { shift: true } }, cx);
-  assert.equal(a.find.at, 0);
+  assert.equal(a.find.at, 2, "Shift+Enter from at=-1 lands on the last match");
+  barKey({ key: "return", modifiers: { shift: true } }, cx);
+  assert.equal(a.find.at, 1);
   a.closeFind(cx);
+
+  // Preview mode gates Find, Goto, Toggle Comment, and Toggle Wrap, and switching to Preview closes Find.
+  const prevMdMode = globalThis.localStorage.getItem;
+  globalThis.localStorage.getItem = (k) => (k === "mdMode" ? "preview" : prevMdMode.call(globalThis.localStorage, k));
+  try {
+    const mdPart = new EditorPart();
+    mdPart.init({ path: "/repo/README.md", on: null, root: "/repo", space: "s1" }, cx);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(mdPart.kind, "markdown");
+    assert.equal(mdPart.mode, "preview");
+    mdPart.rootFocus.focus();
+    const beforeMd = mdPart.state.value();
+    let replaceCalls = 0;
+    mdPart.state.replace = () => { replaceCalls++; };
+    mdPart.command("findInFile", cx);
+    mdPart.command("gotoLine", cx);
+    mdPart.command("toggleComment", cx);
+    assert.equal(mdPart.find, null, "Preview mode ignores findInFile and gotoLine");
+    assert.equal(replaceCalls, 0, "Preview mode never silently comments hidden source");
+    assert.equal(mdPart.state.value(), beforeMd);
+
+    // Switching from split to preview closes an open Find bar and focuses rootFocus.
+    mdPart.mode = "split";
+    mdPart.editorFocused = true;
+    mdPart.command("findInFile", cx);
+    assert.ok(mdPart.find);
+    const previewSeg = walk(nodeOf, mdPart.render(cx)).find((x) => x.node.id === "m-preview")?.node;
+    assert.ok(previewSeg?.onClick);
+    previewSeg.onClick({}, cx);
+    assert.equal(mdPart.mode, "preview");
+    assert.equal(mdPart.find, null);
+    assert.equal(mdPart.rootFocus.is_focused(), true);
+    await mdPart.close();
+  } finally {
+    globalThis.localStorage.getItem = prevMdMode;
+  }
+
+  // Split editor pane handles pane-targeted discard-close via pane.close and clears dirty flag on close.
+  calls.length = 0;
+  shared["herdr-ade.dirty"] = { ":/repo/app.js": true };
+  const splitEd = new EditorPart();
+  splitEd.init({ path: "/repo/app.js", on: null, root: "/repo", space: "s1", split: true, pane: "p-split" }, cx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(shared["herdr-ade.editorPanes"]?.["p-split"]?.path, "/repo/app.js");
+  splitEd.dirty = true;
+  shared["herdr-ade.dirty"] = { ":/repo/app.js": true };
+  shared["herdr-ade.editorRequest"] = { key: ":/repo/app.js", action: "discard-close", tab: "t-mix", pane: "p-split", nonce: "req-pane-1" };
+  timers.length = 0;
+  splitEd.handleRequest(cx);
+  const reqTimer = timers.find((t) => t.ms === 0 && !t.cancelled);
+  assert.ok(reqTimer);
+  reqTimer.fn(cx);
+  assert.deepEqual(calls.at(-1), ["pane.close", { pane: "p-split" }]);
+  // Closing a dirty editor directly clears herdr-ade.dirty and removes editorPanes entry.
+  splitEd.dirty = true;
+  shared["herdr-ade.dirty"] = { ":/repo/app.js": true };
+  await splitEd.close();
+  assert.equal(shared["herdr-ade.dirty"]?.[":/repo/app.js"], undefined);
+  assert.equal(shared["herdr-ade.editorPanes"]?.["p-split"], undefined);
 
   // Plain text file still focuses EditorState on command("focus") even when mdMode === "preview".
   const prevGetItem = globalThis.localStorage.getItem;
@@ -328,7 +388,7 @@ test("EditorPart gates shortcuts strictly to focused copy and keeps focus in Fin
   timers.length = 0;
   const svgPart = new EditorPart();
   svgPart.init({ path: "/repo/icon.svg", on: null, root: "/repo", space: "s1" }, cx);
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  for (let i = 0; i < 40 && svgPart.kind === "loading"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(timers.some((t) => t.ms === 30 && !t.cancelled), "SVG load schedules deferred focus");
   svgPart.editorFocused = true;
   svgPart.findFocused = true;

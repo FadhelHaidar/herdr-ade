@@ -42,7 +42,7 @@ Thus an edit to an on-demand mod shows nothing until you open it.
 | `ade-open-zed` | `ade-new-menu` | `run("mod.open", …)` |
 | `ade-project-settings` | `ade-menu` → "Project settings…" | dialog |
 
-They share state through `shared()` (mostly under `ade.*` keys, plus `ade-tabs` reading `herdr-ade.editors`, `herdr-ade.dirty`, and `herdr-ade.diffTabs` and opening `herdr-ade` `part: "unsaved"`, and `ade-new-worktree`'s legacy `projects.settings` fallback), never through imports.
+They share state through `shared()` (mostly under `ade.*` keys, plus `ade-tabs` reading `herdr-ade.editors`, `herdr-ade.editorPanes`, `herdr-ade.dirty`, and `herdr-ade.diffTabs` and opening `herdr-ade` `part: "unsaved"`, and `ade-new-worktree`'s legacy `projects.settings` fallback), never through imports.
 See [`runtime.md`](runtime.md).
 Important cross-mod pairs include `ade-project-settings` → `ade-sidebar` / `ade-new-worktree`, `ade-status` → `ade-ports` / `ade-sidebar`, `ade-tabs` ↔ `ade-actions`, `ade-sidebar` → `ade-tabs` (`ade.space-order`), `ade-sidebar` → `ade-menu` (`ade.space-parents`), `ade-sidebar` ↔ `ade-menu` / `ade-project-settings` (`ade.groups`), and `ade-sidebar` ↔ `ade-worktree` (`ade.notes`).
 The `ade-*` shell mods were originally adapted from `VladTemp27/herdr-orca`, `munza/herdr-mods`, `JinJieBeWater/herdr-t3`, and Herdr shipped mods, plus `ade-open-zed` built here (see [`NOTICE`](../NOTICE)); their manifests intentionally omit `cloned_from` so `herdr-pkg` treats them as adoptable package mods instead of local clones.

@@ -11,7 +11,7 @@ import { theme, settings, shared, setShared, focused, spaces, panes, run } from 
 import * as fs from "fs/promises";
 import { t } from "../lib/i18n.js";
 import { fileIcon } from "../lib/fileIcons.js";
-import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, openInSplit, editorTabs, LANG, commentLang, toggleComments } from "../lib/editor.js";
+import { fileKey, setDirty, jumpPosition, lineColumnOffset, offsetPosition, findMatches, adoptEditorTab, adoptEditorPane, recordEditorPane, forgetEditorPane, openInSplit, editorTabs, LANG, commentLang, toggleComments } from "../lib/editor.js";
 import { IMAGE_CACHE, normalizedAppHome, cacheImage, ensureDrawable, pruneImageCache, isImage, isSvg, imageSize, parseImageSize, formatBytes, fit } from "../lib/images.js";
 import { splitMarkdownScrollBlocks, detectDiagramType, renderMermaidSvg, renderWithMmdc, maxCodeColumns, refenceCode } from "../lib/mermaid.js";
 import { readText, saveText } from "../lib/remoteFs.js";
@@ -146,11 +146,15 @@ function toggleButton(id, th, name, on, onClick, label) {
 export class EditorPart {
   static COMMANDS = ["focus", "save", "findInFile", "gotoLine", "toggleComment", "toggleWrap", "toggleAutoSave", "splitRight"];
 
+  editorVisible() {
+    return Boolean(this.state && (this.kind === "text" || this.mode !== "preview"));
+  }
+
   command(name, cx) {
     if (name === "focus") {
       if (!this.isShown()) return;
       if (this.find) this.find.input.focus();
-      else if (this.state && (this.kind === "text" || this.mode !== "preview")) this.state.focus();
+      else if (this.editorVisible()) this.state.focus();
       else this.rootFocus?.focus?.();
       return;
     }
@@ -182,6 +186,8 @@ export class EditorPart {
   init(p, cx) {
     this.path = p.path; this.on = p.on ?? null; this.root = p.root ?? null; this.space = p.space ?? null;
     this.isSplit = p.split === true;
+    this.paneId = p.pane ?? null;
+    this.adoptPaneTask = null;
     this.closed = false;
     this.rootFocus = cx.focus_handle?.() ?? null;
     this.editorFocused = false;
@@ -232,7 +238,12 @@ export class EditorPart {
     activeEditors.add(this);
     cx.spawn(async (cx) => { await this.load(cx); });
     this.pollTask = poll(cx, (cx) => this.poll(cx));
-    if (this.space) adoptEditorTab(cx, { space: this.space, path: this.path, on: this.on });
+    if (this.isSplit) {
+      if (this.paneId) recordEditorPane(this.paneId, { path: this.path, on: this.on, space: this.space, tab: focused()?.tab ?? null });
+      else this.adoptPaneTask = adoptEditorPane(cx, { space: this.space, path: this.path, on: this.on }, (paneId) => { this.paneId = paneId; });
+    } else if (this.space) {
+      adoptEditorTab(cx, { space: this.space, path: this.path, on: this.on });
+    }
   }
 
   async writeSvgCache(text) {
@@ -256,7 +267,7 @@ export class EditorPart {
     this.initialFocusTask = cx.timer.after(30, () => {
       this.initialFocusTask = null;
       if (this.closed || !this.isShown() || this.find || this.findFocused || this.editorFocused || this.rootFocus?.is_focused?.()) return;
-      if (this.state && (this.kind === "text" || this.mode !== "preview")) this.state.focus();
+      if (this.editorVisible()) this.state.focus();
       else this.rootFocus?.focus?.();
     });
   }
@@ -746,7 +757,7 @@ export class EditorPart {
   }
 
   openFind(mode, cx) {
-    if (!this.state) return;
+    if (!this.editorVisible()) return;
     this.initialFocusTask?.cancel?.();
     this.initialFocusTask = null;
     this.findFocusTask?.cancel?.();
@@ -775,7 +786,8 @@ export class EditorPart {
       this.inputs[k]?.release?.();
       delete this.inputs[k];
     }
-    this.state?.focus();
+    if (this.editorVisible()) this.state.focus();
+    else this.rootFocus?.focus?.();
     cx.notify();
   }
 
@@ -795,7 +807,9 @@ export class EditorPart {
     if (f.mode === "line") return this.goToLine(cx);
     const found = this.matches();
     if (!found.length) { cx.notify(); return; }
-    f.at = ((f.at + dir) % found.length + found.length) % found.length;
+    f.at = f.at < 0
+      ? (dir < 0 ? found.length - 1 : 0)
+      : ((f.at + dir) % found.length + found.length) % found.length;
     this.state.set_selected_range({ start: found[f.at].start, end: found[f.at].end });
     // Briefly focus the editor to reveal the match, then return focus to the
     // Find input so repeated Enter / Shift+Enter keep stepping instead of typing.
@@ -820,7 +834,7 @@ export class EditorPart {
   }
 
   toggleComment(cx) {
-    if (!this.state) return;
+    if (!this.editorVisible()) return;
     const text = this.state.value(), sel = this.state.selected_range() ?? { start: 0, end: 0 };
     const out = toggleComments(text, sel.start ?? 0, sel.end ?? sel.start ?? 0, commentLang(this.path));
     if (!out) return;
@@ -833,7 +847,7 @@ export class EditorPart {
   }
 
   toggleWrap(cx) {
-    if (!this.state) return;
+    if (!this.editorVisible()) return;
     this.wrap = !this.wrap;
     this.state.set_soft_wrap(this.wrap);
     localStorage.setItem(WRAP_KEY, this.wrap ? "on" : "off");
@@ -873,7 +887,8 @@ export class EditorPart {
         const offset = lineColumnOffset(this.state.value(), target.line, target.column);
         if (offset !== null) {
           this.state.set_selected_range({ start: offset, end: offset });
-          this.state.focus();
+          if (this.editorVisible()) this.state.focus();
+          else this.rootFocus?.focus?.();
         }
       }
       const current = shared("herdr-ade.editorJump");
@@ -891,11 +906,19 @@ export class EditorPart {
   handleRequest(cx) {
     const req = shared("herdr-ade.editorRequest");
     if (!req || req.key !== this.key || req.nonce === this.request) return;
+    if (req.pane && this.paneId !== req.pane) {
+      if (this.paneId || [...activeEditors].some((ed) => ed.paneId === req.pane)) return;
+    }
     this.request = req.nonce;
     const action = req.action;
     const targetTab = req.tab ?? this.myTab();
+    const targetPane = req.pane ?? null;
     cx.timer.after(0, (cx) => {
-      const close = () => { const id = targetTab ?? this.myTab(); if (id) run("tab.close", { id, confirmed: true }); };
+      const close = () => {
+        if (targetPane) { run("pane.close", { pane: targetPane }); return; }
+        const id = targetTab ?? this.myTab();
+        if (id) run("tab.close", { id, confirmed: true });
+      };
       if (action === "save-close") this.save(cx, close);
       else if (action === "discard-close") { if (this.state) this.state.set_value(this.saved ?? ""); this.markSaved(this.saved ?? ""); close(); }
     });
@@ -904,6 +927,12 @@ export class EditorPart {
   async close() {
     this.closed = true;
     activeEditors.delete(this);
+    this.adoptPaneTask?.cancel?.();
+    this.adoptPaneTask = null;
+    if (this.paneId) {
+      forgetEditorPane(this.paneId);
+      this.paneId = null;
+    }
     this.pollTask?.cancel();
     this.autoSaveTask?.cancel();
     this.svgPreviewTask?.cancel();
@@ -927,6 +956,10 @@ export class EditorPart {
     if (this.dirty && this.state) {
       await fs.mkdir(`${normalizedAppHome()}/${IMAGE_CACHE}/recovery`, { recursive: true }).catch(() => {});
       await fs.writeFile(this.recovery, this.state.value()).catch(() => {});
+    }
+    if (this.dirty) {
+      this.dirty = false;
+      if (![...activeEditors].some((ed) => ed.key === this.key && ed.dirty)) setDirty(this.path, this.on, false);
     }
     if (this.image?.rel) await fs.unlink(`${normalizedAppHome()}/${this.image.rel}`).catch(() => {});
     this.state?.release?.();
@@ -1220,7 +1253,8 @@ export class EditorPart {
         }
         if (mode === "preview") {
           this.editorFocused = false;
-          if (!this.find) this.rootFocus?.focus?.();
+          if (this.find) this.closeFind(cx);
+          else this.rootFocus?.focus?.();
         } else if (wasPreview && this.state && !this.find) {
           this.scheduleInitialFocus(cx);
         }

@@ -19,24 +19,39 @@ async function isWorktree(s) {
 
 const closingTabs = new Set();
 
+function dirtySplitInTab(tab, allPanes, editorPanes, dirty) {
+  if (!editorPanes || typeof editorPanes !== "object" || !dirty) return null;
+  for (const p of allPanes) {
+    if (p.tab !== tab) continue;
+    const ep = editorPanes[p.pane];
+    if (ep && dirty[`${ep.on ?? ""}:${ep.path}`]) return ep;
+  }
+  return null;
+}
+
 // Closing the last tab of a worktree space removes the worktree instead (the dialog checks first).
-// Unsaved herdr-ade editor tabs always ask before closing.
+// Unsaved herdr-ade editor tabs (including split editor panes) always ask before closing.
 // ask: keys (cmd-w) confirm first; the last tab already asks through tab.close or the worktree dialog.
 function closeTab(id, cx, ask = false) {
   const allSpaces = spaces();
+  const allPanes = panes();
   const activeSpace = allSpaces.find((x) => x.active);
   const tab = id || activeSpace?.tabs.find((c) => c.active)?.id || focused()?.tab;
   const s = allSpaces.find((x) => x.tabs.some((c) => c.id === tab));
   const editors = shared("herdr-ade.editors");
+  const editorPanes = shared("herdr-ade.editorPanes");
   const file = editors && typeof editors === "object" ? editors[tab] : null;
   const diffs = shared("herdr-ade.diffTabs");
   const isDiff = Boolean(diffs && typeof diffs === "object" && diffs[tab]);
   const dirty = shared("herdr-ade.dirty");
-  if (file && dirty?.[`${file.on ?? ""}:${file.path}`]) {
+  const unsavedFile = (file && dirty?.[`${file.on ?? ""}:${file.path}`])
+    ? file
+    : dirtySplitInTab(tab, allPanes, editorPanes, dirty);
+  if (unsavedFile) {
     run("tab.select", { id: tab });
-    return openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 200, props: { part: "unsaved", path: file.path, on: file.on ?? null, tab } });
+    return openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 200, props: { part: "unsaved", path: unsavedFile.path, on: unsavedFile.on ?? null, tab } });
   }
-  const hasTerminal = panes().some((p) => p.tab === tab && p.terminal);
+  const hasTerminal = allPanes.some((p) => p.tab === tab && p.terminal);
   if (s && s.tabs.length > 1 && ask && (hasTerminal || (!file && !isDiff))) {
     const name = s.tabs.find((c) => c.id === tab)?.name;
     return openOverlay({ mod: "confirm", kind: "dialog", width: 400, height: 170, props: {
@@ -67,11 +82,27 @@ function closePane(id, cx, ask = false) {
   if (!pane) {
     const fPane = focused()?.pane;
     const inActive = fPane && allPanes.find((x) => x.pane === fPane && (!activeTab || x.tab === activeTab));
-    pane = inActive?.pane ?? allPanes.find((x) => x.tab === activeTab)?.pane ?? null;
+    pane = inActive?.pane
+      ?? allPanes.find((x) => x.tab === activeTab && x.focused)?.pane
+      ?? allPanes.find((x) => x.tab === activeTab)?.pane
+      ?? null;
   }
   const p = pane ? allPanes.find((x) => x.pane === pane) : null;
   if (!p && activeTab) return closeTab(activeTab, cx, ask);
-  if (!p || allPanes.filter((x) => x.tab === p.tab).length > 1) return run("pane.close", pane ? { pane } : {});
+  if (!p || allPanes.filter((x) => x.tab === p.tab).length > 1) {
+    if (p) {
+      const dirty = shared("herdr-ade.dirty");
+      const editorPanes = shared("herdr-ade.editorPanes");
+      const editors = shared("herdr-ade.editors");
+      const ep = (editorPanes && typeof editorPanes === "object" ? editorPanes[p.pane] : null)
+        ?? (p.mod === "herdr-ade" && editors && typeof editors === "object" ? editors[p.tab] : null);
+      if (ep && dirty?.[`${ep.on ?? ""}:${ep.path}`]) {
+        run("tab.select", { id: p.tab });
+        return openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 200, props: { part: "unsaved", path: ep.path, on: ep.on ?? null, tab: p.tab, pane: p.pane } });
+      }
+    }
+    return run("pane.close", pane ? { pane } : {});
+  }
   closeTab(p.tab, cx, ask);
 }
 
@@ -338,10 +369,10 @@ export default class Tabs extends View {
     cx.notify();
   }
 
-  tabContent(c, t, editors, dirtyMap, diffTabs, programByTab, mode = "") {
+  tabContent(c, t, editors, dirtyMap, diffTabs, programByTab, mode = "", dirtySplit = false) {
     const file = editors[c.id];
     const isDiff = Boolean(diffTabs[c.id]);
-    const unsaved = Boolean(file && dirtyMap[`${file.on ?? ""}:${file.path}`]);
+    const unsaved = Boolean((file && dirtyMap[`${file.on ?? ""}:${file.path}`]) || dirtySplit);
     const program = programByTab.get(c.id);
     const name = c.named ? c.name : program?.name ?? "Terminal";
     const ghost = mode === "ghost";
@@ -358,7 +389,7 @@ export default class Tabs extends View {
       .when(c.status === "blocked" || c.status === "done", (el) => el.child(div().size(6).flex_none().rounded(4).bg(t[c.status])));
   }
 
-  renderDragOverlay(t, shown, editors, dirtyMap, diffTabs, programByTab) {
+  renderDragOverlay(t, shown, editors, dirtyMap, diffTabs, programByTab, dirtySplitTabs) {
     if (!this.dragging || !this.stripBounds) return [];
     const source = shown.find((c) => c.id === this.pressed);
     if (!source) return [];
@@ -377,7 +408,7 @@ export default class Tabs extends View {
       const left = Math.max(0, Math.min(pointerX - grabX, strip.width - width));
       // shortcut: stays inside the 42 px tabs-row block; switch to a host drag-preview overlay if Herdr adds click-through movable overlays.
       const top = Math.max(0, strip.height - 28 - 1);
-      const content = this.tabContent(source, t, editors, dirtyMap, diffTabs, programByTab, "ghost")
+      const content = this.tabContent(source, t, editors, dirtyMap, diffTabs, programByTab, "ghost", dirtySplitTabs.has(source.id))
         .w(Math.max(0, width - 22)).flex_none();
       out.push(h_flex().id("tab-drag-ghost").absolute().left(left).top(top).w(width).h(28).px(10).rounded(6)
         .border(1).border_color(t.dim)
@@ -399,6 +430,7 @@ export default class Tabs extends View {
   render() {
     const t = theme();
     const editors = shared("herdr-ade.editors") ?? {};
+    const editorPanes = shared("herdr-ade.editorPanes") ?? {};
     const dirtyMap = shared("herdr-ade.dirty") ?? {};
     const diffTabs = shared("herdr-ade.diffTabs") ?? {};
     const allSpaces = spaces();
@@ -410,9 +442,12 @@ export default class Tabs extends View {
     for (const id of this.tabBounds.keys()) if (!ids.has(id)) this.tabBounds.delete(id);
     for (const id of this.contentBounds.keys()) if (!ids.has(id)) this.contentBounds.delete(id);
     const programByTab = new Map();
+    const dirtySplitTabs = new Set();
     for (const p of panes()) {
       const prev = programByTab.get(p.tab);
       if (!prev || (!prev.agent && p.program?.agent)) programByTab.set(p.tab, p.program);
+      const ep = editorPanes[p.pane];
+      if (ep && dirtyMap[`${ep.on ?? ""}:${ep.path}`]) dirtySplitTabs.add(p.tab);
     }
     const focusOnList = this.tabFocus?.is_focused?.() ?? false;
     const focusOnClose = this.closeFocus?.is_focused?.() ?? false;
@@ -425,7 +460,7 @@ export default class Tabs extends View {
       const program = programByTab.get(c.id);
       const name = c.named ? c.name : program?.name ?? "Terminal";
       const source = this.dragging && this.pressed === c.id;
-      const select = this.tabContent(c, t, editors, dirtyMap, diffTabs, programByTab, source ? "source" : "")
+      const select = this.tabContent(c, t, editors, dirtyMap, diffTabs, programByTab, source ? "source" : "", dirtySplitTabs.has(c.id))
         .id(`tab-select-${c.id}`).role("tab").accessibility_label(name).aria_selected(Boolean(c.active))
         .set_position(index + 1, shown.length).tab_stop(false).cursor_pointer()
         .when(source, (el) => el.opacity(0))
@@ -485,7 +520,7 @@ export default class Tabs extends View {
         .track_focus(this.tabFocus).tab_stop(true).track_scroll(this.tabScroll)
         .role("tab_list").accessibility_label("Tabs").on_key_down((e, cx) => this.keyTabs(e, cx, shown))
         .children(shown.map(item)))
-      .children(this.renderDragOverlay(t, shown, editors, dirtyMap, diffTabs, programByTab));
+      .children(this.renderDragOverlay(t, shown, editors, dirtyMap, diffTabs, programByTab, dirtySplitTabs));
     return h_flex().size_full().min_w(0).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_window_mouse_up("left", (_e, cx) => {
         if (this.pressed == null) return;

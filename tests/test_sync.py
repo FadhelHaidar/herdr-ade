@@ -294,20 +294,28 @@ class SyncTest(unittest.TestCase):
                 "ctrl-shift-j": "herdr-ade.focusSidebar",
                 "ctrl-shift-g": {"command": "layout.toggle", "args": {"id": "drawer"}},
                 "cmd-shift-g": {"command": "user.custom-g", "args": {}},
+                "ctrl-alt-[": "my-tabs.prev-space",
+                "cmd-w": "my-tabs.close-tab",
+                "cmd-n": "mod.open:new-worktree",
+                "ctrl-shift-a": "herdr-ade.agents",
             }
         }
         original = json.dumps(old).encode("utf-8")
         keys.write_bytes(original)
         run = self.sync("--dev")
-        self.assertIn("8 retired removed", run.stdout)
+        self.assertIn("12 retired removed", run.stdout)
         merged = json.loads(keys.read_text())
         self.assertNotIn("ctrl-[", merged["layout:herdr-ade"])
         self.assertNotIn("shift-delete", merged["layout:herdr-ade"])
         self.assertNotIn("cmd-e", merged["layout:herdr-ade"])
         self.assertNotIn("ctrl-shift-j", merged["layout:herdr-ade"])
+        self.assertNotIn("ctrl-shift-a", merged["layout:herdr-ade"])
         self.assertEqual(merged["layout:herdr-ade"]["ctrl-]"], "user.custom-next-agent")
         self.assertEqual(merged["layout:herdr-ade"]["ctrl-alt-up"], "ade-tabs.prev-agent")
         self.assertEqual(merged["layout:herdr-ade"]["ctrl-alt-down"], "ade-tabs.next-agent")
+        self.assertEqual(merged["layout:herdr-ade"]["ctrl-alt-["], "ade-tabs.prev-space")
+        self.assertEqual(merged["layout:herdr-ade"]["cmd-w"], "ade-tabs.close-tab")
+        self.assertEqual(merged["layout:herdr-ade"]["cmd-n"], "mod.open:ade-new-worktree")
         self.assertEqual(merged["layout:herdr-ade"]["alt-["], "tab.prev")
         self.assertEqual(merged["layout:herdr-ade"]["alt-]"], "user.custom-next-tab")
         self.assertEqual(merged["layout:herdr-ade"]["ctrl-shift-e"], "herdr-ade.files")

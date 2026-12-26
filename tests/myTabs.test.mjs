@@ -608,5 +608,52 @@ test("close-tab prefers active tab over stale focused() and closes clean editor/
   assert.equal(overlays.length, 1);
   assert.equal(overlays[0].mod, "confirm");
   assert.deepEqual(overlays[0].props.command, { name: "tab.close", args: { id: "t-term" } });
+
+  // Multi-pane tab with a dirty split editor pane prompts `unsaved` on both close-pane and close-tab.
+  overlays.length = 0;
+  runs.length = 0;
+  host.spaces = () => [{
+    id: "s1", active: true,
+    tabs: [
+      { id: "t-mix", name: "term", active: true },
+      { id: "t-other", name: "other", active: false },
+    ],
+  }];
+  host.panes = () => [
+    { pane: "p-term", tab: "t-mix", terminal: "term-1", focused: false },
+    { pane: "p-split-ed", tab: "t-mix", mod: "herdr-ade", focused: true },
+  ];
+  host.focused = () => ({ space: "s1", tab: "t-mix", pane: null });
+  host.shared = (k) => ({
+    "herdr-ade.editors": {},
+    "herdr-ade.editorPanes": { "p-split-ed": { path: "/repo/split.js", on: null, space: "s1", tab: "t-mix" } },
+    "herdr-ade.dirty": { ":/repo/split.js": true },
+    "herdr-ade.diffTabs": {},
+  })[k];
+  resolveCmd("close-pane");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(overlays.length, 1);
+  assert.equal(overlays[0].props.part, "unsaved");
+  assert.equal(overlays[0].props.path, "/repo/split.js");
+  assert.equal(overlays[0].props.pane, "p-split-ed");
+  assert.equal(overlays[0].props.tab, "t-mix");
+  assert.equal(runs.some(([name]) => name === "pane.close"), false);
+
+  overlays.length = 0;
+  resolveCmd("close-tab");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(overlays.length, 1);
+  assert.equal(overlays[0].props.part, "unsaved");
+  assert.equal(overlays[0].props.path, "/repo/split.js");
+  assert.equal(overlays[0].props.tab, "t-mix");
+  assert.equal(overlays[0].props.pane, undefined);
+
+  // Closing the sibling terminal pane in the same tab still closes that pane immediately without prompting.
+  overlays.length = 0;
+  runs.length = 0;
+  resolveCmd("close-pane:p-term");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(overlays.length, 0);
+  assert.deepEqual(runs, [["pane.close", { pane: "p-term" }]]);
   view.close();
 });

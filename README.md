@@ -127,7 +127,7 @@ A folder on another machine opens through that editor's remote support (with opt
 | `Ctrl+Shift+L` | Change the layout |
 
 In the `herdr-ade` layout on macOS, `Cmd+G` opens the Diff tab outside ADE views (while `Cmd+G` / `Ctrl+G` inside ADE views goes to a line; use `Cmd+Shift+D` to open Diff from any view including the drawer and editor), and `Cmd+K` / `Cmd+T` omit `Shift`.
-On Windows and Linux, use `Ctrl+Shift+D` for Diff (`Ctrl+G` goes to a line inside editor views).
+On Windows and Linux, use `Ctrl+Shift+D` for Diff (`Ctrl+G` goes to a line inside editor views). Herdr's default `"terminal"` section also binds `Ctrl+Shift+F` to `terminal.search` (which takes precedence while a terminal has focus); outside a terminal (or if you remove that `"terminal"` binding in `keys.json`), `Ctrl+Shift+F` opens Project Search, which is also available in the command palette.
 Editor shortcuts (`Ctrl+S`, `Ctrl+F`, `Ctrl+G`, `Ctrl+/`, `Ctrl+Shift+O`) apply only to the focused editor pane.
 
 ## Editor

@@ -1,4 +1,5 @@
-// The diff dialog (Cmd/Ctrl+G or the panel's expand button), like herdr-ade's:
+// The main-panel Diff tab (Ctrl+Shift+D, macOS Cmd+Shift+D / Cmd+G outside ADE
+// views, or clicking a Source Control row) and multi-file Diff dialog fallback:
 // Changes (checkboxes, discard, commit, push) and History (commits → files),
 // a unified or split diff, image before/after, and review comments: select
 // lines, comment, collect them, copy them for an agent.
