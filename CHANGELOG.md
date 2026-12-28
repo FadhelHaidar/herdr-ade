@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/FadhelHaidar/herdr-ade/compare/v0.2.4...v0.2.5) (2026-12-28)
+
+
+### Bug Fixes
+
+* open Diff as a change overview and answer Find on the key release ([596dfbd](https://github.com/FadhelHaidar/herdr-ade/commit/596dfbdf90fd180a4abbfaae683601ada96fc19b))
+
 ## [0.2.4](https://github.com/FadhelHaidar/herdr-ade/compare/v0.2.3...v0.2.4) (2026-12-26)
 
 
