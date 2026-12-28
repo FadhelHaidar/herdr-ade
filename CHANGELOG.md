@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.4](https://github.com/FadhelHaidar/herdr-ade/compare/v0.2.3...v0.2.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* fix Find wrap-around, Preview gating, split editor close, and retired key migration ([8f2332a](https://github.com/FadhelHaidar/herdr-ade/commit/8f2332a8f19ce618438c3b2c2962389a4d89cff0))
+
 ## [0.2.3](https://github.com/FadhelHaidar/herdr-ade/compare/v0.2.2...v0.2.3) (2026-12-23)
 
 
