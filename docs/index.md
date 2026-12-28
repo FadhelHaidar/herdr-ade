@@ -1,7 +1,7 @@
 # Develop Herdr ADE
 
 These pages are for persons who build, test or ship the layout and its mods.
-[`../README.md`](../README.md) contains all data for users.
+[`../README.md`](../README.md) is the user page: features, install and shortcuts.
 [`../AGENTS.md`](../AGENTS.md) contains the rules for coding agents.
 Read those rules first, then return here for background data.
 
