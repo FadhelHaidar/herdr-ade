@@ -68,6 +68,8 @@ In the dev window (see [`index.md`](index.md)), on a temporary space over a temp
 5. Open a changed image in both the editor and the diff.
 6. In a WSL terminal, `Ctrl+Click` an existing `./path/to/file:12:3` link and check that it jumps to the correct position, both when the file is closed and when its tab is already open.
 7. Test Finder `path:line:col` & empty-query recent files, Diff hunk Stage/Unstage/Discard + Viewed auto-reset, SCM Stash push/apply/pop/drop, Search & Replace (with live preview and one dirty tab skipped), Files Duplicate, and `Alt+[` / `Alt+]` tab cycling (plus Back / Forward in the command palette).
+8. From a terminal parked in a subfolder of the repo, press `Ctrl+Shift+D`: the Diff tab lists every changed file at the checkout root and opens the first; commit and see it empty to "No changes detected".
+9. In an editor tab, press `Ctrl+F` without clicking the code first: the bar opens; `Ctrl+F` or `Ctrl+G` closes it again.
 
 ## Screenshots in the README
 

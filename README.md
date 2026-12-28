@@ -15,7 +15,7 @@ ADE keeps everything Herdr does and turns those panels into a working IDE.
 | Changes panel | **Source Control**: stage, unstage, discard, staged-only commit, stashes, commit graph, fetch/pull/push |
 | Files panel | **Files** tree with multi-select, drag and drop, new/rename/duplicate/delete, full keyboard navigation |
 | — | **Search & Replace** across the project (`rg`, falling back to `git grep`) with a live replace preview |
-| — | **Diff tab** in the main panel: unified or split, per-hunk stage/unstage/discard, viewed marks, history, review comments |
+| — | **Diff tab** in the main panel: changed-file list and commit box, unified or split, per-hunk stage/unstage/discard, viewed marks, history, review comments |
 | Herdr's editor | **Editor tabs** with split view, Markdown/Mermaid/SVG preview, an image viewer, auto-save and recovery drafts |
 | — | **Finder** with a live preview and `path:line` jumps; `Ctrl+Click` file links in terminal output |
 | Agents sidebar | Agents nested under their project and worktree, with elapsed state, hover cards (notes, live ports) and a jump to the first one that needs you |
@@ -78,9 +78,9 @@ Then press `Ctrl+Shift+L` and select `herdr-ade`.
 | `Ctrl+Alt+B` (`Cmd+B`) | Show or hide the sidebar |
 | `Ctrl+Shift+E` / `G` / `F` | Open Files / Source Control / Search |
 | `Ctrl+Shift+K` (`Cmd+K`) | Finder |
-| `Ctrl+Shift+D` | Diff tab |
+| `Ctrl+Shift+D` | Diff tab: every changed file, with the commit box |
 | `Ctrl+S` (`Cmd+S`) | Save |
-| `Ctrl+F` / `Ctrl+G` | Find in file / go to line |
+| `Ctrl+F` / `Ctrl+G` | Find in file / go to line (either key closes the bar) |
 | `Ctrl+Shift+O` | Split the current file |
 | `Ctrl+Shift+T` (`Cmd+T`) | New terminal |
 | `Alt+[` / `Alt+]` | Previous / next tab |

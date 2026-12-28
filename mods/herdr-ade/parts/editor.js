@@ -158,11 +158,17 @@ export class EditorPart {
       else this.rootFocus?.focus?.();
       return;
     }
+    if (name === "findInFile" || name === "gotoLine") {
+      // Find is the one command a shown editor answers for without holding the
+      // keyboard: the bar takes it. A split copy still waits to be the focused pane.
+      if (this.closed || !this.isShown() || (this.isSplit && !this.front())) return;
+      // The release of the press that asked for it must not toggle the bar again.
+      this.findCmdAt = Date.now();
+      return this.toggleFind(name === "findInFile" ? "find" : "line", cx);
+    }
     if (!this.front()) return;
     if (name === "save") return this.save(cx);
-    if (name === "findInFile") this.openFind("find", cx);
-    else if (name === "gotoLine") this.openFind("line", cx);
-    else if (name === "toggleComment") this.toggleComment(cx);
+    if (name === "toggleComment") this.toggleComment(cx);
     else if (name === "toggleWrap") this.toggleWrap(cx);
     else if (name === "toggleAutoSave") this.toggleAutoSave(cx);
     else if (name === "splitRight") this.splitRight();
@@ -181,6 +187,21 @@ export class EditorPart {
   front() {
     if (this.closed || !this.isShown()) return false;
     return Boolean(this.editorFocused || this.findFocused || this.rootFocus?.is_focused?.());
+  }
+
+  // Ctrl+F / Ctrl+G open their bar; either key closes whichever bar is open.
+  toggleFind(mode, cx) {
+    if (this.find) return this.closeFind(cx);
+    this.openFind(mode, cx);
+  }
+
+  // The code editor binds Ctrl+F to its own search, which wins over the mod's
+  // key command while it has the keyboard. The release is not bound and still
+  // travels the focus path, so the bar answers on that.
+  findChord(e) {
+    const m = e.modifiers ?? {};
+    if (m.alt || m.shift || !(m.control || m.platform)) return null;
+    return e.key === "f" ? "find" : e.key === "g" ? "line" : null;
   }
 
   init(p, cx) {
@@ -227,6 +248,7 @@ export class EditorPart {
     this.wrap = localStorage.getItem(WRAP_KEY) === "on";
     this.state = null; this.saved = null; this.dirty = false; this.banner = null; this.request = null;
     this.find = null; this.inputs = {}; this.autoSaveTask = null;
+    this.findCmdAt = 0;
     this.pendingJump = jumpPosition(p.line, p.column); this.jumpNonce = null; this.jumpScheduled = false;
     this.lastPolledAt = Date.now();
     this.hiddenSince = null;
@@ -1284,6 +1306,14 @@ export class EditorPart {
           cx.stop_propagation();
           this.closeFind(cx);
         }
+      })
+      .on_key_up((e, cx) => {
+        const mode = this.findChord(e);
+        if (!mode) return;
+        // A command answered the press this release belongs to; anything older is a press the code editor took.
+        if (Date.now() - this.findCmdAt < 2000) { this.findCmdAt = 0; return; }
+        cx.stop_propagation();
+        this.toggleFind(mode, cx);
       })
       .child(h_flex().h(36).flex_none().px(space.xl).gap(space.lg).items_center().border_b(1).border_color(th.border)
         .child(image(fileIcon(this.path, false, false, settings().dark)).size(16).flex_none())

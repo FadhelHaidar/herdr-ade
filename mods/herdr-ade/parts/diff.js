@@ -67,6 +67,9 @@ export class Diff {
     this.reloadGen = 0;
     this.targetNonce = shared("herdr-ade.diffTarget")?.nonce ?? null;
     this.tab = p.commit || p.tab === "history" ? "history" : "changes";
+    // A tab opened for nothing in particular (Ctrl+Shift+D) is an overview: it
+    // keeps the file list and the commit box, which a tab for one file hides.
+    this.overview = this.mode === "tab" && !p.file && !p.commit && p.tab !== "history";
     this.view = localStorage.getItem("view") === "split" ? "split" : "unified";
     this.files = []; this.excluded = new Set(); this.commits = []; this.commit = null; this.commitFiles = [];
     this.file = null; this.rows = []; this.split = []; this.maxRowWidth = 400; this.note = null; this.images = null; this.sel = null;
@@ -76,7 +79,7 @@ export class Diff {
     this.summary = null;
     this.body = null;
     this.comment = null;
-    if (this.mode !== "tab") this.ensureCommitInputs();
+    if (this.mode !== "tab" || this.overview) this.ensureCommitInputs();
     // Shift-click extends a selection; virtual list clicks carry no modifiers,
     // so the view keeps the keyboard and follows Shift itself.
     this.handle = cx.focus_handle();
@@ -167,7 +170,7 @@ export class Diff {
 
   hibernate() {
     if (this.hibernated || this.busy || this.mode !== "tab") return;
-    if (this.file?.path && !this.askedFile) this.askedFile = this.file.path;
+    if (this.file?.path && !this.askedFile && !this.overview) this.askedFile = this.file.path;
     if (this.commit?.hash && !this.pendingCommit) this.pendingCommit = this.commit.hash;
     this.commit = null;
     this.showFile(null);
@@ -205,6 +208,8 @@ export class Diff {
     if (req.space != null && this.space != null && req.space !== this.space) return;
     this.targetNonce = req.nonce;
     this.tab = req.commit || req.tab === "history" ? "history" : "changes";
+    this.overview = !req.file && !req.commit && req.tab !== "history";
+    if (this.overview) this.ensureCommitInputs();
     this.commit = null;
     this.commitFiles = [];
     this.pendingCommit = req.commit ?? null;
@@ -237,7 +242,7 @@ export class Diff {
       const hadHead = this.hasHead;
       const specTask = placeholder ? this.openFile(placeholder, cx) : null;
 
-      const needAhead = !(inTab && this.tab === "changes");
+      const needAhead = !inTab || this.tab !== "changes" || this.overview;
       const needHistory = this.tab === "history" && (this.pendingCommit || !this.commits.length);
       const [list, aheadRes, historyRes] = await Promise.all([
         lone ? null : readChangesCached(this.root, this.on),
@@ -562,7 +567,7 @@ export class Diff {
   }
 
   diffBody(th) {
-    if (!this.file) return div().p(space.xxl).text_color(th.dim).child(this.tab === "history" && !this.commit ? t("pickCommit") : t("selectFile"));
+    if (!this.file) return div().p(space.xxl).text_color(th.dim).child(this.tab === "history" && !this.commit ? t("pickCommit") : this.overview && !this.files.length ? t("noChanges") : t("selectFile"));
     const lo = this.sel ? Math.min(this.sel.a, this.sel.b) : -1, hi = this.sel ? Math.max(this.sel.a, this.sel.b) : -2;
     const inSel = (r) => r && r.idx >= lo && r.idx <= hi;
     const font = settings().font_family ?? "JetBrains Mono";
@@ -704,7 +709,7 @@ export class Diff {
     }
     shared("herdr-ade.locale"); shared("herdr-ade.review"); shared("herdr-ade.diffViewed");
     const inTab = this.mode === "tab";
-    const showList = !inTab || this.tab === "history";
+    const showList = !inTab || this.tab === "history" || this.overview;
     const queued = this.root ? reviewList(this.root).length : 0;
     const seg = (id, label, on, click, glyph) => h_flex().id(id).h(26).px(space.lg).gap(space.sm).items_center().rounded(radius.tiny).cursor_pointer().text_size(type.body)
       .bg(on ? th.background : th.raised).text_color(on ? th.foreground : th.dim).when(on, (e) => e.shadow_sm())

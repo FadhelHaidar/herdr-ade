@@ -5,7 +5,7 @@
 import { View, div } from "gpui-kit";
 import { props, nextCommand, run, setShared, shared, checking, openOverlay, closeOverlay, window, spaces, panes, focused } from "herdr";
 import { resolveLocale } from "./lib/i18n.js";
-import { here } from "./lib/git.js";
+import { here, repoOf } from "./lib/git.js";
 import { openDiffTab, openFile, pruneEditors, editorTabs, diffTabs, fileKey } from "./lib/editor.js";
 import { NavHistory, navEntryKey } from "./lib/navHistory.js";
 import { pruneImageCache } from "./lib/images.js";
@@ -216,9 +216,15 @@ class Host {
       }
     } else if (name === "diff") {
       const { space, cwd, on } = here();
-      if (!openDiffTab({ space: space?.id, root: cwd, on })) {
-        openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", tab: "changes" } });
-      }
+      cx.spawn(async () => {
+        // Git pathspecs are relative to the folder a command runs in, so a
+        // terminal parked in a subfolder would diff nothing: open the checkout's root.
+        const repo = cwd ? await repoOf(cwd, on).catch(() => null) : null;
+        const opened = repo ? openDiffTab({ space: space?.id, root: repo.top, on }) : null;
+        if (!opened) {
+          openOverlay({ mod: "herdr-ade", kind: "dialog", width: 0.92, height: 0.88, props: { part: "diff", tab: "changes" } });
+        }
+      });
     } else if (name === "files" || name === "search" || name === "scm") {
       run("layout.show", { id: "panel" });
       const now = Date.now();

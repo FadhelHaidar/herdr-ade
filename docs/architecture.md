@@ -157,6 +157,8 @@ It makes a backup of the existing file first.
   Stage-all stays an explicit button.
 - **Diffs open in the main panel.** Selection of a changed file in Source Control opens or reuses the full Diff tab.
   It does not put an inline diff in the 368 px right panel.
+  `herdr-ade.diff` (Ctrl+Shift+D) opens the same tab at the checkout's root (`repoOf`) as an overview: changed-file list, commit box, first file open, "No changes detected" on a clean tree.
+  A tab asked for one file keeps its list hidden and reads only that file's diff.
 - **Locale parity.** Each key exists in both `en` and `zh` with identical `{placeholder}` names and no duplicate keys.
   `tests/i18n.test.mjs` fails the build if this is not true.
 - **Always-mounted command host.** See [`runtime.md`](runtime.md).

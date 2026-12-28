@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { loadPanel, context } = await import("./panelHarness.mjs");
-const { Diff } = await loadPanel("../mods/herdr-ade/parts/diff.js");
+const { loadPanel, context, walk } = await import("./panelHarness.mjs");
+const { Diff, nodeOf } = await loadPanel("../mods/herdr-ade/parts/diff.js");
 
 globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 
@@ -45,6 +45,56 @@ test("render neither notifies nor applies the target; the init loop does", () =>
   assert.equal(part.targetNonce, "2");
   assert.equal(part.askedFile, "b.txt");
   assert.equal(part.staged, false);
+  assert.equal(part.overview, false, "a tab for one file stays a single-file view");
+
+  // Ctrl+Shift+D re-targets the same tab to the overview: list and commit box come back.
+  diffTarget = { space: "s1", root: "/repo", nonce: "3" };
+  watcher.fn(cx);
+  assert.equal(part.overview, true);
+  assert.ok(part.summary && part.body, "the overview has a commit box");
+  part.close();
+});
+
+test("a Diff tab opened for no particular file lists every change and opens the first", async () => {
+  globalThis.__adePanelHost = {
+    shared: () => null,
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: "/repo-list", tabs: [{ id: "t1" }] }],
+    exec: async (_cmd, args) => {
+      if (args.includes("status")) return { code: 0, stdout: " M a.txt\0 M b.txt\0", stderr: "" };
+      if (args.includes("--numstat")) return { code: 0, stdout: "1\t1\ta.txt\0" + "1\t0\tb.txt\0", stderr: "" };
+      if (args.includes("rev-parse")) return { code: 0, stdout: "abc\n", stderr: "" };
+      return { code: 0, stdout: "@@ -1,2 +1,2 @@\n one\n-two\n+two changed\n", stderr: "" };
+    },
+  };
+  const part = new Diff();
+  part.init({ part: "diff", mode: "tab", space: "s1", root: "/repo-list" }, context());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(part.overview, true);
+  assert.equal(part.file?.path, "a.txt", "the first changed file opens");
+  assert.deepEqual(part.files.map((f) => f.path), ["a.txt", "b.txt"]);
+  const tree = JSON.stringify(walk(nodeOf, part.render(context())));
+  assert.ok(tree.includes(`dlg-files-${part.uid}`), "the changed-file list is drawn");
+  assert.ok(tree.includes("b.txt"), "every changed file is listed");
+  assert.ok(part.summary && part.body, "with the commit box");
+  part.close();
+});
+
+test("an overview Diff tab says so when the working tree is clean", async () => {
+  globalThis.__adePanelHost = {
+    shared: () => null,
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: "/repo-clean", tabs: [{ id: "t1" }] }],
+    exec: async (_cmd, args) => (args.includes("rev-parse") ? { code: 0, stdout: "abc\n", stderr: "" } : { code: 0, stdout: "", stderr: "" }),
+  };
+  const part = new Diff();
+  part.init({ part: "diff", mode: "tab", space: "s1", root: "/repo-clean" }, context());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(part.file, null);
+  assert.equal(part.error ?? null, null);
+  const tree = JSON.stringify(walk(nodeOf, part.render(context())));
+  assert.ok(tree.includes("No changes detected"), "the body says there is nothing to diff");
+  assert.equal(tree.includes("Select a file"), false, "and does not ask for a file it cannot show");
   part.close();
 });
 

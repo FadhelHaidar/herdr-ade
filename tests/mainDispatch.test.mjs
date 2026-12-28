@@ -219,6 +219,39 @@ test("Host clears stale handoff keys on init, routes scm, and toggles Finder ins
   assert.equal(shared["herdr-ade.finderOpen"], null);
 });
 
+test("Host.command('diff') opens the Diff tab at the checkout root, or the dialog outside a repository", async () => {
+  const original = globalThis.__adePanelHost;
+  const openDiff = async (folder, stdout) => {
+    calls.length = 0;
+    dispatch.length = 0;
+    const cwd = [];
+    globalThis.__adePanelHost = {
+      ...original,
+      spaces: () => [{ id: "s1", active: true, folder, tabs: [] }],
+      exec: async (_cmd, _args, opts) => { cwd.push(opts?.cwd); return { code: stdout === null ? 128 : 0, stdout: stdout ?? "", stderr: "" }; },
+    };
+    new PARTS.host().command("diff", { spawn: (body) => { body(); } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return cwd;
+  };
+
+  const asked = await openDiff("/repo/sub", "/repo/.git\n/repo\n");
+  assert.deepEqual(asked, ["/repo/sub"], "the terminal's folder is what gets resolved");
+  const opened = calls.find(([name]) => name === "tab.new");
+  assert.ok(opened, "a Diff tab opens in the space");
+  assert.equal(opened[1].name, "Diff");
+  assert.equal(opened[1].props.root, "/repo", "the checkout root, so pathspecs match");
+  assert.equal(opened[1].props.file, null, "no file asked: the tab is an overview");
+  assert.equal(dispatch.some(([kind]) => kind === "openOverlay"), false);
+
+  await openDiff("/elsewhere", null);
+  assert.equal(calls.length, 0, "no tab outside a repository");
+  const dialog = dispatch.find(([kind]) => kind === "openOverlay");
+  assert.ok(dialog, "the dialog says so instead");
+  assert.equal(dialog[2].props.part, "diff");
+  globalThis.__adePanelHost = original;
+});
+
 test("EditorPart gates shortcuts strictly to focused copy and keeps focus in Find on Enter/Shift+Enter", async () => {
   const EditorPart = PARTS.editor;
   const timers = [];
@@ -263,6 +296,17 @@ test("EditorPart gates shortcuts strictly to focused copy and keeps focus in Fin
   assert.ok(a.find);
   assert.equal(b.find, null);
 
+  // Either key closes whichever bar is open (a findCmdAt reset stands for a new press).
+  const press = (name) => { a.findCmdAt = 0; a.command(name, cx); };
+  press("findInFile");
+  assert.equal(a.find, null, "Ctrl+F again closes the Find bar");
+  press("gotoLine");
+  assert.equal(a.find?.mode, "line");
+  press("findInFile");
+  assert.equal(a.find, null, "Ctrl+F closes the go-to-line bar");
+  press("findInFile");
+  assert.ok(a.find, "and opens Find again");
+
   // Wrap focus spies to verify step() reveals in editor then returns focus to Find input.
   a.state.focus = () => { stateFocusCount++; };
   a.find.input.focus = () => { findFocusCount++; };
@@ -296,6 +340,34 @@ test("EditorPart gates shortcuts strictly to focused copy and keeps focus in Fin
   rootKey({ key: "escape", modifiers: {} }, cx);
   assert.equal(a.find, null);
   assert.equal(findTimer.cancelled, true, "closeFind cancels pending 30ms focus timer");
+
+  // The bar answers on the release, which reaches the editor even when the press
+  // itself never did; a press acts once, command and release together.
+  let stopped = 0;
+  const keyCx = { ...cx, stop_propagation() { stopped++; } };
+  const ctrlF = { key: "f", keystroke: "ctrl-f", modifiers: { control: true } };
+  const ctrlG = { key: "g", keystroke: "ctrl-g", modifiers: { control: true } };
+  const rootUp = rootEl.calls.find(([m]) => m === "on_key_up")?.[1]?.[0];
+  assert.ok(rootUp);
+  a.findCmdAt = 0; // a press whose command never came
+  rootUp(ctrlF, keyCx);
+  assert.equal(a.find?.mode, "find", "a release with no command behind it opens the bar");
+  assert.equal(stopped, 1, "and does not reach a key binding as well");
+  rootUp(ctrlF, keyCx);
+  assert.equal(a.find, null, "the next one closes it");
+  rootUp(ctrlG, keyCx);
+  assert.equal(a.find?.mode, "line");
+  rootUp(ctrlF, keyCx);
+  assert.equal(a.find, null, "Ctrl+F closes the go-to-line bar");
+  a.findCmdAt = 0;
+  a.command("findInFile", cx);
+  assert.ok(a.find, "the command alone opens it");
+  rootUp(ctrlF, keyCx);
+  assert.ok(a.find, "and the release of that same press does nothing");
+  assert.equal(stopped, 4, "the ignored release is not stopped");
+  rootUp({ key: "f", keystroke: "ctrl-shift-f", modifiers: { control: true, shift: true } }, keyCx);
+  assert.ok(a.find, "other chords are left alone");
+  a.closeFind(cx);
 
   // find-bar handles Shift+Return as previous match, including wrapping to the last match when at=-1.
   a.openFind("find", cx);
@@ -398,6 +470,19 @@ test("EditorPart gates shortcuts strictly to focused copy and keeps focus in Fin
   assert.equal(svgPart.editorFocused, false);
   assert.equal(svgPart.findFocused, false);
   await svgPart.close();
+
+  // A lone editor tab answers for Find even when nothing in it holds the keyboard.
+  const lone = new EditorPart();
+  lone.init({ path: "/repo/lone.js", on: null, root: "/repo", space: "s1" }, cx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(lone.front(), false, "nothing in the lone tab holds the keyboard");
+  lone.command("findInFile", cx);
+  assert.equal(lone.find?.mode, "find", "a shown tab still opens its Find bar");
+  lone.isShown = () => false;
+  lone.command("gotoLine", cx);
+  assert.equal(lone.find?.mode, "find", "a hidden tab answers for nothing");
+  await lone.close();
+
   await a.close();
   await b.close();
 });
