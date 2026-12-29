@@ -209,8 +209,9 @@ test("A -> B relay isolates duplicate basenames per item subdir and always clean
   assert.equal(scpCalls.length, 4, "two legs per item");
   const leg1A = scpCalls[0][1][6], leg1B = scpCalls[2][1][6];
   assert.notEqual(leg1A, leg1B, "same-basename items use isolated relay subdirs");
-  assert.ok(leg1A.startsWith(`${home}/data/ade-transfer-`) && leg1A.endsWith("/0/item"));
-  assert.ok(leg1B.startsWith(`${home}/data/ade-transfer-`) && leg1B.endsWith("/1/item"));
+  const homeNorm = home.replace(/\\/g, "/");
+  assert.ok(leg1A.startsWith(`${homeNorm}/data/ade-transfer-`) && leg1A.endsWith("/0/item"));
+  assert.ok(leg1B.startsWith(`${homeNorm}/data/ade-transfer-`) && leg1B.endsWith("/1/item"));
 
   const relayCleanup = calls.exec.find(([cmd, args, opts]) => cmd === "sh" && !opts?.on && args[1]?.includes("rm -rf") && args[3]?.includes("ade-transfer-"));
   assert.ok(relayCleanup, "relay directory is removed in finally");
