@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.6](https://github.com/FadhelHaidar/herdr-ade/compare/v0.2.5...v0.2.6) (2026-12-29)
+
+
+### Features
+
+* add file copy, cut, and paste across spaces and machines ([792b8e4](https://github.com/FadhelHaidar/herdr-ade/commit/792b8e4e9d3eb7cf6d9c8bc882ade4432f4af6a6))
+* add files undo/redo, transfer progress bar, and focus preservation ([14fbc75](https://github.com/FadhelHaidar/herdr-ade/commit/14fbc75ecc1784e10228896146d0987179251331))
+
+
+### Bug Fixes
+
+* harden file undo/redo, batch ops, transfer cancel, and editor save ([066f8a5](https://github.com/FadhelHaidar/herdr-ade/commit/066f8a50ab028eacb2984216f4309c213f98b416))
+
 ## [0.2.5](https://github.com/FadhelHaidar/herdr-ade/compare/v0.2.4...v0.2.5) (2026-12-28)
 
 
