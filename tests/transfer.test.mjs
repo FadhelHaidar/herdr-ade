@@ -81,7 +81,11 @@ test("Windows <-> WSL uses UNC duplicatePath + destination rename (never cross-v
 
   // Windows -> WSL copy.
   const res = await transfer([{ path: "C:\\src\\a'b.txt", dir: false }], "/home/me/dst", "copy", null, "wsl");
-  assert.deepEqual(res, { done: [{ path: "/home/me/dst/a'b.txt", dir: false }], failed: [] });
+  assert.deepEqual(res.done, [{ path: "/home/me/dst/a'b.txt", dir: false }]);
+  assert.deepEqual(res.failed, []);
+  assert.deepEqual(res.pairs, [{ from: "C:\\src\\a'b.txt", to: "/home/me/dst/a'b.txt", dir: false }]);
+  assert.equal(res.cancelled, false);
+  assert.equal(res.permanentFallback, false);
   const copyCall = calls.exec.find(([cmd, args]) => cmd === "powershell.exe" && args.join(" ").includes("Copy-Item"));
   assert.ok(copyCall, "copies locally via PowerShell Copy-Item");
   assert.ok(copyCall[1].join(" ").includes("\\\\wsl.localhost\\Ubuntu-24.04\\home\\me\\dst\\.herdr-ade-"));
@@ -92,7 +96,10 @@ test("Windows <-> WSL uses UNC duplicatePath + destination rename (never cross-v
   // WSL -> Windows cut removes WSL source only after arrival.
   calls.exec.length = 0;
   const cutRes = await transfer([{ path: "/home/me/src/doc.txt", dir: false }], "C:\\dst", "cut", "wsl", null);
-  assert.deepEqual(cutRes, { done: [{ path: "C:\\dst/doc.txt", dir: false }], failed: [] });
+  assert.deepEqual(cutRes.done, [{ path: "C:\\dst/doc.txt", dir: false }]);
+  assert.deepEqual(cutRes.failed, []);
+  assert.equal(cutRes.cancelled, false);
+  assert.equal(cutRes.permanentFallback, false);
   const winRename = calls.exec.find(([cmd, args]) => cmd === "powershell.exe" && args.join(" ").includes("[IO.File]::Move"));
   assert.ok(winRename, "renames into place locally on Windows");
   const srcRemove = calls.exec.find(([cmd, args, opts]) => cmd === "sh" && opts?.on === "wsl" && args[1]?.includes("/usr/bin/trash"));
@@ -153,6 +160,7 @@ test("cut falls back to permanent delete only when trash is unavailable, keeping
   });
   const okRes = await t1.transfer([{ path: "/src/f.txt", dir: false }], "C:\\dst", "cut", "dgx-1", null);
   assert.deepEqual(okRes.failed, []);
+  assert.equal(okRes.permanentFallback, true);
   assert.ok(t1.calls.exec.some(([cmd, args, opts]) => cmd === "sh" && opts?.on === "dgx-1" && args[1]?.includes("rm -rf")));
 
   // 2. Trash permission denied -> does NOT call rm -rf and records failure.
@@ -204,4 +212,42 @@ test("A -> B relay isolates duplicate basenames per item subdir and always clean
 
   const relayCleanup = calls.exec.find(([cmd, args, opts]) => cmd === "sh" && !opts?.on && args[1]?.includes("rm -rf") && args[3]?.includes("ade-transfer-"));
   assert.ok(relayCleanup, "relay directory is removed in finally");
+});
+
+test("relay reports leg progress, stops between legs without touching dest or cut sources, and cleans relay dir", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "ade-relay-stop-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const events = [];
+  let stop = false;
+  const { transfer, calls } = await makeTransfer("relay-stop", {
+    platform: "linux",
+    home,
+    machineList: [
+      { name: "dgx-1", target: "dgx-1", via: null, state: "connected" },
+      { name: "dgx-2", target: "dgx-2", via: null, state: "connected" },
+    ],
+    execHandler: async (cmd, args) => {
+      if (cmd === "sh" && args[1]?.includes("[ -e ")) return { code: 1, stdout: "", stderr: "" };
+      if (cmd === "scp") stop = true;
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+
+  const res = await transfer(
+    [{ path: "/a/big.bin", dir: false }, { path: "/b/next.bin", dir: false }],
+    "/dst",
+    "cut",
+    "dgx-1",
+    "dgx-2",
+    undefined,
+    { onProgress: (info) => events.push(info), shouldStop: () => stop },
+  );
+  assert.equal(res.cancelled, true);
+  assert.equal(res.done.length, 0);
+  assert.equal(res.failed.length, 0);
+  assert.deepEqual(events, [{ index: 1, total: 2, name: "big.bin", leg: [1, 2], phase: "transfer" }]);
+  assert.equal(calls.exec.filter(([cmd]) => cmd === "scp").length, 1, "stopped before leg 2");
+  assert.equal(calls.exec.some(([cmd, args, opts]) => cmd === "sh" && opts?.on === "dgx-2" && args[1]?.includes("rm -rf")), false, "dest was never touched");
+  assert.equal(calls.exec.some(([cmd, args, opts]) => cmd === "sh" && opts?.on === "dgx-1" && args[1]?.includes("/usr/bin/trash")), false, "cut sources untouched on cancel");
+  assert.ok(calls.exec.some(([cmd, args, opts]) => cmd === "sh" && !opts?.on && args[1]?.includes("rm -rf") && args[3]?.includes("ade-transfer-")), "relay dir still cleaned up");
 });

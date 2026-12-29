@@ -11,9 +11,10 @@ import { icon, find } from "../lib/ui.js";
 import { iconSize, radius, space, type } from "../lib/tokens.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
-import { copyInto, moveInto as movePaths, distinctParents, parentOf, transferPaths } from "../lib/fileops.js";
+import { copyInto, moveInto as movePaths, distinctParents, duplicatePath, parentOf, pathExists, removeMany, rename, transferPaths } from "../lib/fileops.js";
 import { localWindows, powershell, chunkArgs } from "../lib/powershell.js";
 import { route, transfer } from "../lib/transfer.js";
+import { UndoStack } from "../lib/undo.js";
 import { poll, readStatus, invalidate, paused } from "../lib/repoCache.js";
 
 function location() {
@@ -129,8 +130,11 @@ export class Files {
     this.watchHandle = null; this.watchDebounce = null; this.watchPaths = new Set(); this.watched = null; this.watchFailed = null; this.needsRefreshOnShow = false;
     this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingScan = null;
     this.selected = new Set(); this.anchor = null; this.cursor = null; this.order = []; this.press = null; this.drop = null;
-    this.pasting = false; this.pendingSelect = null; this.pasteTask = null;
+    this.pasting = false; this.pendingSelect = null; this.pasteTask = null; this.refocusTask = null;
+    this.undo = new UndoStack(); this.undoing = false; this.undoReqTask = null;
+    this.transfer = null; this.transferShowTimer = null; this.transferTickTimer = null;
     this.lastPasteNonce = shared("herdr-ade.filesPaste")?.nonce ?? null;
+    this.lastUndoNonce = shared("herdr-ade.fileUndo")?.nonce ?? null;
     this.h = cx.focus_handle();
     this.treeScroll = ScrollHandle.new();
     if (this.isVisible()) this.refresh(cx);
@@ -152,6 +156,8 @@ export class Files {
   }
 
   onHide() {
+    this.refocusTask?.cancel?.();
+    this.refocusTask = null;
     this.stopWatch();
     this.needsRefreshOnShow = true;
   }
@@ -170,6 +176,11 @@ export class Files {
     this.pollTask = null;
     this.pasteTask?.cancel?.();
     this.pasteTask = null;
+    this.undoReqTask?.cancel?.();
+    this.undoReqTask = null;
+    this.refocusTask?.cancel?.();
+    this.refocusTask = null;
+    this.clearTransferTimers();
     this.stopWatch();
     this.h?.release?.();
     this.treeScroll?.release?.();
@@ -471,13 +482,20 @@ export class Files {
           this.loading = false;
           let appliedSelection = false;
           if (this.pendingSelect?.length) {
-            const base = this.root.endsWith("/") || this.root.endsWith("\\") ? this.root : `${this.root}/`;
-            const loaded = this.pendingSelect.filter((abs) => {
-              if (!abs.startsWith(base)) return false;
-              const rel = abs.slice(base.length), slash = rel.lastIndexOf("/");
+            const windows = localWindows(this.on);
+            const rawRoot = String(this.root).replace(/\\/g, "/").replace(/\/+$/, "");
+            const cmpRoot = windows ? rawRoot.toLowerCase() : rawRoot;
+            const loaded = [];
+            for (const abs of this.pendingSelect) {
+              const rawAbs = String(abs).replace(/\\/g, "/");
+              const cmpAbs = windows ? rawAbs.toLowerCase() : rawAbs;
+              if (!cmpAbs.startsWith(cmpRoot + "/")) continue;
+              const rel = rawAbs.slice(rawRoot.length + 1), slash = rel.lastIndexOf("/");
               const folder = slash < 0 ? "" : rel.slice(0, slash), name = slash < 0 ? rel : rel.slice(slash + 1);
-              return (this.entries.get(folder) ?? []).some((e) => e.name === name);
-            });
+              if ((this.entries.get(folder) ?? []).some((e) => e.name === name)) {
+                loaded.push(`${this.root.replace(/[\\/]+$/, "")}/${rel}`);
+              }
+            }
             if (loaded.length) {
               this.selected = new Set(loaded);
               this.anchor = loaded[0];
@@ -515,9 +533,96 @@ export class Files {
   // A drop copies into a folder: the row's own folder, a file row's parent, or
   // the space root for the empty part of the tree. Names already there are
   // skipped by the same batch copy the menu uses.
+  isBusy() {
+    return Boolean(this.pasting || this.undoing || this.transfer);
+  }
+
+  // `tab.new` / `tab.select` move focus to the main pane in Herdr even when
+  // EditorPart skips `state.focus()`, so pull focus back to the tree after opening.
+  keepFocus(cx) {
+    if (this.isVisible()) this.h?.focus();
+    this.refocusTask?.cancel?.();
+    this.refocusTask = cx.timer?.after?.(40, () => {
+      this.refocusTask = null;
+      if (this.isVisible()) this.h?.focus();
+    }) ?? null;
+  }
+
+  openPreview(abs, on, root, cx) {
+    const context = this.context, started = Date.now();
+    this.keepFocus(cx);
+    cx.spawn(async (cx) => {
+      await openFile(cx, { path: abs, on, root, autoFocus: false });
+      if (Date.now() - started < 150 && this.current(context) && this.isVisible()) this.h?.focus();
+    });
+  }
+
+  clearTransferTimers() {
+    this.transferShowTimer?.cancel?.();
+    this.transferShowTimer = null;
+    this.transferTickTimer?.cancel?.();
+    this.transferTickTimer = null;
+  }
+
+  startTransfer(verb, total, cx) {
+    this.clearTransferTimers();
+    const state = { verb, total: Math.max(1, total || 1), index: 1, name: "", leg: null, phase: "transfer", startedAt: Date.now(), stop: false, shown: false, elapsed: 0 };
+    this.transfer = state;
+    this.transferShowTimer = cx.timer.after(250, (nextCx) => {
+      this.transferShowTimer = null;
+      if (this.transfer !== state) return;
+      state.shown = true;
+      state.elapsed = Math.floor((Date.now() - state.startedAt) / 1000);
+      nextCx.notify();
+    });
+    this.transferTickTimer = cx.timer.every(1000, (nextCx) => {
+      if (this.transfer !== state) return;
+      state.elapsed = Math.floor((Date.now() - state.startedAt) / 1000);
+      if (state.shown) nextCx.notify();
+    });
+  }
+
+  updateTransfer(info, cx) {
+    const state = this.transfer;
+    if (!state || !info) return;
+    if (info.index != null) state.index = info.index;
+    if (info.total != null) state.total = Math.max(1, info.total);
+    if (info.name !== undefined) state.name = info.name;
+    if (info.leg !== undefined) state.leg = info.leg;
+    if (info.phase) state.phase = info.phase;
+    if (state.shown) cx.notify();
+  }
+
+  finishTransfer(cx) {
+    if (!this.transfer && !this.transferShowTimer && !this.transferTickTimer) return;
+    const wasShown = Boolean(this.transfer?.shown);
+    this.clearTransferTimers();
+    this.transfer = null;
+    if (wasShown) cx.notify();
+  }
+
+  cancelTransfer(cx) {
+    if (!this.transfer || this.transfer.phase === "finishing" || this.transfer.stop) return;
+    this.transfer.stop = true;
+    cx.notify();
+  }
+
+  expandTo(folder, destRoot, destOn) {
+    const windows = localWindows(destOn);
+    const rawFolder = String(folder).replace(/\\/g, "/").replace(/\/+$/, "");
+    const rawRoot = String(destRoot).replace(/\\/g, "/").replace(/\/+$/, "");
+    const cmpFolder = windows ? rawFolder.toLowerCase() : rawFolder;
+    const cmpRoot = windows ? rawRoot.toLowerCase() : rawRoot;
+    if (cmpFolder.startsWith(cmpRoot + "/")) {
+      const parts = rawFolder.slice(rawRoot.length + 1).split("/").filter(Boolean);
+      for (let i = 1; i <= parts.length; i++) this.folders.add(parts.slice(0, i).join("/"));
+    }
+  }
+
   dropInto(folder, event, cx) {
     const paths = Array.isArray(event?.paths) ? event.paths.filter(Boolean) : [];
     if (!paths.length || !folder) return;
+    const destOn = this.on ?? null;
     cx.spawn(async (cx) => {
       try {
         const local = await this.dropPaths(paths);
@@ -525,10 +630,21 @@ export class Files {
           notify({ title: t("copiedMany", { done: 0, skipped: paths.length }), level: "error" });
           return;
         }
-        const { done, skipped } = await copyInto(local, folder, this.on);
+        this.startTransfer("copy", local.length, cx);
+        const { done, skipped, items = [] } = await copyInto(local, folder, destOn, { detailed: true });
+        if (items.length) {
+          this.undo?.record({
+            kind: "copy",
+            srcOn: destOn,
+            destOn,
+            dest: folder,
+            items: items.map((x) => ({ ...x, dir: false })),
+          });
+        }
         this.invalidateAndRefresh(cx);
         notify({ title: t("copiedMany", { done, skipped: skipped + paths.length - local.length }), timeout: 3000 });
       } catch (e) { notify({ title: String(e?.message ?? e), level: "error" }); }
+      finally { this.finishTransfer(cx); }
     });
   }
 
@@ -589,7 +705,7 @@ export class Files {
   }
 
   paste(folder, cx) {
-    if (this.pasting || !folder) return;
+    if (this.isBusy() || !folder) return;
     const clip = shared("herdr-ade.fileClipboard");
     if (!clip?.items?.length || (clip.mode !== "copy" && clip.mode !== "cut")) {
       notify({ title: t("nothingToPaste"), timeout: 3000 });
@@ -602,11 +718,16 @@ export class Files {
     }
     const context = this.context;
     this.pasting = true;
+    const opts = {
+      onProgress: (info) => this.updateTransfer(info, cx),
+      shouldStop: () => Boolean(this.transfer?.stop),
+    };
     cx.spawn(async (cx) => {
       try {
         let result;
         if (srcOn === destOn) {
-          result = await transferPaths(clip.items, folder, clip.mode, destOn);
+          this.startTransfer(clip.mode === "cut" ? "move" : "copy", clip.items.length, cx);
+          result = await transferPaths(clip.items, folder, clip.mode, destOn, opts);
         } else {
           const plan = await route(srcOn, destOn);
           if (plan?.kind === "refused") {
@@ -618,38 +739,206 @@ export class Files {
             });
             return;
           }
-          result = await transfer(clip.items, folder, clip.mode, srcOn, destOn, plan);
+          this.startTransfer(clip.mode === "cut" ? "move" : "copy", clip.items.length, cx);
+          result = await transfer(clip.items, folder, clip.mode, srcOn, destOn, plan, opts);
         }
-        const { done = [], failed = [] } = result;
-        if (clip.mode === "cut" && failed.length === 0 && done.length > 0) {
+        const { done = [], failed = [], pairs = [], cancelled = false, permanentFallback = false } = result;
+        if (srcOn === destOn) {
+          if (pairs.length) {
+            this.undo.record(clip.mode === "cut"
+              ? { kind: "move", on: destOn, items: pairs, fromCut: true }
+              : { kind: "copy", srcOn, destOn, dest: folder, items: pairs });
+          }
+        } else if (clip.mode === "copy" && pairs.length) {
+          this.undo.record({ kind: "copy", srcOn, destOn, dest: folder, items: pairs });
+        } else if (clip.mode === "cut" && !cancelled && failed.length === 0 && done.length > 0) {
+          this.undo.record({ kind: "barrier", op: "crossCut" });
+        }
+        if (clip.mode === "cut" && !cancelled && failed.length === 0 && done.length > 0) {
           setShared("herdr-ade.fileClipboard", { items: done, on: destOn, mode: "copy" });
         }
+        if (permanentFallback) {
+          notify({ title: t("sourcesDeletedPermanently"), level: "warning", timeout: 5000 });
+        }
         if (done.length && this.current(context)) {
-          const windows = localWindows(destOn);
-          const rawFolder = String(folder).replace(/\\/g, "/").replace(/\/+$/, "");
-          const rawRoot = String(destRoot).replace(/\\/g, "/").replace(/\/+$/, "");
-          const cmpFolder = windows ? rawFolder.toLowerCase() : rawFolder;
-          const cmpRoot = windows ? rawRoot.toLowerCase() : rawRoot;
-          if (cmpFolder.startsWith(cmpRoot + "/")) {
-            const parts = rawFolder.slice(rawRoot.length + 1).split("/").filter(Boolean);
-            for (let i = 1; i <= parts.length; i++) this.folders.add(parts.slice(0, i).join("/"));
-          }
+          this.expandTo(folder, destRoot, destOn);
           this.pendingSelect = done.map((x) => x.path);
           this.invalidateAndRefresh(cx);
         }
-        if (failed.length === 0 && done.length > 0) {
+        if (cancelled) {
+          notify({ title: t("pasteCancelled", { done: done.length, total: clip.items.length }), timeout: 3000 });
+          if (failed.length > 0) notify({ title: t("pasteFailed", { error: failed[0].error }), level: "error" });
+        } else if (failed.length === 0 && done.length > 0) {
           notify({ title: t("pastedDone", { done: done.length }), timeout: 3000 });
         } else if (failed.length > 0) {
           notify({ title: t("pastedMany", { done: done.length, failed: failed.length }), timeout: 3000 });
           notify({ title: t("pasteFailed", { error: failed[0].error }), level: "error" });
         }
-        if (done.length === 1 && !done[0].dir) {
-          await openFile(cx, { path: done[0].path, on: destOn, root: destRoot });
+        if (!cancelled && done.length === 1 && !done[0].dir) {
+          this.openPreview(done[0].path, destOn, destRoot, cx);
         }
       } catch (e) {
         notify({ title: t("pasteFailed", { error: String(e?.message ?? e) }), level: "error" });
       } finally {
         this.pasting = false;
+        this.finishTransfer(cx);
+      }
+    });
+  }
+
+  performUndo(cx) {
+    if (this.isBusy() || !this.root) return;
+    const entry = this.undo.peekUndo();
+    if (!entry) { notify({ title: t("nothingToUndo"), timeout: 2500 }); return; }
+    this.undo.popUndo();
+    if (entry.kind === "barrier") {
+      notify({ title: t(entry.op === "crossCut" ? "cannotUndoCrossCut" : "cannotUndoDelete"), timeout: 3000 });
+      return;
+    }
+    this.undoing = true;
+    cx.spawn(async (cx) => {
+      try {
+        if (entry.kind === "move") {
+          const reverted = [], errors = [];
+          for (const it of entry.items) {
+            if (!(await pathExists(it.to, entry.on))) { errors.push("file no longer exists"); continue; }
+            try { await rename(it.to, it.from, entry.on); reverted.push(it); }
+            catch (e) { errors.push(String(e?.message ?? e)); }
+          }
+          if (reverted.length) {
+            this.undo.pushRedo({ ...entry, items: reverted });
+            if (entry.fromCut) {
+              setShared("herdr-ade.fileClipboard", { items: reverted.map((x) => ({ path: x.from, dir: x.dir })), on: entry.on, mode: "cut" });
+            }
+            if ((this.on ?? null) === (entry.on ?? null)) {
+              for (const it of reverted) this.expandTo(parentOf(it.from) || this.root, this.root, this.on);
+              this.pendingSelect = reverted.map((x) => x.from);
+              this.invalidateAndRefresh(cx);
+              this.h?.focus();
+            }
+            notify({ title: t("undidMove", { count: reverted.length }), timeout: 3000 });
+          }
+          if (errors.length) notify({ title: t("undoFailed", { error: errors[0] }), level: "error" });
+        } else if (entry.kind === "copy") {
+          const present = [], missing = [];
+          for (const it of entry.items) {
+            if (await pathExists(it.to, entry.destOn)) present.push(it);
+            else missing.push(it);
+          }
+          if (!present.length) {
+            notify({ title: t("undoFailed", { error: "file no longer exists" }), level: "error" });
+            return;
+          }
+          try {
+            await removeMany(present.map((x) => x.to), entry.destOn);
+          } catch (e) {
+            this.undo.pushUndo(entry);
+            const msg = String(e?.message ?? e);
+            notify({ title: /trash is unavailable/i.test(msg) ? t("undoTrashUnavailable") : t("undoFailed", { error: msg }), level: "error" });
+            return;
+          }
+          this.undo.pushRedo({ ...entry, items: present });
+          if ((this.on ?? null) === (entry.destOn ?? null)) {
+            this.invalidateAndRefresh(cx);
+            this.h?.focus();
+          }
+          notify({ title: t("undidCopy", { count: present.length }), timeout: 3000 });
+          if (missing.length) notify({ title: t("undoFailed", { error: `${missing.length} missing` }), level: "error" });
+        }
+      } catch (e) {
+        notify({ title: t("undoFailed", { error: String(e?.message ?? e) }), level: "error" });
+      } finally {
+        this.undoing = false;
+      }
+    });
+  }
+
+  performRedo(cx) {
+    if (this.isBusy() || !this.root) return;
+    const entry = this.undo.peekRedo();
+    if (!entry) { notify({ title: t("nothingToRedo"), timeout: 2500 }); return; }
+    this.undo.popRedo();
+    this.undoing = true;
+    cx.spawn(async (cx) => {
+      try {
+        if (entry.kind === "move") {
+          const redone = [], errors = [];
+          for (const it of entry.items) {
+            if (!(await pathExists(it.from, entry.on))) { errors.push("file no longer exists"); continue; }
+            try { await rename(it.from, it.to, entry.on); redone.push(it); }
+            catch (e) { errors.push(String(e?.message ?? e)); }
+          }
+          if (redone.length) {
+            this.undo.pushUndo({ ...entry, items: redone });
+            if ((this.on ?? null) === (entry.on ?? null)) {
+              for (const it of redone) this.expandTo(parentOf(it.to) || this.root, this.root, this.on);
+              this.pendingSelect = redone.map((x) => x.to);
+              this.invalidateAndRefresh(cx);
+              this.h?.focus();
+            }
+            notify({ title: t("redidMove", { count: redone.length }), timeout: 3000 });
+          }
+          if (errors.length) notify({ title: t("redoFailed", { error: errors[0] }), level: "error" });
+        } else if (entry.kind === "copy") {
+          if ((entry.srcOn ?? null) === (entry.destOn ?? null)) {
+            const redone = [], errors = [];
+            for (const it of entry.items) {
+              if (!(await pathExists(it.from, entry.srcOn))) { errors.push("file no longer exists"); continue; }
+              try { await duplicatePath(it.from, it.to, entry.destOn); redone.push(it); }
+              catch (e) { errors.push(String(e?.message ?? e)); }
+            }
+            if (redone.length) {
+              this.undo.pushUndo({ ...entry, items: redone });
+              if ((this.on ?? null) === (entry.destOn ?? null)) {
+                for (const it of redone) this.expandTo(parentOf(it.to) || this.root, this.root, this.on);
+                this.pendingSelect = redone.map((x) => x.to);
+                this.invalidateAndRefresh(cx);
+                this.h?.focus();
+              }
+              notify({ title: t("redidCopy", { count: redone.length }), timeout: 3000 });
+            }
+            if (errors.length) notify({ title: t("redoFailed", { error: errors[0] }), level: "error" });
+          } else {
+            const plan = await route(entry.srcOn, entry.destOn);
+            if (plan?.kind === "refused") {
+              notify({
+                title: plan.code === "machineUnreachable"
+                  ? t("machineUnreachable", { machine: plan.detail })
+                  : t("pasteUnsupported"),
+                level: "error",
+              });
+              return;
+            }
+            const srcItems = entry.items.map((x) => ({ path: x.from, dir: x.dir }));
+            this.startTransfer("copy", srcItems.length, cx);
+            const res = await transfer(srcItems, entry.dest, "copy", entry.srcOn, entry.destOn, plan, {
+              onProgress: (info) => this.updateTransfer(info, cx),
+              shouldStop: () => Boolean(this.transfer?.stop),
+            });
+            if (res.pairs?.length) {
+              this.undo.pushUndo({ kind: "copy", srcOn: entry.srcOn, destOn: entry.destOn, dest: entry.dest, items: res.pairs });
+              if ((this.on ?? null) === (entry.destOn ?? null)) {
+                this.expandTo(entry.dest, this.root, this.on);
+                this.pendingSelect = res.pairs.map((x) => x.to);
+                this.invalidateAndRefresh(cx);
+                this.h?.focus();
+              }
+            }
+            if (res.cancelled) {
+              notify({ title: t("pasteCancelled", { done: res.done.length, total: srcItems.length }), timeout: 3000 });
+            } else if (res.failed.length === 0 && res.done.length > 0) {
+              notify({ title: t("redidCopy", { count: res.done.length }), timeout: 3000 });
+            }
+            if (res.failed.length > 0) {
+              notify({ title: t("redoFailed", { error: res.failed[0].error }), level: "error" });
+            }
+          }
+        }
+      } catch (e) {
+        notify({ title: t("redoFailed", { error: String(e?.message ?? e) }), level: "error" });
+      } finally {
+        this.undoing = false;
+        this.finishTransfer(cx);
       }
     });
   }
@@ -688,7 +977,7 @@ export class Files {
       return;
     }
     if (entry.dir) this.toggle(path, cx);
-    else cx.spawn(async (cx) => { await openFile(cx, { path: abs, on: this.on, root: this.root }); });
+    else this.openPreview(abs, this.on, this.root, cx);
   }
 
   // A release outside any row, or on empty space, drops the drag.
@@ -699,17 +988,26 @@ export class Files {
   }
 
   moveSelection(folder, cx) {
-    const paths = [...this.selected].filter((abs) => abs !== folder);
-    if (!paths.length) return;
+    const raw = [...this.selected].filter((abs) => abs !== folder);
+    if (!raw.length) return;
+    const on = this.on ?? null;
+    const deduped = distinctParents(raw.map((path) => ({ path, dir: Boolean(this.entryFor(path)?.dir) })), { windows: localWindows(on) });
+    const dirMap = new Map(deduped.map((x) => [x.path, Boolean(x.dir)]));
+    const paths = deduped.map((x) => x.path);
     cx.spawn(async (cx) => {
       try {
-        const { done, skipped } = await movePaths(paths, folder, this.on);
+        this.startTransfer("move", paths.length, cx);
+        const { done, skipped, items = [] } = await movePaths(paths, folder, on, { detailed: true });
+        if (items.length) {
+          this.undo?.record({ kind: "move", on, items: items.map((x) => ({ ...x, dir: dirMap.get(x.from) ?? false })) });
+        }
         this.selected = new Set();
         this.anchor = null;
         this.cursor = null;
         this.invalidateAndRefresh(cx);
         notify({ title: t("movedMany", { done, skipped }), timeout: 3000 });
       } catch (e) { notify({ title: String(e?.message ?? e), level: "error" }); }
+      finally { this.finishTransfer(cx); }
     });
   }
 
@@ -784,13 +1082,28 @@ export class Files {
   key(e, cx) {
     const m = e.modifiers ?? {};
     const k = e.key?.toLowerCase?.();
-    if ((m.platform || m.control) && !m.alt && !m.shift && (k === "c" || k === "x" || k === "v")) {
-      if (this.loading || this.pasting || !this.root) return;
-      cx.stop_propagation();
-      if (k === "c") this.clipboard("copy");
-      else if (k === "x") this.clipboard("cut");
-      else this.paste(this.pasteFolder(), cx);
-      return;
+    if ((m.platform || m.control) && !m.alt) {
+      if ((k === "z" && m.shift) || (k === "y" && !m.shift)) {
+        if (!this.root) return;
+        cx.stop_propagation();
+        if (!this.isBusy()) this.performRedo(cx);
+        return;
+      }
+      if (k === "z" && !m.shift) {
+        if (!this.root) return;
+        cx.stop_propagation();
+        if (!this.isBusy()) this.performUndo(cx);
+        return;
+      }
+      if (!m.shift && (k === "c" || k === "x" || k === "v")) {
+        if (!this.root) return;
+        cx.stop_propagation();
+        if (this.isBusy()) return;
+        if (k === "c") this.clipboard("copy");
+        else if (k === "x") this.clipboard("cut");
+        else this.paste(this.pasteFolder(), cx);
+        return;
+      }
     }
     if (e.key === "delete" || e.key === "backspace") {
       if (m.platform || m.control || m.alt || this.loading || !this.root || !this.selected.size) return;
@@ -850,7 +1163,7 @@ export class Files {
     }
     if (e.key === "enter" || e.key === "return") {
       if (entry?.dir) { this.toggle(path, cx); return true; }
-      cx.spawn(async (cx) => { await openFile(cx, { path: abs, on: this.on, root: this.root }); });
+      this.openPreview(abs, this.on, this.root, cx);
       return true;
     }
     return false;
@@ -939,7 +1252,20 @@ export class Files {
         this.pasteTask = null;
         if (shared("herdr-ade.filesPaste")?.nonce === pasteReq.nonce) setShared("herdr-ade.filesPaste", null);
         if (pasteReq.folder && pasteReq.root === this.root && (pasteReq.on ?? null) === (this.on ?? null)) {
+          if (this.isVisible()) this.h?.focus();
           this.paste(pasteReq.folder, nextCx);
+        }
+      });
+    }
+    const undoReq = shared("herdr-ade.fileUndo");
+    if (undoReq?.nonce && undoReq.nonce !== this.lastUndoNonce) {
+      this.lastUndoNonce = undoReq.nonce;
+      this.undoReqTask?.cancel?.();
+      this.undoReqTask = cx.timer.after(0, () => {
+        this.undoReqTask = null;
+        if (shared("herdr-ade.fileUndo")?.nonce === undoReq.nonce) setShared("herdr-ade.fileUndo", null);
+        if (undoReq.record && undoReq.at && Date.now() - undoReq.at <= 5000) {
+          this.undo.record(undoReq.record);
         }
       });
     }
@@ -961,6 +1287,31 @@ export class Files {
           .on_drop((e, cx) => this.dropInto(this.root, e, cx))
           .when(Boolean(this.error) || !this.entries.get("")?.length, (el) => el.child(div().p(space.xl).text_size(type.body).text_color(th.dim).child(this.error || (this.loading ? t("filesLoading") : this.root ? t("filesEmpty") : t("noFolder")))))
           .when(this.limited, (el) => el.child(div().p(space.xl).text_size(type.meta).text_color(th.dim).child(t("filesLimited")))))
-        .child(Scrollbar.vertical("files-tree").absolute().inset_0()));
+        .child(Scrollbar.vertical("files-tree").absolute().inset_0()))
+      .when(Boolean(this.transfer?.shown), (el) => el.child(this.renderTransferBar(th)));
+  }
+
+  renderTransferBar(th) {
+    const tr = this.transfer;
+    const filled = tr.phase === "finishing" ? 1
+      : tr.total > 1 ? Math.max(0.08, Math.min(1, ((tr.index - 1) + (tr.leg ? (tr.leg[0] - 1) / tr.leg[1] : 0)) / tr.total))
+        : tr.leg ? (tr.leg[0] === 1 ? 0.25 : 0.75) : 1;
+    const status = tr.phase === "finishing"
+      ? t("transferFinishing")
+      : `${t(tr.verb === "move" ? "transferMoving" : "transferCopying", { index: tr.index, total: tr.total })}${tr.leg ? ` · ${t("transferLeg", { leg: tr.leg[0], legs: tr.leg[1] })}` : ""}${tr.name ? ` · ${tr.name}` : ""}`;
+    const elapsed = `${Math.floor(tr.elapsed / 60)}:${String(tr.elapsed % 60).padStart(2, "0")}`;
+    return v_flex().id("files-transfer").h(28).flex_none().bg(th.chrome)
+      .child(h_flex().id("files-transfer-bar").w_full().h(2).flex_none().bg(th.border)
+        .child(div().h(2).flex_grow(filled).bg(th.accent).when(tr.total <= 1 && !tr.leg && tr.phase !== "finishing", (el) => el.opacity(0.65)))
+        .when(filled < 1, (el) => el.child(div().h(2).flex_grow(1 - filled))))
+      .child(h_flex().h(26).px(space.md).gap(space.sm).items_center().text_size(type.meta)
+        .child(div().flex_1().min_w(0).truncate().text_color(th.muted).child(status))
+        .child(div().flex_none().text_color(th.dim).child(elapsed))
+        .when(tr.phase !== "finishing", (el) => el.child(
+          div().id("files-transfer-stop").size(18).flex_none().flex().items_center().justify_center().rounded(radius.control)
+            .text_color(tr.stop ? th.dim : th.muted).accessibility_label(t("stopAfterCurrent")).tooltip(t("stopAfterCurrent"))
+            .when(!tr.stop, (b) => b.cursor_pointer().hover((s) => s.bg(th.hover).text_color(th.foreground)).on_click((_e, cx) => { cx.stop_propagation(); this.cancelTransfer(cx); }))
+            .child(icon("x", iconSize.inline)),
+        )));
   }
 }

@@ -173,6 +173,12 @@ test("a new editor tab carries its space, machine, and jump in props", () => {
     },
   });
   assert.deepEqual(host.shared.get("herdr-ade.editors"), { "wsl/t2": { path: "/repo/a.ts", on: "wsl", space: "s1" } });
+
+  // autoFocus: false is forwarded on both tab.new props and editorJump requests.
+  openEditor({ space: "s1", path: "/repo/no-focus.ts", on: "wsl", root: "/repo", line: 3, autoFocus: false });
+  assert.equal(host.calls.at(-1).args.props.autoFocus, false);
+  openEditor({ space: "s1", path: "/repo/a.ts", on: "wsl", line: 5, autoFocus: false });
+  assert.equal(host.shared.get("herdr-ade.editorJump")["wsl:/repo/a.ts"].autoFocus, false);
 });
 
 test("the same file in another space or machine opens its own tab", () => {

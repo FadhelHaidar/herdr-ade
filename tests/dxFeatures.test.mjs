@@ -566,9 +566,42 @@ test("pathExists, copyName, freeName, distinctParents, transferPaths, and Window
   assert.equal(await readFile(join(dest, "app.js"), "utf8"), "existing");
   assert.equal(await readFile(join(dest, "app copy 3.js"), "utf8"), "v1");
 
-  // transferPaths cut into the same folder is a no-op returning the original path.
+  // transferPaths cut into the same folder is a no-op returning the original path with no undo pair.
   const sameCut = await ops.transferPaths([{ path: join(root, "app.js"), dir: false }], root, "cut", null);
-  assert.deepEqual(sameCut, { done: [{ path: join(root, "app.js"), dir: false }], failed: [] });
+  assert.deepEqual(sameCut, { done: [{ path: join(root, "app.js"), dir: false }], failed: [], pairs: [], cancelled: false });
+
+  // transferPaths progress & shouldStop stops before item 2.
+  const progress = [];
+  await writeFile(join(root, "one.txt"), "1");
+  await writeFile(join(root, "two.txt"), "2");
+  let stop = false;
+  const stopped = await ops.transferPaths(
+    [{ path: join(root, "one.txt"), dir: false }, { path: join(root, "two.txt"), dir: false }],
+    dest,
+    "copy",
+    null,
+    {
+      onProgress: (info) => { progress.push(info); stop = true; },
+      shouldStop: () => stop,
+    },
+  );
+  assert.equal(stopped.cancelled, true);
+  assert.equal(stopped.done.length, 1);
+  assert.equal(stopped.pairs.length, 1);
+  assert.equal(stopped.pairs[0].from, join(root, "one.txt"));
+  assert.equal(progress.length, 1);
+  assert.equal(progress[0].index, 1);
+  assert.equal(progress[0].total, 2);
+
+  // copyInto/moveInto detailed mode returns per-item { from, to } pairs; default stays { done, skipped }.
+  const basic = await ops.copyInto([join(root, "two.txt")], dest, null);
+  assert.deepEqual(basic, { done: 1, skipped: 0 });
+  const detailedMove = await ops.moveInto([join(root, "one.txt")], dest, null, { detailed: true });
+  assert.equal(detailedMove.done, 0);
+  assert.equal(detailedMove.skipped, 1);
+  assert.deepEqual(detailedMove.items, []);
+  const detailedMove2 = await ops.moveInto([join(root, "dir.v2")], dest, null, { detailed: true });
+  assert.deepEqual(detailedMove2, { done: 1, skipped: 0, items: [{ from: join(root, "dir.v2"), to: `${dest}/dir.v2` }] });
 
   // transferPaths cut into another folder with collision auto-renames and moves.
   const moved = await ops.transferPaths([{ path: join(root, "app.js"), dir: false }], dest, "cut", null);

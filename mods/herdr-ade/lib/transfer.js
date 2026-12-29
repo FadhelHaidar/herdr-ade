@@ -107,21 +107,26 @@ async function renameIntoFree(tmpPath, dest, base, dir, destOn) {
  * at a hidden temp name and renaming without overwriting. In `cut` mode,
  * sources are removed only after every item arrives.
  */
-export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRoute = undefined) {
+export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRoute = undefined, opts = {}) {
   const list = (items ?? []).filter((it) => it?.path);
   const srcOn = sourceOn ?? null, dstOn = destOn ?? null;
-  if (!list.length) return { done: [], failed: [] };
+  const { onProgress, shouldStop } = opts ?? {};
+  if (!list.length) return { done: [], failed: [], pairs: [], cancelled: false, permanentFallback: false };
   const plan = resolvedRoute === undefined ? await route(srcOn, dstOn) : resolvedRoute;
-  if (!plan) return transferPaths(list, dest, mode, dstOn);
+  if (!plan) return { ...(await transferPaths(list, dest, mode, dstOn, opts)), permanentFallback: false };
   if (plan.kind === "refused") {
     return {
       done: [],
       failed: list.map((it) => ({ path: it.path, error: plan.detail || plan.code })),
+      pairs: [],
+      cancelled: false,
+      permanentFallback: false,
       refused: plan.code,
     };
   }
 
-  const done = [], failed = [];
+  const done = [], failed = [], pairs = [];
+  let cancelled = false, permanentFallback = false;
   let relayDir = null;
   try {
     if (plan.kind === "relay") {
@@ -131,12 +136,14 @@ export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRout
     }
 
     for (let idx = 0; idx < list.length; idx++) {
+      if (shouldStop?.()) { cancelled = true; break; }
       const src = list[idx].path, dir = Boolean(list[idx].dir);
       const base = src.split(/[\\/]/).pop() || src;
       const destTmp = joinDest(dest, `.herdr-ade-${makeNonce()}.tmp`);
       let touchedDest = false;
       try {
         if (plan.kind === "unc") {
+          onProgress?.({ index: idx + 1, total: list.length, name: base, leg: null, phase: "transfer" });
           const srcHost = await resolveHostPath(src, srcOn);
           if (!srcHost) throw new Error(`Cannot resolve WSL path: ${src}`);
           const destDirHost = await resolveHostPath(dest, dstOn);
@@ -147,6 +154,7 @@ export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRout
           touchedDest = true;
           await duplicatePath(winSrc, winTmp, null);
         } else if (plan.kind === "scp") {
+          onProgress?.({ index: idx + 1, total: list.length, name: base, leg: null, phase: "transfer" });
           const fromSpec = await scpSpec(plan.src, src);
           const toSpec = await scpSpec(plan.dst, destTmp);
           touchedDest = true;
@@ -157,12 +165,16 @@ export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRout
           // Fixed stage name avoids Windows NTFS-forbidden chars and keeps relay paths short.
           const stageNative = `${itemDir}/item`;
           const stageSpec = isWinHost() ? toWinSlashes(stageNative) : stageNative;
+          onProgress?.({ index: idx + 1, total: list.length, name: base, leg: [1, 2], phase: "transfer" });
           await runScp(await scpSpec(plan.src, src), stageSpec);
+          if (shouldStop?.()) { cancelled = true; break; }
+          onProgress?.({ index: idx + 1, total: list.length, name: base, leg: [2, 2], phase: "transfer" });
           touchedDest = true;
           await runScp(stageSpec, await scpSpec(plan.dst, destTmp));
         }
         const to = await renameIntoFree(destTmp, dest, base, dir, dstOn);
         done.push({ path: to, dir });
+        pairs.push({ from: src, to, dir });
       } catch (e) {
         if (touchedDest) await removeManyPermanently([destTmp], dstOn).catch(() => {});
         failed.push({ path: src, error: errText(e) });
@@ -178,19 +190,22 @@ export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRout
     }
   }
 
-  if (mode === "cut" && failed.length === 0 && done.length > 0) {
+  if (mode === "cut" && !cancelled && failed.length === 0 && done.length > 0) {
+    onProgress?.({ index: list.length, total: list.length, name: "", leg: null, phase: "finishing" });
     const sources = list.map((it) => it.path);
     try {
       await removeMany(sources, srcOn);
     } catch (e) {
       if (/trash is unavailable/i.test(errText(e))) {
-        try { await removeManyPermanently(sources, srcOn); }
-        catch (rmErr) { failed.push({ path: sources[0], error: errText(rmErr) }); }
+        try {
+          await removeManyPermanently(sources, srcOn);
+          permanentFallback = true;
+        } catch (rmErr) { failed.push({ path: sources[0], error: errText(rmErr) }); }
       } else {
         failed.push({ path: sources[0], error: errText(e) });
       }
     }
   }
 
-  return { done, failed };
+  return { done, failed, pairs, cancelled, permanentFallback };
 }

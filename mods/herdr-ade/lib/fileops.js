@@ -135,18 +135,22 @@ export async function freeName(dest, base, dir = false, on = null, start = 0) {
 }
 
 /** Copies or moves items on one machine, auto-renaming collisions instead of overwriting. */
-export async function transferPaths(items, dest, mode, on = null) {
-  const done = [], failed = [];
+export async function transferPaths(items, dest, mode, on = null, opts = {}) {
+  const list = (items ?? []).filter((it) => it?.path);
+  const done = [], failed = [], pairs = [];
+  let cancelled = false;
+  const { onProgress, shouldStop } = opts ?? {};
   const windows = localWindows(on);
   const destBase = normCompare(dest, windows);
-  for (const item of items ?? []) {
-    const src = item?.path, dir = Boolean(item?.dir);
-    if (!src) continue;
+  for (let idx = 0; idx < list.length; idx++) {
+    if (shouldStop?.()) { cancelled = true; break; }
+    const src = list[idx].path, dir = Boolean(list[idx].dir);
     if (mode === "cut" && normCompare(parentOf(src), windows) === destBase) {
       done.push({ path: src, dir });
       continue;
     }
     const base = src.split(/[\\/]/).pop() || src;
+    onProgress?.({ index: idx + 1, total: list.length, name: base, leg: null, phase: "transfer" });
     let start = 0;
     for (let attempt = 0; attempt < MAX_COPY_RETRIES; attempt++) {
       let name;
@@ -155,6 +159,7 @@ export async function transferPaths(items, dest, mode, on = null) {
         const to = joinDest(dest, name);
         await (mode === "cut" ? rename(src, to, on) : duplicatePath(src, to, on));
         done.push({ path: to, dir });
+        pairs.push({ from: src, to, dir });
         break;
       } catch (e) {
         if (name && isExistsError(e) && attempt + 1 < MAX_COPY_RETRIES) {
@@ -166,7 +171,7 @@ export async function transferPaths(items, dest, mode, on = null) {
       }
     }
   }
-  return { done, failed };
+  return { done, failed, pairs, cancelled };
 }
 
 export async function duplicatePath(from, to, on) {
@@ -209,15 +214,30 @@ const RM_MANY = `code=0
 for p in "$@"; do rm -rf -- "$p" || code=1; done
 exit $code`;
 
-const count = (stdout) => {
-  const lines = String(stdout ?? "").split("\n").filter(Boolean);
+const parseBatch = (stdout, list, dest, detailed = false) => {
+  const lines = String(stdout ?? "").split("\n").map((l) => l.replace(/\r$/, "")).filter(Boolean);
+  const doneNames = lines.filter((l) => l.startsWith("done ")).map((l) => l.slice(5));
   const skipped = lines.filter((l) => l.startsWith("skip ")).length;
-  return { done: lines.filter((l) => l.startsWith("done ")).length, skipped };
+  if (!detailed) return { done: doneNames.length, skipped };
+  const pool = list.map((p) => ({
+    from: p,
+    base: p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p,
+    used: false,
+  }));
+  const items = [];
+  for (const name of doneNames) {
+    const match = pool.find((x) => !x.used && x.base === name);
+    if (!match) continue;
+    match.used = true;
+    items.push({ from: match.from, to: joinDest(dest, name) });
+  }
+  return { done: doneNames.length, skipped, items };
 };
 
-async function batchInto(verb, paths, dest, on) {
+async function batchInto(verb, paths, dest, on, opts = {}) {
   const list = (paths ?? []).filter(Boolean);
-  if (!list.length || !dest) return { done: 0, skipped: 0 };
+  const detailed = Boolean(opts?.detailed);
+  if (!list.length || !dest) return detailed ? { done: 0, skipped: 0, items: [] } : { done: 0, skipped: 0 };
   if (localWindows(on)) {
     const out = await powershell(verb === "copy" ? `param($d, [string[]]$paths)
       foreach ($p in $paths) {
@@ -232,18 +252,18 @@ async function batchInto(verb, paths, dest, on) {
         if ([IO.Directory]::Exists($p)) { [IO.Directory]::Move($p, $to) } else { [IO.File]::Move($p, $to) }
         Write-Output "done $name"
       }`, [dest, ...list]);
-    return count(out);
+    return parseBatch(out, list, dest, detailed);
   }
   const r = await exec("sh", ["-c", verb === "copy" ? COPY_MANY : MOVE_MANY, "herdr-ade", dest, ...list], { on });
   if (r.code !== 0 && r.code !== 2) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
-  return count(r.stdout);
+  return parseBatch(r.stdout, list, dest, detailed);
 }
 
 /** Copies every path into `dest`, skipping names that are already there. */
-export const copyInto = (paths, dest, on = null) => batchInto("copy", paths, dest, on);
+export const copyInto = (paths, dest, on = null, opts = {}) => batchInto("copy", paths, dest, on, opts);
 
 /** Moves every path into `dest`, skipping names that are already there. */
-export const moveInto = (paths, dest, on = null) => batchInto("move", paths, dest, on);
+export const moveInto = (paths, dest, on = null, opts = {}) => batchInto("move", paths, dest, on, opts);
 
 /** Sends every path to the trash in one batched call on POSIX or local Windows. */
 export async function removeMany(paths, on = null) {

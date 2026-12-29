@@ -37,6 +37,7 @@ class Host {
       if (shared("herdr-ade.command") != null) setShared("herdr-ade.command", null);
       if (shared("herdr-ade.finderOpen") != null) setShared("herdr-ade.finderOpen", null);
       if (shared("herdr-ade.filesPaste") != null) setShared("herdr-ade.filesPaste", null);
+      if (shared("herdr-ade.fileUndo") != null) setShared("herdr-ade.fileUndo", null);
     }
     if (cx.spawn && !checking()) {
       cx.spawn(async () => { await resolveLocale(); });

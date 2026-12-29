@@ -483,6 +483,33 @@ test("EditorPart gates shortcuts strictly to focused copy and keeps focus in Fin
   assert.equal(lone.find?.mode, "find", "a hidden tab answers for nothing");
   await lone.close();
 
+  // autoFocus: false keeps load and jump from stealing focus, while a later main-panel jump and Edit click still focus.
+  timers.length = 0;
+  let noFocusCalls = 0;
+  const passive = new EditorPart();
+  passive.init({ path: "/repo/passive.js", on: null, root: "/repo", space: "s1", autoFocus: false }, cx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(timers.some((t) => t.ms === 30 && !t.cancelled), false, "autoFocus: false skips initial deferred focus");
+  passive.state.focus = () => { noFocusCalls++; };
+  shared["herdr-ade.editorJump"] = { ":/repo/passive.js": { key: ":/repo/passive.js", space: "s1", line: 2, column: 1, autoFocus: false, nonce: "j-passive" } };
+  timers.length = 0;
+  passive.render(cx);
+  const passiveJump = timers.find((t) => t.ms === 30 && !t.cancelled);
+  assert.ok(passiveJump);
+  passiveJump.fn(cx);
+  assert.equal(noFocusCalls, 0, "autoFocus: false jump moves caret without focusing editor");
+  shared["herdr-ade.editorJump"] = { ":/repo/passive.js": { key: ":/repo/passive.js", space: "s1", line: 1, column: 1, nonce: "j-main" } };
+  timers.length = 0;
+  passive.render(cx);
+  const mainJump = timers.find((t) => t.ms === 30 && !t.cancelled);
+  assert.ok(mainJump);
+  mainJump.fn(cx);
+  assert.equal(noFocusCalls, 1, "main-panel jump without autoFocus: false still focuses editor");
+  timers.length = 0;
+  passive.scheduleInitialFocus(cx, { force: true });
+  assert.ok(timers.some((t) => t.ms === 30 && !t.cancelled), "forced toolbar Edit/Split switch still schedules focus");
+  await passive.close();
+
   await a.close();
   await b.close();
 });

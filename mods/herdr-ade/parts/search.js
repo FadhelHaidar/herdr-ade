@@ -178,7 +178,7 @@ export class Search {
     if (!this.root) return;
     openFile(cx, {
       space: here().space?.id, path: `${this.root}/${hit.path}`, on: this.on, root: this.root,
-      line: hit.line, column: hit.column ?? null,
+      line: hit.line, column: hit.column ?? null, autoFocus: false,
     });
   }
 

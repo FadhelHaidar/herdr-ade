@@ -250,6 +250,8 @@ export class EditorPart {
     this.find = null; this.inputs = {}; this.autoSaveTask = null;
     this.findCmdAt = 0;
     this.pendingJump = jumpPosition(p.line, p.column); this.jumpNonce = null; this.jumpScheduled = false;
+    this.autoFocus = p.autoFocus !== false;
+    this.jumpAutoFocus = this.autoFocus;
     this.lastPolledAt = Date.now();
     this.hiddenSince = null;
     this.hibernated = false;
@@ -283,8 +285,8 @@ export class EditorPart {
   }
 
   // Focus after load/wake/mode-switch once GPUI mounts the newly drawn control.
-  scheduleInitialFocus(cx) {
-    if (this.closed || this.pendingJump || !this.isShown()) return;
+  scheduleInitialFocus(cx, { force = false } = {}) {
+    if (this.closed || this.pendingJump || !this.isShown() || (!force && !this.autoFocus)) return;
     this.initialFocusTask?.cancel?.();
     this.initialFocusTask = cx.timer.after(30, () => {
       this.initialFocusTask = null;
@@ -893,6 +895,7 @@ export class EditorPart {
       && (req.space == null || this.space == null || req.space === this.space)) {
       this.jumpNonce = req.nonce;
       this.pendingJump = jumpPosition(req.line, req.column) ?? this.pendingJump;
+      this.jumpAutoFocus = req.autoFocus !== false;
     }
     this.queueJump(cx);
   }
@@ -909,10 +912,13 @@ export class EditorPart {
         const offset = lineColumnOffset(this.state.value(), target.line, target.column);
         if (offset !== null) {
           this.state.set_selected_range({ start: offset, end: offset });
-          if (this.editorVisible()) this.state.focus();
-          else this.rootFocus?.focus?.();
+          if (this.jumpAutoFocus) {
+            if (this.editorVisible()) this.state.focus();
+            else this.rootFocus?.focus?.();
+          }
         }
       }
+      this.jumpAutoFocus = this.autoFocus;
       const current = shared("herdr-ade.editorJump");
       if (current?.[this.key]?.nonce === this.jumpNonce) {
         const next = { ...current };
@@ -1278,7 +1284,7 @@ export class EditorPart {
           if (this.find) this.closeFind(cx);
           else this.rootFocus?.focus?.();
         } else if (wasPreview && this.state && !this.find) {
-          this.scheduleInitialFocus(cx);
+          this.scheduleInitialFocus(cx, { force: true });
         }
         if (this.kind === "svg" && mode !== "edit" && this.state) {
           cx.spawn(async (cx) => { try { await this.writeSvgCache(this.state.value()); cx.notify(); } catch {} });

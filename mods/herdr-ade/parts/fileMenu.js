@@ -14,6 +14,8 @@ import { iconSize, radius, space, type } from "../lib/tokens.js";
 const refresh = () => setShared("herdr-ade.filesRefresh", Date.now());
 let pasteSeq = 0;
 const requestPaste = (folder, root, on) => setShared("herdr-ade.filesPaste", { folder, root, on: on ?? null, nonce: `${Date.now()}:${++pasteSeq}:${Math.random().toString(36).slice(2, 6)}` });
+let undoSeq = 0;
+const postUndo = (record) => setShared("herdr-ade.fileUndo", { nonce: `${Date.now()}:${++undoSeq}:${Math.random().toString(36).slice(2, 6)}`, at: Date.now(), record });
 const writeClipboard = (items, on, mode) => {
   const deduped = distinctParents(items, { windows: localWindows(on) });
   if (deduped.length) setShared("herdr-ade.fileClipboard", { items: deduped, on: on ?? null, mode });
@@ -45,12 +47,12 @@ export class FileMenu {
     const rel = path.startsWith(root + "/") ? path.slice(root.length + 1) : path;
     const folder = dir ? path : parentOf(path);
     return [
-      ...(!dir ? [["file", t("open"), (cx) => openFile(cx, { space, path, on, root })]] : []),
+      ...(!dir ? [["file", t("open"), (cx) => openFile(cx, { space, path, on, root, autoFocus: false })]] : []),
       ...(canOpenLocal && !dir ? [["external-link", t("openDefault"), () => openDefault(path, on)]] : []),
       ...(canOpenLocal ? [["folder", revealLabel, () => reveal(path, { dir: Boolean(dir), on })]] : []),
       ["plus", t("newFile"), dialog("filePrompt", { mode: "file", folder })],
       ["folder", t("newFolder"), dialog("filePrompt", { mode: "folder", folder })],
-      ["square-pen", t("rename"), dialog("filePrompt", { mode: "rename", path })],
+      ["square-pen", t("rename"), dialog("filePrompt", { mode: "rename", path, dir })],
       ["copy-plus", t("duplicate"), dialog("filePrompt", { mode: "duplicate", path, dir })],
       ["copy", t("copy"), () => writeClipboard([{ path, dir: Boolean(dir) }], on, "copy")],
       ["scissors", t("cut"), () => writeClipboard([{ path, dir: Boolean(dir) }], on, "cut")],
@@ -66,22 +68,30 @@ export class FileMenu {
   bulkItems() {
     const { path, dir, root, on, selected, selectedItems } = this.p;
     const items = selectedItems?.length ? selectedItems : selected.map((p) => ({ path: p, dir: false }));
-    const folder = dir ? path : parentOf(path);
+    const destFolder = dir ? path : parentOf(path);
     const dialog = (extra) => () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 220, props: { part: "fileDelete", root, on, ...extra } });
-    const into = (fn, key) => () => this.pick(async () => {
+    const into = (fn, key, isMove) => async () => {
       const folder = await pickFolder({ prompt: t("chooseFolder") });
       if (!folder) return;
-      const { done, skipped } = await fn(selected, folder, on);
+      const deduped = distinctParents(items, { windows: localWindows(on) });
+      const dirMap = new Map(deduped.map((x) => [x.path, Boolean(x.dir)]));
+      const { done, skipped, items: moved = [] } = await fn(deduped.map((x) => x.path), folder, on, { detailed: true });
+      if (moved.length) {
+        const mapped = moved.map((x) => ({ ...x, dir: dirMap.get(x.from) ?? false }));
+        postUndo(isMove
+          ? { kind: "move", on: on ?? null, items: mapped }
+          : { kind: "copy", srcOn: on ?? null, destOn: on ?? null, dest: folder, items: mapped });
+      }
       refresh();
       notify({ title: t(key, { done, skipped }), timeout: 3000 });
-    });
+    };
     return [
       ["x", t("deleteItems", { count: selected.length }), dialog({ paths: selected })],
-      ["file", t("moveTo"), into(moveInto, "movedMany")],
-      ["copy", t("copyTo"), into(copyInto, "copiedMany")],
+      ["file", t("moveTo"), into(moveInto, "movedMany", true)],
+      ["copy", t("copyTo"), into(copyInto, "copiedMany", false)],
       ["copy", t("copy"), () => writeClipboard(items, on, "copy")],
       ["scissors", t("cut"), () => writeClipboard(items, on, "cut")],
-      ["copy", t("paste"), () => requestPaste(folder, root, on)],
+      ["copy", t("paste"), () => requestPaste(destFolder, root, on)],
       ["copy", t("copyAbsolutePath"), (cx) => cx.write_to_clipboard(selected.join("\n"))],
       ["undo", t("refresh"), () => refresh()],
     ];
@@ -137,11 +147,15 @@ export class FilePrompt {
     this.busy = true; this.error = null; cx.notify();
     cx.spawn(async (cx) => {
       try {
-        if (mode === "rename") await rename(this.p.path, `${parentOf(this.p.path)}/${name}`, on);
-        else if (mode === "duplicate") {
+        if (mode === "rename") {
+          const to = `${parentOf(this.p.path)}/${name}`;
+          await rename(this.p.path, to, on);
+          postUndo({ kind: "move", on: on ?? null, items: [{ from: this.p.path, to, dir: Boolean(this.p.dir) }] });
+        } else if (mode === "duplicate") {
           const dest = `${parentOf(this.p.path)}/${name}`;
           await duplicatePath(this.p.path, dest, on);
-          if (!this.p.dir) await openFile(cx, { path: dest, on, root });
+          postUndo({ kind: "copy", srcOn: on ?? null, destOn: on ?? null, dest: parentOf(dest), items: [{ from: this.p.path, to: dest, dir: Boolean(this.p.dir) }] });
+          if (!this.p.dir) await openFile(cx, { path: dest, on, root, autoFocus: false });
         } else if (mode === "folder") await createFolder(`${this.p.folder}/${name}`, on);
         else {
           const path = `${this.p.folder}/${name}`;
@@ -194,6 +208,7 @@ export class FileDelete {
     cx.spawn(async (cx) => {
       try {
         await (permanently ? removeManyPermanently : removeMany)(this.paths(), this.p.on);
+        postUndo({ kind: "barrier", op: "delete" });
         refresh(); closeOverlay(props().overlay);
       } catch (e) { this.error = String(e?.message ?? e); this.trashFailed = !permanently; }
       finally { this.busy = false; cx.notify(); }
@@ -201,7 +216,7 @@ export class FileDelete {
   }
 
   render() {
-    const th = theme(), paths = this.paths(), name = paths[0].split("/").pop();
+    const th = theme(), paths = this.paths(), name = baseName(paths[0]);
     return v_flex().size_full().p(space.xxl).gap(space.lg).bg(th.popover).text_color(th.foreground).text_size(type.body)
       .track_focus(this.handle).on_key_down((e, cx) => {
         const m = e.modifiers ?? {};

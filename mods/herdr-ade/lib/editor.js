@@ -314,12 +314,13 @@ let jumpSequence = 0;
 // Asks the editor of a file in a space to move its caret to a 1-based
 // line/column. Pending jumps are keyed per file so two rapid clicks to
 // different files do not overwrite each other before their editors render.
-function requestEditorJump({ space = null, path, on = null, line, column }) {
+function requestEditorJump({ space = null, path, on = null, line, column, autoFocus = true }) {
   const target = jumpPosition(line, column);
   if (!target) return null;
   const key = fileKey(path, on);
   const request = {
     key, space, line: target.line, column: target.column,
+    ...(autoFocus === false ? { autoFocus: false } : {}),
     nonce: `${Date.now()}:${++jumpSequence}`,
   };
   const current = shared("herdr-ade.editorJump");
@@ -363,7 +364,7 @@ function recordRecentFile(root, on = null, path = null) {
   setShared(RECENT_KEY, map);
 }
 
-export function openEditor({ space = null, path, on = null, root = null, line = null, column = null }) {
+export function openEditor({ space = null, path, on = null, root = null, line = null, column = null, autoFocus = true }) {
   if (typeof path !== "string" || !path) return null;
   const targetSpace = spaceFor(space, on);
   if (!targetSpace) return null;
@@ -372,19 +373,19 @@ export function openEditor({ space = null, path, on = null, root = null, line = 
   const tab = findEditorTab(targetSpace, path, on);
   if (tab) {
     run("tab.select", { id: tab });
-    if (target) requestEditorJump({ space: targetSpace.id, path, on, line: target.line, column: target.column });
+    if (target) requestEditorJump({ space: targetSpace.id, path, on, line: target.line, column: target.column, autoFocus });
     return { tab, created: false, space: targetSpace.id };
   }
   const before = new Set(targetSpace.tabs.map((t) => t.id));
   run("tab.new", {
     space: targetSpace.id, name: baseName(path), mod: "herdr-ade",
-    props: { part: "editor", path, on, root, space: targetSpace.id, ...(target ?? {}) },
+    props: { part: "editor", path, on, root, space: targetSpace.id, ...(target ?? {}), ...(autoFocus === false ? { autoFocus: false } : {}) },
   });
   const created = spaces().find((s) => s.id === targetSpace.id)?.tabs.find((t) => !before.has(t.id));
   if (created) recordEditorTab(created.id, { path, on, space: targetSpace.id });
   // A new tab gets its jump in props; this covers the case where Herdr has not
   // listed the tab yet, and the editor matches the request to its space.
-  else if (target) requestEditorJump({ space: targetSpace.id, path, on, line: target.line, column: target.column });
+  else if (target) requestEditorJump({ space: targetSpace.id, path, on, line: target.line, column: target.column, autoFocus });
   return { tab: created?.id ?? null, created: true, space: targetSpace.id };
 }
 

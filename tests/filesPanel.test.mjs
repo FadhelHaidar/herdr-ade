@@ -961,3 +961,380 @@ test("FileMenu rows, icons, popup heights, and Host.init clearing persisted file
     mode: "copy",
   });
 });
+
+test("Files undo/redo (Ctrl/Cmd+Z, Ctrl/Cmd+Y, Ctrl/Cmd+Shift+Z), trash-only copy undo, barriers, and cross-machine copy redo", async () => {
+  const root = "/repo";
+  const sharedState = {};
+  const toasts = [];
+  const execCalls = [];
+  let existing = new Set([`${root}/a.txt`, `${root}/sub`, `${root}/b.txt`]);
+  let trashUnavailable = false;
+  let tree = {
+    "": [{ name: "sub", dir: true }, { name: "a.txt", dir: false }, { name: "b.txt", dir: false }],
+    sub: [],
+  };
+
+  globalThis.__adePanelHost = {
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: root, tabs: [{ id: "t1" }] }],
+    panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: root, branch: "main", status: "idle", program: { shell: true } }],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: root }),
+    window: () => ({ platform: "linux", active: true }),
+    watchFolder: async () => new Promise(() => {}),
+    shared: (k) => sharedState[k],
+    setShared: (k, v) => { sharedState[k] = v; },
+    notify: (msg) => { toasts.push(msg); return "toast"; },
+    run: () => null,
+    hc: async () => ({
+      code: 0,
+      stdout: JSON.stringify({ machines: [{ name: "dgx-1", target: "dgx-1", via: null, state: "connected" }] }),
+      stderr: "",
+    }),
+    exec: async (cmd, args, opts) => {
+      execCalls.push([cmd, args, opts]);
+      if (cmd === "scp") return { code: 0, stdout: "", stderr: "" };
+      if (cmd === "sh") {
+        const script = args[1] ?? "";
+        if (script.includes("[ -e \"$1\" ] || [ -L \"$1\" ]")) return { code: existing.has(args[3]) ? 0 : 1, stdout: "", stderr: "" };
+        if (script.includes("cp -R --")) { existing.add(args[4]); return { code: 0, stdout: "", stderr: "" }; }
+        if (script.includes("mv --")) {
+          if (existing.has(args[4])) return { code: 1, stdout: "", stderr: "already exists" };
+          existing.delete(args[3]); existing.add(args[4]);
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        if (script.includes("/usr/bin/trash")) {
+          if (trashUnavailable) return { code: 1, stdout: "", stderr: "Trash is unavailable" };
+          for (const p of args.slice(3)) existing.delete(p);
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        if (script.includes("kind=d")) {
+          const path = args[3], folder = path === root ? "" : path.slice(root.length + 1);
+          const entries = tree[folder] ?? [];
+          return { code: 0, stdout: entries.map((e) => `${e.dir ? "d" : "f"}\0${e.name}\0`).join(""), stderr: "" };
+        }
+      }
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: `${root}\n`, stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+
+  const timers = [];
+  const cx = context();
+  cx.timer = {
+    after: (ms, fn) => { const h = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(h); return h; },
+    every: (ms, fn) => { const h = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(h); return h; },
+  };
+  const part = new Files();
+  part.init({}, cx);
+  await flush();
+  const node = walk(nodeOf, part.render(cx)).find(({ node }) => node.id === "files-tree").node;
+  const onKeyDown = node.calls.find(([prop]) => prop === "on_key_down")[1][0];
+  const press = (key, modifiers = {}) => {
+    let stopped = false;
+    onKeyDown({ key, modifiers }, { ...cx, stop_propagation: () => { stopped = true; } });
+    return stopped;
+  };
+
+  // Empty undo/redo toasts.
+  assert.equal(press("z", { control: true }), true);
+  assert.equal(toasts.at(-1).title, "Nothing to undo");
+  assert.equal(press("y", { control: true }), true);
+  assert.equal(toasts.at(-1).title, "Nothing to redo");
+  assert.equal(press("z", { control: true, alt: true }), false);
+
+  // Same-machine copy-paste -> Ctrl+Z (trash unavailable keeps entry and never calls rm -rf).
+  sharedState["herdr-ade.fileClipboard"] = { items: [{ path: `${root}/a.txt`, dir: false }], on: null, mode: "copy" };
+  part.paste(root, cx);
+  await flush();
+  assert.ok(existing.has(`${root}/a copy.txt`));
+
+  trashUnavailable = true;
+  execCalls.length = 0;
+  press("Z", { control: true });
+  await flush();
+  assert.equal(toasts.at(-1).title, "Cannot undo copy: Trash is unavailable");
+  assert.equal(execCalls.some(([cmd, args]) => cmd === "sh" && args[1]?.includes("rm -rf")), false, "undo never permanently deletes");
+  assert.ok(part.undo.peekUndo(), "entry stays on undo stack when trash is unavailable");
+
+  // With trash available, Ctrl+Z trashes copy, Ctrl+Shift+Z redoes exact path.
+  trashUnavailable = false;
+  press("z", { control: true });
+  await flush();
+  assert.equal(existing.has(`${root}/a copy.txt`), false);
+  assert.equal(toasts.at(-1).title, "Undid copy: moved 1 to Trash");
+  press("Z", { control: true, shift: true });
+  await flush();
+  assert.equal(existing.has(`${root}/a copy.txt`), true);
+  assert.equal(toasts.at(-1).title, "Redid copy (1)");
+
+  // Same-machine cut-paste -> Ctrl+Z moves back and restores cut clipboard -> Ctrl+Y moves forward.
+  sharedState["herdr-ade.fileClipboard"] = { items: [{ path: `${root}/b.txt`, dir: false }], on: null, mode: "cut" };
+  part.paste(`${root}/sub`, cx);
+  await flush();
+  assert.equal(existing.has(`${root}/sub/b.txt`), true);
+  assert.equal(sharedState["herdr-ade.fileClipboard"].mode, "copy");
+
+  press("z", { platform: true });
+  await flush();
+  assert.equal(existing.has(`${root}/b.txt`), true);
+  assert.equal(existing.has(`${root}/sub/b.txt`), false);
+  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], { items: [{ path: `${root}/b.txt`, dir: false }], on: null, mode: "cut" });
+  press("y", { control: true });
+  await flush();
+  assert.equal(existing.has(`${root}/sub/b.txt`), true);
+
+  // No-op same-folder cut records nothing on the undo stack.
+  const depthBefore = part.undo.undoList.length;
+  sharedState["herdr-ade.fileClipboard"] = { items: [{ path: `${root}/a.txt`, dir: false }], on: null, mode: "cut" };
+  part.paste(root, cx);
+  await flush();
+  assert.equal(part.undo.undoList.length, depthBefore);
+
+  // Cross-machine copy undo (trash on destOn) and redo (re-transfers via scp).
+  sharedState["herdr-ade.fileClipboard"] = { items: [{ path: "/remote/r.txt", dir: false }], on: "dgx-1", mode: "copy" };
+  part.paste(root, cx);
+  await flush();
+  existing.add(`${root}/r.txt`);
+  execCalls.length = 0;
+  press("z", { control: true });
+  await flush();
+  assert.ok(execCalls.some(([cmd, args, opts]) => cmd === "sh" && !opts?.on && args[1]?.includes("/usr/bin/trash")));
+  execCalls.length = 0;
+  press("y", { control: true });
+  await flush();
+  assert.ok(execCalls.some(([cmd]) => cmd === "scp"), "cross-machine copy redo re-runs transfer");
+
+  // Cross-machine cut pushes barrier and warns on permanent fallback.
+  trashUnavailable = true;
+  sharedState["herdr-ade.fileClipboard"] = { items: [{ path: "/remote/cut.txt", dir: false }], on: "dgx-1", mode: "cut" };
+  part.paste(root, cx);
+  await flush();
+  assert.ok(toasts.some((m) => m.title === "Sources deleted permanently (Trash unavailable)"));
+  const beforeBarrier = part.undo.undoList.length;
+  press("z", { control: true });
+  assert.equal(toasts.at(-1).title, "Cannot undo cross-machine cut");
+  assert.equal(part.undo.undoList.length, beforeBarrier - 1, "barrier consumes only itself");
+
+  // Stale herdr-ade.fileUndo (>5s old) is cleared and ignored.
+  const depth = part.undo.undoList.length;
+  sharedState["herdr-ade.fileUndo"] = { nonce: "old-u", at: Date.now() - 10_000, record: { kind: "barrier", op: "delete" } };
+  part.render(cx);
+  const undoTimer = timers.find((h) => h.ms === 0 && !h.cancelled);
+  assert.ok(undoTimer);
+  undoTimer.cancelled = true;
+  undoTimer.fn(cx);
+  assert.equal(sharedState["herdr-ade.fileUndo"], null);
+  assert.equal(part.undo.undoList.length, depth);
+
+  // Fresh delete barrier from FileDelete is recorded.
+  sharedState["herdr-ade.fileUndo"] = { nonce: "new-u", at: Date.now(), record: { kind: "barrier", op: "delete" } };
+  part.render(cx);
+  const undoTimer2 = timers.find((h) => h.ms === 0 && !h.cancelled);
+  undoTimer2.cancelled = true;
+  undoTimer2.fn(cx);
+  assert.deepEqual(part.undo.peekUndo(), { kind: "barrier", op: "delete" });
+  press("z", { control: true });
+  assert.equal(toasts.at(-1).title, "Cannot undo delete");
+  part.close();
+});
+
+test("transfer progress strip delays 250ms, renders outside tree order, hides stop while finishing, and cancels next item", async () => {
+  const root = "/repo";
+  const sharedState = {};
+  const timers = [];
+  let releaseFirst;
+  globalThis.__adePanelHost = {
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: root, tabs: [{ id: "t1" }] }],
+    panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: root }],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: root }),
+    window: () => ({ platform: "linux", active: true }),
+    watchFolder: async () => new Promise(() => {}),
+    shared: (k) => sharedState[k],
+    setShared: (k, v) => { sharedState[k] = v; },
+    notify: () => "toast",
+    run: () => null,
+    exec: async (cmd, args) => {
+      if (cmd === "sh" && args[1]?.includes("cp -R --")) {
+        if (!releaseFirst) await new Promise((r) => { releaseFirst = r; });
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (cmd === "sh" && args[1]?.includes("[ -e \"$1\" ]")) return { code: 1, stdout: "", stderr: "" };
+      if (cmd === "sh" && args[1]?.includes("kind=d")) return { code: 0, stdout: "f\0a.txt\0", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  const cx = context();
+  cx.timer = {
+    after: (ms, fn) => { const h = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(h); return h; },
+    every: (ms, fn) => { const h = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(h); return h; },
+  };
+  const part = new Files();
+  part.init({}, cx);
+  await flush();
+
+  sharedState["herdr-ade.fileClipboard"] = {
+    items: [{ path: `${root}/a.txt`, dir: false }, { path: `${root}/b.txt`, dir: false }],
+    on: null,
+    mode: "copy",
+  };
+  part.paste(root, cx);
+  await flush();
+
+  // Hidden before 250ms delay fires.
+  let nodes = walk(nodeOf, part.render(cx));
+  assert.equal(nodes.some((x) => x.node.id === "files-transfer"), false);
+
+  // Fire 250ms show timer -> bottom strip renders outside this.order with Stop button.
+  const showTimer = timers.find((h) => h.ms === 250 && !h.cancelled);
+  assert.ok(showTimer);
+  showTimer.fn(cx);
+  nodes = walk(nodeOf, part.render(cx));
+  assert.ok(nodes.some((x) => x.node.id === "files-transfer"));
+  const stopBtn = nodes.find((x) => x.node.id === "files-transfer-stop")?.node;
+  assert.ok(stopBtn);
+  assert.ok(!part.order.some((p) => p.includes("files-transfer")));
+  stopBtn.onClick({}, cx);
+  assert.equal(part.transfer.stop, true);
+
+  // Finishing phase hides Stop button.
+  part.updateTransfer({ phase: "finishing" }, cx);
+  nodes = walk(nodeOf, part.render(cx));
+  assert.equal(nodes.some((x) => x.node.id === "files-transfer-stop"), false);
+
+  // Completing hides strip immediately.
+  releaseFirst();
+  await flush();
+  assert.equal(part.transfer, null);
+  nodes = walk(nodeOf, part.render(cx));
+  assert.equal(nodes.some((x) => x.node.id === "files-transfer"), false);
+  part.close();
+});
+
+test("FileMenu bulk Move to deduplicates ancestors and posts fileUndo, and Host.init clears persisted fileUndo", async () => {
+  const sharedState = { "herdr-ade.fileUndo": { nonce: "boot-u", at: Date.now(), record: { kind: "barrier", op: "delete" } } };
+  const { PARTS } = await loadPanel("../mods/herdr-ade/main.js?undoboot=1", {
+    shared: (k) => sharedState[k],
+    setShared: (k, v) => { sharedState[k] = v; },
+    spaces: () => [],
+    panes: () => [],
+  });
+  const host = new PARTS.host();
+  host.init({}, context());
+  assert.equal(sharedState["herdr-ade.fileUndo"], null);
+  host.close();
+
+  const execCalls = [];
+  const { FileMenu: FM } = await loadPanel("../mods/herdr-ade/parts/fileMenu.js?undo=1", {
+    window: () => ({ platform: "linux", active: true }),
+    shared: (k) => sharedState[k],
+    setShared: (k, v) => { sharedState[k] = v; },
+    pickFolder: async () => "/dest",
+    notify: () => "toast",
+    exec: async (cmd, args) => {
+      execCalls.push([cmd, args]);
+      return { code: 0, stdout: "done dir\n", stderr: "" };
+    },
+  });
+  const menu = new FM();
+  menu.init({
+    path: "/repo/dir",
+    dir: true,
+    root: "/repo",
+    on: null,
+    selected: ["/repo/dir", "/repo/dir/child.txt"],
+    selectedItems: [{ path: "/repo/dir", dir: true }, { path: "/repo/dir/child.txt", dir: false }],
+  });
+  const cx = context();
+  menu.pick(menu.items().find(([, label]) => label === "Move to…")[2], cx);
+  await flush();
+  assert.deepEqual(execCalls[0][1].slice(4), ["/repo/dir"], "distinctParents drops child inside selected folder");
+  assert.deepEqual(sharedState["herdr-ade.fileUndo"].record, {
+    kind: "move",
+    on: null,
+    items: [{ from: "/repo/dir", to: "/dest/dir", dir: true }],
+  });
+});
+
+test("opening a file from Files keeps tree focus and allows Ctrl+C/V/Z while refresh is loading", async () => {
+  const root = "/repo";
+  const sharedState = {};
+  const runs = [];
+  const timers = [];
+  let focusCalls = 0;
+  let existing = new Set([`${root}/a.txt`]);
+
+  globalThis.__adePanelHost = {
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: root, tabs: [{ id: "t1" }] }],
+    panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: root }],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: root }),
+    window: () => ({ platform: "linux", active: true }),
+    watchFolder: async () => new Promise(() => {}),
+    shared: (k) => sharedState[k],
+    setShared: (k, v) => { sharedState[k] = v; },
+    notify: () => "toast",
+    run: (name, args) => { runs.push([name, args]); return null; },
+    exec: async (cmd, args) => {
+      if (cmd === "sh" && args[1]?.includes("[ -e \"$1\" ] || [ -L \"$1\" ]")) return { code: existing.has(args[3]) ? 0 : 1, stdout: "", stderr: "" };
+      if (cmd === "sh" && args[1]?.includes("cp -R --")) { existing.add(args[4]); return { code: 0, stdout: "", stderr: "" }; }
+      if (cmd === "sh" && args[1]?.includes("/usr/bin/trash")) { for (const p of args.slice(3)) existing.delete(p); return { code: 0, stdout: "", stderr: "" }; }
+      if (cmd === "sh" && args[1]?.includes("kind=d")) return { code: 0, stdout: "f\0a.txt\0", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  const cx = context();
+  const baseHandle = cx.focus_handle();
+  cx.focus_handle = () => ({ ...baseHandle, focus: () => { focusCalls++; } });
+  cx.timer = {
+    after: (ms, fn) => { const h = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(h); return h; },
+    every: (ms, fn) => { const h = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(h); return h; },
+  };
+  const part = new Files();
+  part.init({}, cx);
+  await flush();
+
+  // Single click opens with autoFocus: false and schedules 40ms refocus back to the tree.
+  part.beginPress({ dir: false }, "a.txt", `${root}/a.txt`, { modifiers: {}, position: { x: 0, y: 0 } }, cx);
+  focusCalls = 0;
+  part.endPress({ dir: false }, "a.txt", `${root}/a.txt`, cx);
+  await flush();
+  assert.equal(runs.at(-1)[1].props.autoFocus, false);
+  const refocus = timers.find((h) => h.ms === 40 && !h.cancelled);
+  assert.ok(refocus, "schedules 40ms refocus back to Files tree");
+  const beforeTimer = focusCalls;
+  refocus.fn(cx);
+  assert.equal(focusCalls, beforeTimer + 1);
+
+  // Ctrl+C -> Ctrl+V -> Ctrl+Z works immediately even while `loading` is true from background refresh.
+  const node = walk(nodeOf, part.render(cx)).find(({ node }) => node.id === "files-tree").node;
+  const onKeyDown = node.calls.find(([prop]) => prop === "on_key_down")[1][0];
+  part.loading = true;
+  onKeyDown({ key: "c", modifiers: { control: true } }, cx);
+  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], { items: [{ path: `${root}/a.txt`, dir: false }], on: null, mode: "copy" });
+  onKeyDown({ key: "v", modifiers: { control: true } }, cx);
+  await flush();
+  assert.equal(existing.has(`${root}/a copy.txt`), true);
+  assert.equal(part.pasting, false, "pasting clears before openFile polling finishes");
+  part.loading = true;
+  onKeyDown({ key: "z", modifiers: { control: true } }, cx);
+  await flush();
+  assert.equal(existing.has(`${root}/a copy.txt`), false, "Ctrl+Z undoes immediately while refresh is loading");
+
+  // onHide cancels any pending refocus timer.
+  part.keepFocus(cx);
+  const pending = timers.filter((h) => h.ms === 40 && !h.cancelled).at(-1);
+  assert.ok(pending);
+  part.onHide();
+  assert.equal(pending.cancelled, true);
+
+  // Undoing a move expands a collapsed destination folder; busy chords stop propagation.
+  part.folders = new Set();
+  part.undo.record({ kind: "move", on: null, items: [{ from: `${root}/sub/a.txt`, to: `${root}/a.txt`, dir: false }] });
+  part.performUndo(cx);
+  await flush();
+  assert.equal(part.folders.has("sub"), true, "move undo expands collapsed original parent folder");
+  part.pasting = true;
+  let stopped = false;
+  onKeyDown({ key: "z", modifiers: { control: true } }, { ...cx, stop_propagation: () => { stopped = true; } });
+  assert.equal(stopped, true, "busy Ctrl+Z is swallowed so it never leaks as SIGTSTP");
+  part.pasting = false;
+  part.close();
+});
