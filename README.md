@@ -31,7 +31,7 @@ Everything in the right-hand column works the same on a local space, WSL or an S
 
 ## What makes it worth switching
 
-- **Every machine is a first-class space.** Browse, edit, save, search, diff and preview images on WSL, SSH hosts and cloud VMs. A save is atomic and checked against a hash of what you loaded, so an agent's edit becomes a conflict prompt, never silent data loss.
+- **Every machine is a first-class space.** Browse, edit, save, search, diff, preview images and copy/paste files on WSL, SSH hosts and cloud VMs (via Windows↔WSL UNC paths and OpenSSH `scp`). A save is atomic and checked against a hash of what you loaded, so an agent's edit becomes a conflict prompt, never silent data loss.
 - **Review what your agents did.** Select lines in a diff, write a comment, and send it to a running agent (or copy it to the clipboard when none is running).
 - **One file, one tab.** The tree, search hits, Source Control rows and terminal links all open the same editor tab instead of a second copy.
 - **English or Simplified Chinese** for the IDE panels, picked from your locale.
@@ -40,7 +40,7 @@ Everything in the right-hand column works the same on a local space, WSL or an S
 
 ## A closer look
 
-**Files.** Right-click for new, rename, duplicate, copy path and delete. `Ctrl/Cmd+Click` and `Shift+Click` select rows, dragging rows onto a folder moves them, and dropping files from your file manager copies them in.
+**Files.** Right-click for new, rename, duplicate, copy, cut, paste, copy path and delete. `Ctrl/Cmd+C`, `X` and `V` work inside the tree (including across spaces and machines, auto-renaming collisions as `name copy.ext`). `Ctrl/Cmd+Click` and `Shift+Click` select rows, dragging rows onto a folder moves them, and dropping files from your file manager copies them in.
 
 ![Files tree with the row menu](docs/images/files.png)
 

@@ -36,6 +36,7 @@ class Host {
       // replay a stale search/scm command or think a closed Finder is still open.
       if (shared("herdr-ade.command") != null) setShared("herdr-ade.command", null);
       if (shared("herdr-ade.finderOpen") != null) setShared("herdr-ade.finderOpen", null);
+      if (shared("herdr-ade.filesPaste") != null) setShared("herdr-ade.filesPaste", null);
     }
     if (cx.spawn && !checking()) {
       cx.spawn(async () => { await resolveLocale(); });

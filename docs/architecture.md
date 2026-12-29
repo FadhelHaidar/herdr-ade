@@ -85,14 +85,14 @@ export const PARTS = { host: Host, brand: Brand, diff: Diff, review: Review, edi
 |---|---|
 | `host` | 0 px command host: locale detection, closed-tab removal, image cache pruning, `NavHistory` back/forward navigation, and global command dispatch |
 | `brand` | The sidebar's top strip: Herdr mark (`frame/welcome/herdr.png`), picker button, and the toggle that hides the sidebar |
-| `files` | Shows the file tree (click/keyboard nav, multi-select, internal move drag, external OS drop) |
+| `files` | Shows the file tree (click/keyboard nav, multi-select, copy/cut/paste across spaces and machines, internal move drag, external OS drop) |
 | `scm` | Shows Source Control rows, Stashes, commit graph (with 2-second commit hover card), commit box, sync row, and the dismissible action error strip |
 | `search` | Shows project search field (`Aa` Match Case), collapsible literal Replace with inline preview, and grouped hits |
 | `editor` | Shows a code/Markdown/Mermaid/SVG/image tab (find, goto, comment, split, wrap, auto-save, recovery drafts, 5-min hibernation); in Markdown preview, wide Mermaid diagrams and fenced code blocks scroll sideways |
 | `diff` | Shows the reusable main-panel Diff tab (Unified/Split, per-hunk actions, Viewed marks, History, review) and dialog fallback (`commitPicked`, 2-min hibernation) |
 | `review` | Shows the diff-and-comment dialog, sends notes with `hc send` (or copies to clipboard) |
 | `finder` | Shows quick file finder with live side-by-side preview, `:line[:col]` jumps, and recent files |
-| `fileMenu`, `filePrompt`, `fileDelete`, `unsaved` | Show file CRUD menus and the unsaved-close prompt (opened by `ade-tabs` on unsaved editors) |
+| `fileMenu`, `filePrompt`, `fileDelete`, `unsaved` | Show file CRUD menus (including Copy/Cut/Paste via `herdr-ade.fileClipboard` and `herdr-ade.filesPaste`) and the unsaved-close prompt (opened by `ade-tabs` on unsaved editors) |
 | `drawer` | Combines `drawerTabs` and lazy-mounted active `files` / `scm` / `search` in one VM, remembers active tab per space, clears hidden search hits after 60 s, switches to and focuses `files`/`scm`/`search` on `herdr-ade.command` (then clears it), and forwards `focus` (to `files`/`scm`/`search`) and `deleteSelected` |
 
 `drawerTabs`, `files`, `scm`, and `search` are instantiated internally by `Drawer` rather than appearing in `PARTS`.
@@ -114,7 +114,7 @@ Libraries (`lib/`) that are not a UI:
 | `graph.js` | The commit graph's `git log` read (`%x1e`-terminated records: header, body, email, date, committer), its lane layout (`assignLanes`), and the local-only set behind the empty dots (`localOnly`) |
 | `search.js` | `rg` / `git grep` parsing, fallback decision, and safe literal `replaceInFiles` / `previewSegments` |
 | `mermaid.js` | The pure-JS Mermaid parser, Markdown block splitter, and GPUI-safe SVG renderer, with the optional `mmdc` fallback |
-| `changes.js`, `fileops.js`, `fileLink.js`, `fileIcons.js`, `images.js` | Change/diff/hunk/history helpers, file CRUD, link parsing, icon map, image caching/transcoding/diffing/dimension parsing |
+| `changes.js`, `fileops.js`, `transfer.js`, `fileLink.js`, `fileIcons.js`, `images.js` | Change/diff/hunk/history helpers, file CRUD (`pathExists`, `distinctParents`, `copyName`, `freeName`, `transferPaths`), cross-machine copy/cut via UNC bridge and `scp -s` relay, link parsing, icon map, image caching/transcoding/diffing/dimension parsing |
 | `navHistory.js` | Bounded Back/Forward navigation stack (`NavHistory`, `navEntryKey`, `MAX_ENTRIES = 30`) |
 | `agents.js` | Which agent a review or note goes to (`pickAgent`) |
 | `i18n.js` | `en` and `zh` strings |

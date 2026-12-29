@@ -3,7 +3,7 @@
 // Back/Forward Navigation History.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -482,4 +482,113 @@ test("Host suppresses metadata-less reopened tab until adopted and falls back to
   assert.equal(host.nav.entries[0].space, "s3");
   assert.equal(host.nav.entries[0].pane, null);
   host.close();
+});
+
+// ---- File copy / cut / paste helpers in lib/fileops.js ----
+
+test("pathExists, copyName, freeName, distinctParents, transferPaths, and Windows/symlink guards", posix, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ade-copy-"));
+  const dest = join(root, "dest");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(dest);
+  await writeFile(join(root, "app.js"), "v1");
+  await writeFile(join(dest, "app.js"), "existing");
+  await writeFile(join(dest, "app copy.js"), "existing copy");
+  await mkdir(join(root, "dir.v2"));
+  await writeFile(join(root, "dir.v2", "inner.txt"), "inside");
+  await symlink(join(root, "missing-target"), join(dest, "dangling"));
+
+  let platform = "linux";
+  const psCalls = [];
+  let raceOnce = false;
+  const ops = await harness.loadPanel("../mods/herdr-ade/lib/fileops.js?cp=1", {
+    window: () => ({ platform }),
+    exec: async (cmd, args, opts) => {
+      if (platform === "windows") {
+        psCalls.push([cmd, args]);
+        if (args.join(" ").includes("Test-Path -LiteralPath $p)")) return { code: 0, stdout: "true\n", stderr: "" };
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (raceOnce && cmd === "sh" && args[1]?.includes("cp -R")) {
+        raceOnce = false;
+        return { code: 1, stdout: "", stderr: "already exists" };
+      }
+      return runReal(cmd, args, opts);
+    },
+  });
+
+  // pathExists covers files, dirs, and broken symlinks; fileExists stays regular-file-only.
+  assert.equal(await ops.pathExists(join(root, "app.js")), true);
+  assert.equal(await ops.pathExists(join(root, "dir.v2")), true);
+  assert.equal(await ops.pathExists(join(dest, "dangling")), true);
+  assert.equal(await ops.fileExists(join(dest, "dangling")), false);
+  assert.equal(await ops.pathExists(join(root, "nope")), false);
+
+  // Broken symlink is never overwritten by duplicatePath or rename.
+  await assert.rejects(() => ops.duplicatePath(join(root, "app.js"), join(dest, "dangling"), null), /already exists/);
+  await assert.rejects(() => ops.rename(join(root, "app.js"), join(dest, "dangling"), null), /already exists/);
+
+  // copyName formatting.
+  assert.equal(ops.copyName("foo.js", false, 0), "foo.js");
+  assert.equal(ops.copyName("foo.js", false, 1), "foo copy.js");
+  assert.equal(ops.copyName("foo.js", false, 2), "foo copy 2.js");
+  assert.equal(ops.copyName(".env", false, 2), ".env copy 2");
+  assert.equal(ops.copyName("README", false, 2), "README copy 2");
+  assert.equal(ops.copyName("src.v2", true, 2), "src.v2 copy 2");
+
+  // freeName skips existing collisions.
+  assert.equal(await ops.freeName(dest, "app.js", false, null), "app copy 2.js");
+
+  // distinctParents drops descendants regardless of order, respects boundaries, and folds case on Windows.
+  assert.deepEqual(
+    ops.distinctParents([
+      { path: "/repo/a/b.js", dir: false },
+      { path: "/repo/a", dir: true },
+      { path: "/repo/ab", dir: true },
+      { path: "/repo/a/", dir: true },
+    ]).map((x) => x.path),
+    ["/repo/a", "/repo/ab"],
+  );
+  assert.deepEqual(
+    ops.distinctParents([
+      { path: "C:\\Repo\\Sub", dir: true },
+      { path: "c:/repo/sub/file.js", dir: false },
+    ], { windows: true }).map((x) => x.path),
+    ["C:\\Repo\\Sub"],
+  );
+
+  // transferPaths copy auto-renames, handles a race retry, and preserves existing targets.
+  raceOnce = true;
+  const copied = await ops.transferPaths([{ path: join(root, "app.js"), dir: false }], dest, "copy", null);
+  assert.deepEqual(copied.failed, []);
+  assert.equal(copied.done.length, 1);
+  assert.equal(copied.done[0].path, `${dest}/app copy 3.js`);
+  assert.equal(await readFile(join(dest, "app.js"), "utf8"), "existing");
+  assert.equal(await readFile(join(dest, "app copy 3.js"), "utf8"), "v1");
+
+  // transferPaths cut into the same folder is a no-op returning the original path.
+  const sameCut = await ops.transferPaths([{ path: join(root, "app.js"), dir: false }], root, "cut", null);
+  assert.deepEqual(sameCut, { done: [{ path: join(root, "app.js"), dir: false }], failed: [] });
+
+  // transferPaths cut into another folder with collision auto-renames and moves.
+  const moved = await ops.transferPaths([{ path: join(root, "app.js"), dir: false }], dest, "cut", null);
+  assert.deepEqual(moved.failed, []);
+  assert.equal(moved.done[0].path, `${dest}/app copy 2.js`);
+  assert.equal(await readFile(join(dest, "app copy 2.js"), "utf8"), "v1");
+  assert.equal(await ops.pathExists(join(root, "app.js")), false);
+
+  // Windows pathExists and rename `already exists` guard (before capOps swaps the panel host).
+  platform = "windows";
+  assert.equal(await ops.pathExists("C:/repo/a'b.js", null), true);
+  await ops.rename("C:/repo/a.js", "C:/repo/b.js", null);
+  const renameCmd = psCalls.at(-1)[1].join(" ");
+  assert.ok(renameCmd.includes("Test-Path -LiteralPath $to"), "Windows rename guards existing destination");
+  assert.ok(renameCmd.includes("throw 'already exists'"));
+
+  // freeName enforces hard cap of 1000.
+  const capOps = await harness.loadPanel("../mods/herdr-ade/lib/fileops.js?cap=1", {
+    window: () => ({ platform: "linux" }),
+    exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+  });
+  await assert.rejects(() => capOps.freeName("/dest", "x.txt", false, null), /No free name/);
 });

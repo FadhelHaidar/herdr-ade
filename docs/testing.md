@@ -41,7 +41,8 @@ and an unbalanced brace in a JSON layout.
 | `i18n.test.mjs` | Tests that `en` and `zh` state the same things: no missing key, no duplicate, matching `{placeholders}` |
 | `platform.test.mjs` | Tests that a remote POSIX space keeps its own file operations on a Windows host. Windows creation quotes literal paths. |
 | `auditFixes.test.mjs` | Tests regression guards: scroll containers, `.d.ts` runtime exports, `ade-*` naming/`cloned_from`-free manifests/bundled SVGs, host command dedup, editor ID uniqueness, capture-phase `on_window_mouse_up`, FileMenu WSL/macOS reveal, Diff diagonal scroll lock, `docs/architecture.md` `PARTS` sync, `Finder.shown()` memoization, `EditorPart.poll()` skip, `Spaces` watch filter & icon cache, and `ade-status` port backoff |
-| `dxFeatures.test.mjs` | Tests Finder `:line:col` & recents, Diff hunk chips & Viewed marks, SCM Stash UI, Search & Replace panel, File Duplicate, and Back/Forward `NavHistory` / `Host` dispatch |
+| `dxFeatures.test.mjs` | Tests Finder `:line:col` & recents, Diff hunk chips & Viewed marks, SCM Stash UI, Search & Replace panel, File Duplicate, file copy/cut/paste helpers (`pathExists`, `copyName`, `freeName`, `distinctParents`, `transferPaths`), and Back/Forward `NavHistory` / `Host` dispatch |
+| `transfer.test.mjs` | Tests cross-machine `machines()` / `route()` classification, Windows↔WSL UNC bridge, WSL↔SSH single-leg `scp -s`, A→B relay isolation and cleanup, temp cleanup, rename race retry, and cut trash/permanent-delete fallback |
 | `test_sync.py` | Tests `sync.py` (and `sync.sh` wrapper) primary/dev app-home selection, key merge, backups, stale-file pruning, `--check`, `--uninstall`, `--dev` isolation, and `--launch` checks |
 
 ## The Panel Harness
@@ -70,6 +71,7 @@ In the dev window (see [`index.md`](index.md)), on a temporary space over a temp
 7. Test Finder `path:line:col` & empty-query recent files, Diff hunk Stage/Unstage/Discard + Viewed auto-reset, SCM Stash push/apply/pop/drop, Search & Replace (with live preview and one dirty tab skipped), Files Duplicate, and `Alt+[` / `Alt+]` tab cycling (plus Back / Forward in the command palette).
 8. From a terminal parked in a subfolder of the repo, press `Ctrl+Shift+D`: the Diff tab lists every changed file at the checkout root and opens the first; commit and see it empty to "No changes detected".
 9. In an editor tab, press `Ctrl+F` without clicking the code first: the bar opens; `Ctrl+F` or `Ctrl+G` closes it again.
+10. In Files, test Copy, Cut, and Paste via both `Ctrl/Cmd+C`/`X`/`V` and the right-click menu: in one folder (collision auto-rename `name copy.ext`, `name copy 2.ext`), into a subfolder, into a collapsed folder, across two spaces on the same machine, between Windows ↔ WSL, between WSL/local ↔ an SSH machine, and between two SSH machines (confirming a failed cut leaves sources intact and a full cut turns into a copy clipboard at the destination).
 
 ## Screenshots in the README
 

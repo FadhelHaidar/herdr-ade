@@ -31,6 +31,16 @@ export async function fileExists(path, on = null) {
   return r.code === 0;
 }
 
+// True when `path` is an existing file, directory, or symlink on `on`'s machine.
+export async function pathExists(path, on = null) {
+  if (localWindows(on)) {
+    const out = await powershell("param($p) if (Test-Path -LiteralPath $p) { 'true' } else { 'false' }", [path], { timeout: 5000 });
+    return out.trim() === "true";
+  }
+  const r = await exec("sh", ["-c", '[ -e "$1" ] || [ -L "$1" ]', "herdr-ade", path], { on, timeout: 5000 });
+  return r.code === 0;
+}
+
 export async function createFile(path, on) {
   if (localWindows(on)) return powershell(`param($p)
     [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p))
@@ -47,10 +57,12 @@ export async function createFolder(path, on) {
 
 export async function rename(from, to, on) {
   if (localWindows(on)) return powershell(`param($from, $to)
-    [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
+    if (Test-Path -LiteralPath $to) { throw 'already exists' }
+    $parent = [IO.Path]::GetDirectoryName($to)
+    if ($parent) { [void] [IO.Directory]::CreateDirectory($parent) }
     if ([IO.Directory]::Exists($from)) { [IO.Directory]::Move($from, $to) }
     else { [IO.File]::Move($from, $to) }`, [from, to]);
-  ok(await sh('[ ! -e "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2"', [from, to], on));
+  ok(await sh('[ ! -e "$2" ] && [ ! -L "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2"', [from, to], on));
 }
 
 export function suggestCopyName(name, dir = false) {
@@ -62,13 +74,108 @@ export function suggestCopyName(name, dir = false) {
   return `${base} copy`;
 }
 
+export function copyName(base, dir = false, n = 0) {
+  const name = String(base ?? "").trim() || "copy";
+  if (n <= 0) return name;
+  if (n === 1) return suggestCopyName(name, dir);
+  if (dir) return `${name} copy ${n}`;
+  const dot = name.lastIndexOf(".");
+  if (dot > 0) return `${name.slice(0, dot)} copy ${n}${name.slice(dot)}`;
+  return `${name} copy ${n}`;
+}
+
+export const joinDest = (dest, name) => (dest.endsWith("/") || dest.endsWith("\\") ? `${dest}${name}` : `${dest}/${name}`);
+export const isExistsError = (e) => /already exists/i.test(String(e?.message ?? e));
+const MAX_COPY_NAMES = 1000;
+const MAX_COPY_RETRIES = 20;
+
+const normCompare = (p, windows = false) => {
+  const s = String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  return windows ? s.toLowerCase() : s;
+};
+const normAncestor = (p, windows = false) => {
+  const raw = String(p ?? "").replace(/\\/g, "/");
+  const s = raw.length > 1 ? raw.replace(/\/+$/, "") : raw;
+  return windows ? s.toLowerCase() : s;
+};
+
+/** Drops items whose ancestor (or exact duplicate) is already in the list. */
+export function distinctParents(items, { windows = false } = {}) {
+  const entries = (items ?? []).filter((it) => it?.path).map((it) => ({ it, norm: normAncestor(it.path, windows) }));
+  const sorted = [...entries].sort((a, b) => a.norm.length - b.norm.length);
+  const kept = [];
+  for (const { norm } of sorted) {
+    const covered = kept.some((k) => norm === k || (k === "/" ? norm.startsWith("/") : norm.startsWith(k + "/")));
+    if (!covered) kept.push(norm);
+  }
+  const keepSet = new Set(kept);
+  const emitted = new Set();
+  return entries.filter(({ norm }) => {
+    if (!keepSet.has(norm) || emitted.has(norm)) return false;
+    emitted.add(norm);
+    return true;
+  }).map(({ it }) => it);
+}
+
+/** Advances the counter past `tried` so a race retry never re-tries the same name. */
+export function nextNameStart(base, dir, tried, start = 0) {
+  for (let n = start; n < MAX_COPY_NAMES; n++) {
+    if (copyName(base, dir, n) === tried) return n + 1;
+  }
+  return start + 1;
+}
+
+/** Returns the first unused name in `dest` (`name`, `name copy.ext`, `name copy 2.ext`, …). */
+export async function freeName(dest, base, dir = false, on = null, start = 0) {
+  for (let n = start; n < MAX_COPY_NAMES; n++) {
+    const name = copyName(base, dir, n);
+    if (!(await pathExists(joinDest(dest, name), on))) return name;
+  }
+  throw new Error(`No free name for ${base}`);
+}
+
+/** Copies or moves items on one machine, auto-renaming collisions instead of overwriting. */
+export async function transferPaths(items, dest, mode, on = null) {
+  const done = [], failed = [];
+  const windows = localWindows(on);
+  const destBase = normCompare(dest, windows);
+  for (const item of items ?? []) {
+    const src = item?.path, dir = Boolean(item?.dir);
+    if (!src) continue;
+    if (mode === "cut" && normCompare(parentOf(src), windows) === destBase) {
+      done.push({ path: src, dir });
+      continue;
+    }
+    const base = src.split(/[\\/]/).pop() || src;
+    let start = 0;
+    for (let attempt = 0; attempt < MAX_COPY_RETRIES; attempt++) {
+      let name;
+      try {
+        name = await freeName(dest, base, dir, on, start);
+        const to = joinDest(dest, name);
+        await (mode === "cut" ? rename(src, to, on) : duplicatePath(src, to, on));
+        done.push({ path: to, dir });
+        break;
+      } catch (e) {
+        if (name && isExistsError(e) && attempt + 1 < MAX_COPY_RETRIES) {
+          start = nextNameStart(base, dir, name, start);
+          continue;
+        }
+        failed.push({ path: src, error: String(e?.message ?? e) });
+        break;
+      }
+    }
+  }
+  return { done, failed };
+}
+
 export async function duplicatePath(from, to, on) {
   if (localWindows(on)) return powershell(`param($from, $to)
     if (Test-Path -LiteralPath $to) { throw 'already exists' }
     $parent = [IO.Path]::GetDirectoryName($to)
     if ($parent) { [void] [IO.Directory]::CreateDirectory($parent) }
     Copy-Item -LiteralPath $from -Destination $to -Recurse`, [from, to]);
-  ok(await sh('[ ! -e "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && cp -R -- "$1" "$2"', [from, to], on));
+  ok(await sh('[ ! -e "$2" ] && [ ! -L "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && cp -R -- "$1" "$2"', [from, to], on));
 }
 
 // Moves or copies a batch into one folder in a single call: the folder is "$1"

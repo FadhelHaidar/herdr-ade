@@ -517,7 +517,8 @@ test("right-click on the empty space below the tree creates in the root", async 
 
   const menu = new FileMenu();
   menu.init(popup.props);
-  assert.deepEqual(menu.items().map(([, label]) => label), ["New File", "New Folder", "Refresh"]);
+  assert.deepEqual(menu.items().map(([, label]) => label), ["New File", "New Folder", "Paste", "Refresh"]);
+  assert.equal(popup.height, 141);
   part.close();
 });
 
@@ -651,4 +652,312 @@ test("files-tree is tab-stoppable, guards delete modifiers, and extends range on
   onKeyDown({ key: "down", modifiers: { shift: true } }, cx);
   assert.deepEqual([...part.selected].sort(), ["/repo/a.txt", "/repo/src"]);
   part.close();
+});
+
+test("Ctrl+C/X/V chords, clipboard dedupe, pasteFolder targeting, and same-machine/cross-machine paste flows", async () => {
+  const root = "/repo";
+  const sharedState = {};
+  const toasts = [];
+  const runs = [];
+  let tree = {
+    "": [{ name: "src", dir: true }, { name: "a.txt", dir: false }],
+    src: [{ name: "sub", dir: true }, { name: "child.js", dir: false }],
+    "src/sub": [],
+  };
+  let existing = new Set([`${root}/a.txt`, `${root}/src`, `${root}/src/sub`, `${root}/src/child.js`]);
+  let failCopy = false;
+
+  globalThis.__adePanelHost = {
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: root, tabs: [{ id: "t1" }] }],
+    panes: () => [{ pane: "p1", tab: "t1", terminal: "local/t1", cwd: root, branch: "main", status: "idle", program: { shell: true } }],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", terminal: "local/t1", cwd: root }),
+    window: () => ({ platform: "linux", active: true }),
+    watchFolder: async () => new Promise(() => {}),
+    shared: (k) => sharedState[k],
+    setShared: (k, v) => { sharedState[k] = v; },
+    notify: (msg) => { toasts.push(msg); return "toast"; },
+    run: (name, args) => { runs.push([name, args]); return null; },
+    hc: async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        machines: [
+          { name: "dgx-1", target: "dgx-1", via: null, state: "connected" },
+          { name: "hop", target: "user@box", via: "jump", state: "connected" },
+          { name: "down", target: "down", via: null, state: "disconnected" },
+        ],
+      }),
+      stderr: "",
+    }),
+    exec: async (cmd, args) => {
+      if (cmd === "sh") {
+        const script = args[1] ?? "";
+        if (script.includes("[ -e \"$1\" ] || [ -L \"$1\" ]")) {
+          return { code: existing.has(args[3]) ? 0 : 1, stdout: "", stderr: "" };
+        }
+        if (script.includes("cp -R --")) {
+          if (failCopy) return { code: 1, stdout: "", stderr: "disk full" };
+          const to = args[4];
+          existing.add(to);
+          const rel = to.slice(root.length + 1), slash = rel.lastIndexOf("/");
+          const folder = slash < 0 ? "" : rel.slice(0, slash), name = slash < 0 ? rel : rel.slice(slash + 1);
+          (tree[folder] ??= []).push({ name, dir: false });
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        if (script.includes("mv --")) {
+          if (failCopy) return { code: 1, stdout: "", stderr: "disk full" };
+          const from = args[3], to = args[4];
+          existing.delete(from); existing.add(to);
+          const removeFrom = (abs) => {
+            const rel = abs.slice(root.length + 1), slash = rel.lastIndexOf("/");
+            const folder = slash < 0 ? "" : rel.slice(0, slash), name = slash < 0 ? rel : rel.slice(slash + 1);
+            tree[folder] = (tree[folder] ?? []).filter((e) => e.name !== name);
+          };
+          const addTo = (abs) => {
+            const rel = abs.slice(root.length + 1), slash = rel.lastIndexOf("/");
+            const folder = slash < 0 ? "" : rel.slice(0, slash), name = slash < 0 ? rel : rel.slice(slash + 1);
+            (tree[folder] ??= []).push({ name, dir: false });
+          };
+          removeFrom(from); addTo(to);
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        if (script.includes("kind=d")) {
+          const path = args[3], folder = path === root ? "" : path.slice(root.length + 1);
+          const entries = tree[folder] ?? [];
+          return { code: 0, stdout: entries.map((e) => `${e.dir ? "d" : "f"}\0${e.name}\0`).join(""), stderr: "" };
+        }
+      }
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: `${root}\n`, stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+
+  const timers = [];
+  const cx = context();
+  cx.timer = {
+    after: (ms, fn) => { const h = { ms, fn, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(h); return h; },
+    every: () => ({ cancel() {} }),
+  };
+  const part = new Files();
+  part.init({}, cx);
+  await flush();
+  const node = walk(nodeOf, part.render(cx)).find(({ node }) => node.id === "files-tree").node;
+  const onKeyDown = node.calls.find(([prop]) => prop === "on_key_down")[1][0];
+  const press = (key, modifiers = {}) => {
+    let stopped = false;
+    onKeyDown({ key, modifiers }, { ...cx, stop_propagation: () => { stopped = true; } });
+    return stopped;
+  };
+
+  // Empty paste shows nothingToPaste toast.
+  assert.equal(press("v", { control: true }), true);
+  assert.equal(toasts.at(-1).title, "Nothing to paste");
+
+  // Empty selection copy is a no-op; Alt/Shift chords are ignored.
+  assert.equal(press("c", { control: true, shift: true }), false);
+  assert.equal(press("c", { control: true, alt: true }), false);
+  press("c", { control: true });
+  assert.equal(sharedState["herdr-ade.fileClipboard"], undefined);
+
+  // Uppercase key (Caps Lock) copies and dedupes child under selected parent folder with dir metadata.
+  part.folders.add("src");
+  part.entries.set("src", tree.src);
+  part.selected = new Set([`${root}/src`, `${root}/src/child.js`]);
+  part.cursor = `${root}/src`;
+  assert.equal(press("C", { control: true }), true);
+  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], {
+    items: [{ path: `${root}/src`, dir: true }],
+    on: null,
+    mode: "copy",
+  });
+
+  // Pasting folder into itself is refused on same machine.
+  press("v", { control: true });
+  assert.equal(toasts.at(-1).title, "Cannot paste a folder into itself");
+
+  // pasteFolder edge cases: deselected cursor and collapsed selection fall back cleanly.
+  part.selected = new Set([`${root}/a.txt`]);
+  part.cursor = `${root}/src`;
+  assert.equal(part.pasteFolder(), root, "file selection targets its parent even when cursor is elsewhere");
+  part.folders.delete("src");
+  part.entries.delete("src");
+  part.selected = new Set([`${root}/src/child.js`]);
+  part.cursor = `${root}/src/child.js`;
+  assert.equal(part.pasteFolder(), root, "collapsed selection falls back to root");
+
+  // Same-folder cut is a no-op and converts clipboard to copy.
+  part.select(`${root}/a.txt`);
+  press("X", { platform: true });
+  assert.equal(sharedState["herdr-ade.fileClipboard"].mode, "cut");
+  press("V", { platform: true });
+  await flush();
+  assert.equal(sharedState["herdr-ade.fileClipboard"].mode, "copy");
+  assert.deepEqual(sharedState["herdr-ade.fileClipboard"].items, [{ path: `${root}/a.txt`, dir: false }]);
+  assert.ok(toasts.some((m) => m.title === "Pasted 1"));
+  assert.ok(runs.some(([cmd, args]) => cmd === "tab.new" && args.props?.path === `${root}/a.txt`));
+
+  // Cut into a collapsed nested folder expands ancestors, selects pasted file, and opens it.
+  runs.length = 0;
+  part.select(`${root}/a.txt`);
+  press("x", { control: true });
+  part.paste(`${root}/src/sub`, cx);
+  await flush();
+  assert.equal(part.folders.has("src"), true);
+  assert.equal(part.folders.has("src/sub"), true);
+  assert.deepEqual([...part.selected], [`${root}/src/sub/a.txt`]);
+  assert.equal(sharedState["herdr-ade.fileClipboard"].mode, "copy");
+  assert.deepEqual(sharedState["herdr-ade.fileClipboard"].items, [{ path: `${root}/src/sub/a.txt`, dir: false }]);
+  assert.ok(runs.some(([cmd, args]) => cmd === "tab.new" && args.props?.path === `${root}/src/sub/a.txt`));
+
+  // Partial failure keeps clipboard in cut mode and shows pastedMany + pasteFailed.
+  failCopy = true;
+  toasts.length = 0;
+  part.clipboard("cut");
+  part.paste(root, cx);
+  await flush();
+  assert.equal(sharedState["herdr-ade.fileClipboard"].mode, "cut", "cut stays cut on failure");
+  assert.ok(toasts.some((m) => m.title === "Pasted 0, failed 1"));
+  assert.ok(toasts.some((m) => m.title === "Paste failed: disk full"));
+  failCopy = false;
+
+  // Cross-machine refusal toasts and identical-path allowed (no self-drop rejection).
+  toasts.length = 0;
+  sharedState["herdr-ade.fileClipboard"] = { items: [{ path: `${root}/src`, dir: true }], on: "hop", mode: "copy" };
+  part.paste(`${root}/src`, cx);
+  await flush();
+  assert.equal(toasts.at(-1).title, "Cannot copy files between these machines");
+
+  sharedState["herdr-ade.fileClipboard"] = { items: [{ path: `${root}/src`, dir: true }], on: "down", mode: "copy" };
+  part.paste(`${root}/src`, cx);
+  await flush();
+  assert.equal(toasts.at(-1).title, "Machine is unavailable: down");
+
+  // Pending selection survives an in-flight refresh whose listing predates the paste.
+  part.loading = true;
+  part.selected = new Set([`${root}/src/sub/a.txt`]);
+  part.pendingSelect = [`${root}/src/sub/a.txt`];
+  part.entries.set("src/sub", []);
+  part.pendingScan = { all: true, root: false, paths: null };
+  part.pruneSelection();
+  assert.deepEqual(part.pendingSelect, [`${root}/src/sub/a.txt`]);
+  part.loading = false;
+  part.pendingScan = null;
+
+  // Context switch mid-paste does not corrupt the new space's folders/selection.
+  sharedState["herdr-ade.fileClipboard"] = { items: [{ path: `${root}/src/sub/a.txt`, dir: false }], on: null, mode: "copy" };
+  let finishCopy;
+  const origExec = globalThis.__adePanelHost.exec;
+  globalThis.__adePanelHost.exec = async (cmd, args) => {
+    if (cmd === "sh" && args[1]?.includes("cp -R --")) {
+      await new Promise((r) => { finishCopy = r; });
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    return origExec(cmd, args);
+  };
+  part.paste(`${root}/src`, cx);
+  await flush();
+  part.context = { key: "other", cwd: "/other", on: null, gitTop: null };
+  part.root = "/other";
+  part.folders = new Set();
+  part.selected = new Set();
+  part.pendingSelect = null;
+  finishCopy();
+  await flush();
+  assert.equal(part.folders.size, 0, "stale paste does not expand folders in new space");
+  assert.equal(part.pendingSelect, null, "stale paste does not set pendingSelect in new space");
+
+  // Menu paste request via shared("herdr-ade.filesPaste") runs and clears; stale nonce ignored on init.
+  globalThis.__adePanelHost.exec = origExec;
+  part.root = root;
+  part.on = null;
+  sharedState["herdr-ade.filesPaste"] = { folder: root, root, on: null, nonce: "stale-1" };
+  const fresh = new Files();
+  fresh.init({}, cx);
+  assert.equal(fresh.lastPasteNonce, "stale-1");
+  fresh.close();
+
+  sharedState["herdr-ade.filesPaste"] = { folder: root, root: "/other-root", on: null, nonce: "mismatch-1" };
+  part.render(cx);
+  const pasteTimer = timers.find((h) => h.ms === 0 && !h.cancelled);
+  assert.ok(pasteTimer);
+  pasteTimer.cancelled = true;
+  pasteTimer.fn(cx);
+  assert.equal(sharedState["herdr-ade.filesPaste"], null, "mismatched request is cleared without pasting");
+  part.close();
+});
+
+test("FileMenu rows, icons, popup heights, and Host.init clearing persisted filesPaste", async () => {
+  const sharedState = { "herdr-ade.filesPaste": { folder: "/repo", root: "/repo", on: null, nonce: "boot" } };
+  const { PARTS } = await loadPanel("../mods/herdr-ade/main.js?pasteboot=1", {
+    shared: (k) => sharedState[k],
+    setShared: (k, v) => { sharedState[k] = v; },
+    spaces: () => [],
+    panes: () => [],
+  });
+  const host = new PARTS.host();
+  host.init({}, context());
+  assert.equal(sharedState["herdr-ade.filesPaste"], null, "Host.init clears persisted filesPaste");
+  host.close();
+
+  const overlays = [];
+  globalThis.__adePanelHost = {
+    spaces: () => [{ id: "s1", active: true, machine: null, folder: "/repo", tabs: [{ id: "t1" }] }],
+    panes: () => [{ pane: "p1", tab: "t1", cwd: "/repo" }],
+    focused: () => ({ space: "s1", tab: "t1", pane: "p1", cwd: "/repo" }),
+    window: () => ({ platform: "linux", active: true }),
+    shared: (k) => sharedState[k],
+    setShared: (k, v) => { sharedState[k] = v; },
+    openOverlay: (spec) => { overlays.push(spec); return "ov"; },
+    exec: async () => ({ code: 1, stdout: "", stderr: "" }),
+  };
+  const part = new Files();
+  part.root = "/repo";
+  part.on = null;
+  part.entries = new Map([["", [{ name: "src", dir: true }, { name: "a.txt", dir: false }]]]);
+
+  part.select("/repo/src");
+  part.menu({ name: "src", dir: true }, "src");
+  assert.equal(overlays.at(-1).height, 415);
+
+  part.select("/repo/a.txt");
+  part.menu({ name: "a.txt", dir: false }, "a.txt");
+  assert.equal(overlays.at(-1).height, 445);
+
+  const fileMenu = new FileMenu();
+  fileMenu.init(overlays.at(-1).props);
+  const single = fileMenu.items();
+  assert.equal(single.find(([, label]) => label === "Duplicate")[0], "copy-plus");
+  assert.equal(single.find(([, label]) => label === "Copy")[0], "copy");
+  assert.equal(single.find(([, label]) => label === "Cut")[0], "scissors");
+  assert.equal(single.find(([, label]) => label === "Paste")[0], "copy");
+  single.find(([, label]) => label === "Copy")[2]();
+  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], {
+    items: [{ path: "/repo/a.txt", dir: false }],
+    on: null,
+    mode: "copy",
+  });
+  single.find(([, label]) => label === "Paste")[2]();
+  assert.equal(sharedState["herdr-ade.filesPaste"].folder, "/repo");
+
+  part.selected = new Set(["/repo/src", "/repo/a.txt"]);
+  part.menu({ name: "a.txt", dir: false }, "a.txt");
+  assert.equal(overlays.at(-1).height, 248);
+  const bulk = new FileMenu();
+  bulk.init(overlays.at(-1).props);
+  assert.equal(bulk.items().length, 8);
+  bulk.items().find(([, label]) => label === "Cut")[2]();
+  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], {
+    items: [{ path: "/repo/src", dir: true }, { path: "/repo/a.txt", dir: false }],
+    on: null,
+    mode: "cut",
+  });
+
+  // Fallback to `selected` when `selectedItems` is absent.
+  const bulkFallback = new FileMenu();
+  bulkFallback.init({ path: "/repo/a.txt", dir: false, root: "/repo", on: null, selected: ["/repo/src", "/repo/src/x.js"] });
+  bulkFallback.items().find(([, label]) => label === "Copy")[2]();
+  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], {
+    items: [{ path: "/repo/src", dir: false }],
+    on: null,
+    mode: "copy",
+  });
 });

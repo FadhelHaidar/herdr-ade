@@ -6,11 +6,18 @@ import { props, theme, setShared, closeOverlay, openOverlay, window, notify, pic
 import { t } from "../lib/i18n.js";
 import { reveal } from "../lib/os.js";
 import { openFile, requestEditor, baseName } from "../lib/editor.js";
-import { createFile, createFolder, rename, duplicatePath, suggestCopyName, removeMany, removeManyPermanently, copyInto, moveInto, openDefault, parentOf } from "../lib/fileops.js";
+import { createFile, createFolder, rename, duplicatePath, suggestCopyName, distinctParents, removeMany, removeManyPermanently, copyInto, moveInto, openDefault, parentOf } from "../lib/fileops.js";
+import { localWindows } from "../lib/powershell.js";
 import { icon, button } from "../lib/ui.js";
 import { iconSize, radius, space, type } from "../lib/tokens.js";
 
 const refresh = () => setShared("herdr-ade.filesRefresh", Date.now());
+let pasteSeq = 0;
+const requestPaste = (folder, root, on) => setShared("herdr-ade.filesPaste", { folder, root, on: on ?? null, nonce: `${Date.now()}:${++pasteSeq}:${Math.random().toString(36).slice(2, 6)}` });
+const writeClipboard = (items, on, mode) => {
+  const deduped = distinctParents(items, { windows: localWindows(on) });
+  if (deduped.length) setShared("herdr-ade.fileClipboard", { items: deduped, on: on ?? null, mode });
+};
 
 export class FileMenu {
   init(p) {
@@ -20,10 +27,11 @@ export class FileMenu {
   items() {
     const { path, dir, root, on, space, selected = [], blank } = this.p;
     const dialog = (part, extra = {}) => () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 220, props: { part, root, on, ...extra } });
-    // Right-click on the empty space below the tree: create in the root only.
+    // Right-click on the empty space below the tree: create or paste in the root.
     if (blank) return [
       ["plus", t("newFile"), dialog("filePrompt", { mode: "file", folder: root })],
       ["folder", t("newFolder"), dialog("filePrompt", { mode: "folder", folder: root })],
+      ["copy", t("paste"), () => requestPaste(root, root, on)],
       ["undo", t("refresh"), () => refresh()],
     ];
     if (selected.length > 1) return this.bulkItems();
@@ -43,7 +51,10 @@ export class FileMenu {
       ["plus", t("newFile"), dialog("filePrompt", { mode: "file", folder })],
       ["folder", t("newFolder"), dialog("filePrompt", { mode: "folder", folder })],
       ["square-pen", t("rename"), dialog("filePrompt", { mode: "rename", path })],
-      ["copy", t("duplicate"), dialog("filePrompt", { mode: "duplicate", path, dir })],
+      ["copy-plus", t("duplicate"), dialog("filePrompt", { mode: "duplicate", path, dir })],
+      ["copy", t("copy"), () => writeClipboard([{ path, dir: Boolean(dir) }], on, "copy")],
+      ["scissors", t("cut"), () => writeClipboard([{ path, dir: Boolean(dir) }], on, "cut")],
+      ["copy", t("paste"), () => requestPaste(folder, root, on)],
       ["copy", t("copyRelativePath"), (cx) => cx.write_to_clipboard(rel)],
       ["copy", t("copyAbsolutePath"), (cx) => cx.write_to_clipboard(path)],
       ["undo", t("refresh"), () => refresh()],
@@ -53,7 +64,9 @@ export class FileMenu {
 
   // Two or more rows: the menu acts on the whole selection, not on one row.
   bulkItems() {
-    const { root, on, selected } = this.p;
+    const { path, dir, root, on, selected, selectedItems } = this.p;
+    const items = selectedItems?.length ? selectedItems : selected.map((p) => ({ path: p, dir: false }));
+    const folder = dir ? path : parentOf(path);
     const dialog = (extra) => () => openOverlay({ mod: "herdr-ade", kind: "dialog", width: 440, height: 220, props: { part: "fileDelete", root, on, ...extra } });
     const into = (fn, key) => () => this.pick(async () => {
       const folder = await pickFolder({ prompt: t("chooseFolder") });
@@ -66,6 +79,9 @@ export class FileMenu {
       ["x", t("deleteItems", { count: selected.length }), dialog({ paths: selected })],
       ["file", t("moveTo"), into(moveInto, "movedMany")],
       ["copy", t("copyTo"), into(copyInto, "copiedMany")],
+      ["copy", t("copy"), () => writeClipboard(items, on, "copy")],
+      ["scissors", t("cut"), () => writeClipboard(items, on, "cut")],
+      ["copy", t("paste"), () => requestPaste(folder, root, on)],
       ["copy", t("copyAbsolutePath"), (cx) => cx.write_to_clipboard(selected.join("\n"))],
       ["undo", t("refresh"), () => refresh()],
     ];

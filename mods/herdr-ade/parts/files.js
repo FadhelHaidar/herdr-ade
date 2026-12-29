@@ -4,15 +4,16 @@
 // ../NOTICE); changed to 2code's flat look and behavior, translated text.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, watchFolder, theme, settings, window, layout, shared, openOverlay, notify, checking } from "herdr";
+import { spaces, panes, focused, exec, watchFolder, theme, settings, window, layout, shared, setShared, openOverlay, notify, checking } from "herdr";
 import { t } from "../lib/i18n.js";
 import { READ, place, here, repoOf } from "../lib/git.js";
 import { icon, find } from "../lib/ui.js";
 import { iconSize, radius, space, type } from "../lib/tokens.js";
 import { fileIcon } from "../lib/fileIcons.js";
 import { openFile } from "../lib/editor.js";
-import { copyInto, moveInto as movePaths } from "../lib/fileops.js";
-import { powershell, chunkArgs } from "../lib/powershell.js";
+import { copyInto, moveInto as movePaths, distinctParents, parentOf, transferPaths } from "../lib/fileops.js";
+import { localWindows, powershell, chunkArgs } from "../lib/powershell.js";
+import { route, transfer } from "../lib/transfer.js";
 import { poll, readStatus, invalidate, paused } from "../lib/repoCache.js";
 
 function location() {
@@ -128,6 +129,8 @@ export class Files {
     this.watchHandle = null; this.watchDebounce = null; this.watchPaths = new Set(); this.watched = null; this.watchFailed = null; this.needsRefreshOnShow = false;
     this.branch = null; this.paneBusy = {}; this.wasPaused = paused(); this.pendingScan = null;
     this.selected = new Set(); this.anchor = null; this.cursor = null; this.order = []; this.press = null; this.drop = null;
+    this.pasting = false; this.pendingSelect = null; this.pasteTask = null;
+    this.lastPasteNonce = shared("herdr-ade.filesPaste")?.nonce ?? null;
     this.h = cx.focus_handle();
     this.treeScroll = ScrollHandle.new();
     if (this.isVisible()) this.refresh(cx);
@@ -165,6 +168,8 @@ export class Files {
   close() {
     this.pollTask?.cancel?.();
     this.pollTask = null;
+    this.pasteTask?.cancel?.();
+    this.pasteTask = null;
     this.stopWatch();
     this.h?.release?.();
     this.treeScroll?.release?.();
@@ -363,7 +368,7 @@ export class Files {
       this.pending = new Set(); this.marks = {}; this.dirty = new Set(); this.ignored = new Set(); this.error = null;
       this.capped = new Set(); this.limited = false;
       this.entryRev = 0; this.entrySigs = new Map(); this.markSig = "0:0:0"; this.dirtySig = "0:0:0"; this.ignoredSig = "0:0:0"; this.untrackedSig = "0:0:0"; this.shown = null; this.untrackedDirs = new Set();
-      this.selected = new Set(); this.anchor = null; this.cursor = null; this.order = []; this.press = null; this.drop = null;
+      this.selected = new Set(); this.anchor = null; this.cursor = null; this.order = []; this.press = null; this.drop = null; this.pendingSelect = null;
       this.loading = false;
       scope = allScope();
     } else {
@@ -464,10 +469,29 @@ export class Files {
       finally {
         if (this.context === context) {
           this.loading = false;
+          let appliedSelection = false;
+          if (this.pendingSelect?.length) {
+            const base = this.root.endsWith("/") || this.root.endsWith("\\") ? this.root : `${this.root}/`;
+            const loaded = this.pendingSelect.filter((abs) => {
+              if (!abs.startsWith(base)) return false;
+              const rel = abs.slice(base.length), slash = rel.lastIndexOf("/");
+              const folder = slash < 0 ? "" : rel.slice(0, slash), name = slash < 0 ? rel : rel.slice(slash + 1);
+              return (this.entries.get(folder) ?? []).some((e) => e.name === name);
+            });
+            if (loaded.length) {
+              this.selected = new Set(loaded);
+              this.anchor = loaded[0];
+              this.cursor = loaded[0];
+              this.pendingSelect = null;
+              appliedSelection = true;
+            } else if (this.entries.get("") && !this.pendingScan) {
+              this.pendingSelect = null;
+            }
+          }
           this.pruneSelection();
           const pending = this.pendingScan;
           this.pendingScan = null;
-          this.notifyIfChanged(cx);
+          if (!this.notifyIfChanged(cx) && appliedSelection) cx.notify();
           if (pending) this.refresh(cx, pending);
         }
       }
@@ -528,11 +552,106 @@ export class Files {
     this.selected = new Set([abs]); this.anchor = abs; this.cursor = abs;
   }
 
-  // A dragged set cannot land inside itself or inside one of its own folders.
-  canDrop(folder) {
+  // A dragged or pasted set cannot land inside itself or inside one of its own folders.
+  canDrop(folder, paths = this.selected) {
     if (!folder) return false;
-    for (const abs of this.selected) if (abs === folder || folder.startsWith(abs + "/")) return false;
+    const windows = localWindows(this.on);
+    const fold = (p) => {
+      const raw = String(p ?? "").replace(/\\/g, "/");
+      const s = raw.length > 1 ? raw.replace(/\/+$/, "") : raw;
+      return windows ? s.toLowerCase() : s;
+    };
+    const dest = fold(folder);
+    for (const raw of paths) {
+      const abs = fold(raw);
+      if (!abs) continue;
+      if (abs === dest || (abs === "/" ? dest.startsWith("/") : dest.startsWith(abs + "/"))) return false;
+    }
     return true;
+  }
+
+  clipboard(mode) {
+    if (!this.root || !this.selected.size) return;
+    const items = distinctParents(
+      [...this.selected].map((path) => ({ path, dir: Boolean(this.entryFor(path)?.dir) })),
+      { windows: localWindows(this.on) },
+    );
+    if (!items.length) return;
+    setShared("herdr-ade.fileClipboard", { items, on: this.on ?? null, mode });
+  }
+
+  pasteFolder() {
+    const abs = (this.cursor && this.selected.has(this.cursor)) ? this.cursor : [...this.selected][0];
+    if (!abs) return this.root;
+    const entry = this.entryFor(abs);
+    if (!entry) return this.root;
+    return entry.dir ? abs : (parentOf(abs) || this.root);
+  }
+
+  paste(folder, cx) {
+    if (this.pasting || !folder) return;
+    const clip = shared("herdr-ade.fileClipboard");
+    if (!clip?.items?.length || (clip.mode !== "copy" && clip.mode !== "cut")) {
+      notify({ title: t("nothingToPaste"), timeout: 3000 });
+      return;
+    }
+    const srcOn = clip.on ?? null, destOn = this.on ?? null, destRoot = this.root;
+    if (srcOn === destOn && !this.canDrop(folder, clip.items.map((x) => x.path))) {
+      notify({ title: t("pasteIntoItself"), level: "error" });
+      return;
+    }
+    const context = this.context;
+    this.pasting = true;
+    cx.spawn(async (cx) => {
+      try {
+        let result;
+        if (srcOn === destOn) {
+          result = await transferPaths(clip.items, folder, clip.mode, destOn);
+        } else {
+          const plan = await route(srcOn, destOn);
+          if (plan?.kind === "refused") {
+            notify({
+              title: plan.code === "machineUnreachable"
+                ? t("machineUnreachable", { machine: plan.detail })
+                : t("pasteUnsupported"),
+              level: "error",
+            });
+            return;
+          }
+          result = await transfer(clip.items, folder, clip.mode, srcOn, destOn, plan);
+        }
+        const { done = [], failed = [] } = result;
+        if (clip.mode === "cut" && failed.length === 0 && done.length > 0) {
+          setShared("herdr-ade.fileClipboard", { items: done, on: destOn, mode: "copy" });
+        }
+        if (done.length && this.current(context)) {
+          const windows = localWindows(destOn);
+          const rawFolder = String(folder).replace(/\\/g, "/").replace(/\/+$/, "");
+          const rawRoot = String(destRoot).replace(/\\/g, "/").replace(/\/+$/, "");
+          const cmpFolder = windows ? rawFolder.toLowerCase() : rawFolder;
+          const cmpRoot = windows ? rawRoot.toLowerCase() : rawRoot;
+          if (cmpFolder.startsWith(cmpRoot + "/")) {
+            const parts = rawFolder.slice(rawRoot.length + 1).split("/").filter(Boolean);
+            for (let i = 1; i <= parts.length; i++) this.folders.add(parts.slice(0, i).join("/"));
+          }
+          this.pendingSelect = done.map((x) => x.path);
+          this.invalidateAndRefresh(cx);
+        }
+        if (failed.length === 0 && done.length > 0) {
+          notify({ title: t("pastedDone", { done: done.length }), timeout: 3000 });
+        } else if (failed.length > 0) {
+          notify({ title: t("pastedMany", { done: done.length, failed: failed.length }), timeout: 3000 });
+          notify({ title: t("pasteFailed", { error: failed[0].error }), level: "error" });
+        }
+        if (done.length === 1 && !done[0].dir) {
+          await openFile(cx, { path: done[0].path, on: destOn, root: destRoot });
+        }
+      } catch (e) {
+        notify({ title: t("pasteFailed", { error: String(e?.message ?? e) }), level: "error" });
+      } finally {
+        this.pasting = false;
+      }
+    });
   }
 
   beginPress(entry, path, abs, event, cx) {
@@ -647,13 +766,16 @@ export class Files {
 
   menu(entry, path) {
     const activeSpace = spaces().find((s) => s.active)?.id;
-    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: entry.dir ? 328 : 358, props: { part: "fileMenu", path: `${this.root}/${path}`, dir: entry.dir, root: this.root, on: this.on, space: activeSpace, selected: [...this.selected] } });
+    const selected = [...this.selected];
+    const selectedItems = selected.map((p) => ({ path: p, dir: Boolean(this.entryFor(p)?.dir) }));
+    const height = selected.length > 1 ? 248 : entry.dir ? 415 : 445;
+    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height, props: { part: "fileMenu", path: `${this.root}/${path}`, dir: entry.dir, root: this.root, on: this.on, space: activeSpace, selected, selectedItems } });
   }
 
-  // Right-click on the empty space below the tree: new file or folder in the root.
+  // Right-click on the empty space below the tree: new file, folder, or paste in the root.
   rootMenu() {
     if (!this.root) return;
-    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: 112, props: { part: "fileMenu", blank: true, root: this.root, on: this.on } });
+    openOverlay({ mod: "herdr-ade", kind: "popup", width: 240, height: 141, props: { part: "fileMenu", blank: true, root: this.root, on: this.on } });
   }
 
   // The tree holds the keyboard after a click, so Delete (Backspace on a Mac
@@ -661,6 +783,15 @@ export class Files {
   // arrows move inside the tree.
   key(e, cx) {
     const m = e.modifiers ?? {};
+    const k = e.key?.toLowerCase?.();
+    if ((m.platform || m.control) && !m.alt && !m.shift && (k === "c" || k === "x" || k === "v")) {
+      if (this.loading || this.pasting || !this.root) return;
+      cx.stop_propagation();
+      if (k === "c") this.clipboard("copy");
+      else if (k === "x") this.clipboard("cut");
+      else this.paste(this.pasteFolder(), cx);
+      return;
+    }
     if (e.key === "delete" || e.key === "backspace") {
       if (m.platform || m.control || m.alt || this.loading || !this.root || !this.selected.size) return;
       cx.stop_propagation();
@@ -798,8 +929,20 @@ export class Files {
     } else {
       this.detectExternalChanges(cx);
     }
-    // File operations (menu, dialogs) ask for a refresh through shared state.
+    // File operations (menu, dialogs) ask for a refresh or paste through shared state.
     if (asked && asked !== this.asked) { this.asked = asked; this.invalidateAndRefresh(cx); }
+    const pasteReq = shared("herdr-ade.filesPaste");
+    if (pasteReq?.nonce && pasteReq.nonce !== this.lastPasteNonce) {
+      this.lastPasteNonce = pasteReq.nonce;
+      this.pasteTask?.cancel?.();
+      this.pasteTask = cx.timer.after(0, (nextCx) => {
+        this.pasteTask = null;
+        if (shared("herdr-ade.filesPaste")?.nonce === pasteReq.nonce) setShared("herdr-ade.filesPaste", null);
+        if (pasteReq.folder && pasteReq.root === this.root && (pasteReq.on ?? null) === (this.on ?? null)) {
+          this.paste(pasteReq.folder, nextCx);
+        }
+      });
+    }
     const th = theme(), dark = Boolean(settings().dark);
     shared("herdr-ade.locale");
     this.order = [];
