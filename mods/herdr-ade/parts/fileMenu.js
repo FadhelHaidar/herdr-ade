@@ -18,7 +18,7 @@ let undoSeq = 0;
 const postUndo = (record) => setShared("herdr-ade.fileUndo", { nonce: `${Date.now()}:${++undoSeq}:${Math.random().toString(36).slice(2, 6)}`, at: Date.now(), record });
 const writeClipboard = (items, on, mode) => {
   const deduped = distinctParents(items, { windows: localWindows(on) });
-  if (deduped.length) setShared("herdr-ade.fileClipboard", { items: deduped, on: on ?? null, mode });
+  if (deduped.length) setShared("herdr-ade.fileClipboard", { items: deduped, on: on ?? null, mode, nonce: `${Date.now()}:${++undoSeq}` });
 };
 
 export class FileMenu {
@@ -73,9 +73,19 @@ export class FileMenu {
     const into = (fn, key, isMove) => async () => {
       const folder = await pickFolder({ prompt: t("chooseFolder") });
       if (!folder) return;
-      const deduped = distinctParents(items, { windows: localWindows(on) });
+      const windows = localWindows(on);
+      const deduped = distinctParents(items, { windows });
+      const fold = (p) => {
+        const s = String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+        return windows ? s.toLowerCase() : s;
+      };
+      const targetNorm = fold(folder);
+      if (deduped.some((x) => { const n = fold(x.path); return targetNorm === n || targetNorm.startsWith(n + "/"); })) {
+        notify({ title: t("pasteIntoItself"), level: "error" });
+        return;
+      }
       const dirMap = new Map(deduped.map((x) => [x.path, Boolean(x.dir)]));
-      const { done, skipped, items: moved = [] } = await fn(deduped.map((x) => x.path), folder, on, { detailed: true });
+      const { done, skipped, failed = 0, items: moved = [] } = await fn(deduped.map((x) => x.path), folder, on, { detailed: true });
       if (moved.length) {
         const mapped = moved.map((x) => ({ ...x, dir: dirMap.get(x.from) ?? false }));
         postUndo(isMove
@@ -84,11 +94,12 @@ export class FileMenu {
       }
       refresh();
       notify({ title: t(key, { done, skipped }), timeout: 3000 });
+      if (failed > 0) notify({ title: t("pasteFailed", { error: `${failed}` }), level: "error" });
     };
     return [
       ["x", t("deleteItems", { count: selected.length }), dialog({ paths: selected })],
-      ["file", t("moveTo"), into(moveInto, "movedMany", true)],
-      ["copy", t("copyTo"), into(copyInto, "copiedMany", false)],
+      ...(!on ? [["file", t("moveTo"), into(moveInto, "movedMany", true)]] : []),
+      ...(!on ? [["copy", t("copyTo"), into(copyInto, "copiedMany", false)]] : []),
       ["copy", t("copy"), () => writeClipboard(items, on, "copy")],
       ["scissors", t("cut"), () => writeClipboard(items, on, "cut")],
       ["copy", t("paste"), () => requestPaste(destFolder, root, on)],
@@ -149,6 +160,7 @@ export class FilePrompt {
       try {
         if (mode === "rename") {
           const to = `${parentOf(this.p.path)}/${name}`;
+          if (to === this.p.path) { closeOverlay(props().overlay); return; }
           await rename(this.p.path, to, on);
           postUndo({ kind: "move", on: on ?? null, items: [{ from: this.p.path, to, dir: Boolean(this.p.dir) }] });
         } else if (mode === "duplicate") {
@@ -156,10 +168,13 @@ export class FilePrompt {
           await duplicatePath(this.p.path, dest, on);
           postUndo({ kind: "copy", srcOn: on ?? null, destOn: on ?? null, dest: parentOf(dest), items: [{ from: this.p.path, to: dest, dir: Boolean(this.p.dir) }] });
           if (!this.p.dir) await openFile(cx, { path: dest, on, root, autoFocus: false });
-        } else if (mode === "folder") await createFolder(`${this.p.folder}/${name}`, on);
-        else {
+        } else if (mode === "folder") {
+          await createFolder(`${this.p.folder}/${name}`, on);
+          postUndo({ kind: "barrier", op: "create" });
+        } else {
           const path = `${this.p.folder}/${name}`;
           await createFile(path, on);
+          postUndo({ kind: "barrier", op: "create" });
           await openFile(cx, { path, on, root });
         }
         refresh();
@@ -199,7 +214,8 @@ export class FileDelete {
   // let the person choose to delete for good. One dialog serves a row or a
   // whole selection.
   paths() {
-    return this.p.paths ?? [this.p.path];
+    const raw = this.p.paths ?? [this.p.path];
+    return distinctParents(raw.map((path) => ({ path, dir: false })), { windows: localWindows(this.p.on) }).map((x) => x.path);
   }
 
   go(cx, permanently = false) {
@@ -210,7 +226,12 @@ export class FileDelete {
         await (permanently ? removeManyPermanently : removeMany)(this.paths(), this.p.on);
         postUndo({ kind: "barrier", op: "delete" });
         refresh(); closeOverlay(props().overlay);
-      } catch (e) { this.error = String(e?.message ?? e); this.trashFailed = !permanently; }
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+        this.trashFailed = !permanently;
+        postUndo({ kind: "barrier", op: "delete" });
+        refresh();
+      }
       finally { this.busy = false; cx.notify(); }
     });
   }

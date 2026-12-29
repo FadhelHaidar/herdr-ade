@@ -1,7 +1,8 @@
 import { exec, window } from "herdr";
 import { localWindows, powershell, chunkArgs } from "./powershell.js";
 
-const sh = (script, args, on) => exec("sh", ["-c", script, "herdr-ade", ...args], { on });
+const LONG_TIMEOUT = 600_000;
+const sh = (script, args, on, options = {}) => exec("sh", ["-c", script, "herdr-ade", ...args], { on, ...options });
 const ok = (r) => { if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`); };
 
 // Translates a path on `on` to a path the local OS file manager or default app can open.
@@ -57,12 +58,33 @@ export async function createFolder(path, on) {
 
 export async function rename(from, to, on) {
   if (localWindows(on)) return powershell(`param($from, $to)
-    if (Test-Path -LiteralPath $to) { throw 'already exists' }
+    $nf = ($from -replace '/', '\\').TrimEnd('\\')
+    $nt = ($to -replace '/', '\\').TrimEnd('\\')
+    $sameCi = [String]::Equals($nf, $nt, [StringComparison]::OrdinalIgnoreCase)
+    $caseOnly = $sameCi -and -not [String]::Equals($nf, $nt, [StringComparison]::Ordinal)
+    if (-not $caseOnly -and (Test-Path -LiteralPath $to)) { throw 'already exists' }
     $parent = [IO.Path]::GetDirectoryName($to)
     if ($parent) { [void] [IO.Directory]::CreateDirectory($parent) }
-    if ([IO.Directory]::Exists($from)) { [IO.Directory]::Move($from, $to) }
-    else { [IO.File]::Move($from, $to) }`, [from, to]);
-  ok(await sh('[ ! -e "$2" ] && [ ! -L "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2"', [from, to], on));
+    if ([IO.Directory]::Exists($from)) {
+      if ($caseOnly) {
+        $tmp = Join-Path $parent ('.herdr-ade-ren-' + [Guid]::NewGuid().ToString('N'))
+        [IO.Directory]::Move($from, $tmp)
+        [IO.Directory]::Move($tmp, $to)
+      } elseif ([IO.Path]::GetPathRoot($nf) -ine [IO.Path]::GetPathRoot($nt)) {
+        Copy-Item -LiteralPath $from -Destination $to -Recurse
+        Remove-Item -LiteralPath $from -Recurse -Force
+      } else {
+        [IO.Directory]::Move($from, $to)
+      }
+    } else {
+      if (-not $caseOnly -and ([IO.Path]::GetPathRoot($nf) -ine [IO.Path]::GetPathRoot($nt))) {
+        Copy-Item -LiteralPath $from -Destination $to
+        Remove-Item -LiteralPath $from -Force
+      } else {
+        [IO.File]::Move($from, $to)
+      }
+    }`, [from, to], { timeout: LONG_TIMEOUT });
+  ok(await sh('{ [ ! -e "$2" ] && [ ! -L "$2" ]; } || [ "$1" -ef "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2"', [from, to], on, { timeout: LONG_TIMEOUT }));
 }
 
 export function suggestCopyName(name, dir = false) {
@@ -137,7 +159,7 @@ export async function freeName(dest, base, dir = false, on = null, start = 0) {
 /** Copies or moves items on one machine, auto-renaming collisions instead of overwriting. */
 export async function transferPaths(items, dest, mode, on = null, opts = {}) {
   const list = (items ?? []).filter((it) => it?.path);
-  const done = [], failed = [], pairs = [];
+  const done = [], failed = [], pairs = [], unchanged = [];
   let cancelled = false;
   const { onProgress, shouldStop } = opts ?? {};
   const windows = localWindows(on);
@@ -146,7 +168,7 @@ export async function transferPaths(items, dest, mode, on = null, opts = {}) {
     if (shouldStop?.()) { cancelled = true; break; }
     const src = list[idx].path, dir = Boolean(list[idx].dir);
     if (mode === "cut" && normCompare(parentOf(src), windows) === destBase) {
-      done.push({ path: src, dir });
+      unchanged.push({ path: src, dir });
       continue;
     }
     const base = src.split(/[\\/]/).pop() || src;
@@ -171,7 +193,7 @@ export async function transferPaths(items, dest, mode, on = null, opts = {}) {
       }
     }
   }
-  return { done, failed, pairs, cancelled };
+  return { done, failed, pairs, unchanged, cancelled };
 }
 
 export async function duplicatePath(from, to, on) {
@@ -179,27 +201,31 @@ export async function duplicatePath(from, to, on) {
     if (Test-Path -LiteralPath $to) { throw 'already exists' }
     $parent = [IO.Path]::GetDirectoryName($to)
     if ($parent) { [void] [IO.Directory]::CreateDirectory($parent) }
-    Copy-Item -LiteralPath $from -Destination $to -Recurse`, [from, to]);
-  ok(await sh('[ ! -e "$2" ] && [ ! -L "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && cp -R -- "$1" "$2"', [from, to], on));
+    Copy-Item -LiteralPath $from -Destination $to -Recurse`, [from, to], { timeout: LONG_TIMEOUT });
+  ok(await sh('[ ! -e "$2" ] && [ ! -L "$2" ] || { echo "already exists" >&2; exit 1; }; mkdir -p -- "$(dirname -- "$2")" && cp -R -- "$1" "$2"', [from, to], on, { timeout: LONG_TIMEOUT }));
 }
 
 // Moves or copies a batch into one folder in a single call: the folder is "$1"
 // and every path follows as a positional argument, so no name is shell text.
 // A name already sitting in the folder is skipped, never overwritten.
 const COPY_MANY = `d=$1; shift
-code=0
+code=0; i=0
 for p in "$@"; do
   name=\${p##*/}
-  if [ -e "$d/$name" ]; then printf 'skip %s\\n' "$name"; code=2; continue; fi
-  if cp -R -- "$p" "$d/"; then printf 'done %s\\n' "$name"; else code=1; fi
+  if [ -z "$name" ]; then printf 'fail %s\\n' "$i"; code=1; i=$((i+1)); continue; fi
+  if [ -e "$d/$name" ] || [ -L "$d/$name" ]; then printf 'skip %s\\n' "$i"; [ "$code" -eq 0 ] && code=2; i=$((i+1)); continue; fi
+  if cp -R -- "$p" "$d/"; then printf 'done %s\\n' "$i"; else printf 'fail %s\\n' "$i"; code=1; fi
+  i=$((i+1))
 done
 exit $code`;
 const MOVE_MANY = `d=$1; shift
-code=0
+code=0; i=0
 for p in "$@"; do
   name=\${p##*/}
-  if [ -e "$d/$name" ]; then printf 'skip %s\\n' "$name"; code=2; continue; fi
-  if mv -- "$p" "$d/"; then printf 'done %s\\n' "$name"; else code=1; fi
+  if [ -z "$name" ]; then printf 'fail %s\\n' "$i"; code=1; i=$((i+1)); continue; fi
+  if [ -e "$d/$name" ] || [ -L "$d/$name" ]; then printf 'skip %s\\n' "$i"; [ "$code" -eq 0 ] && code=2; i=$((i+1)); continue; fi
+  if mv -- "$p" "$d/"; then printf 'done %s\\n' "$i"; else printf 'fail %s\\n' "$i"; code=1; fi
+  i=$((i+1))
 done
 exit $code`;
 const TRASH_MANY = `code=0
@@ -214,49 +240,78 @@ const RM_MANY = `code=0
 for p in "$@"; do rm -rf -- "$p" || code=1; done
 exit $code`;
 
+const stripTrailing = (p) => (/^[A-Za-z]:[\\/]+$/.test(p) ? p.slice(0, 3) : p.length > 1 ? p.replace(/[\\/]+$/, "") : p);
+
 const parseBatch = (stdout, list, dest, detailed = false) => {
   const lines = String(stdout ?? "").split("\n").map((l) => l.replace(/\r$/, "")).filter(Boolean);
-  const doneNames = lines.filter((l) => l.startsWith("done ")).map((l) => l.slice(5));
-  const skipped = lines.filter((l) => l.startsWith("skip ")).length;
-  if (!detailed) return { done: doneNames.length, skipped };
-  const pool = list.map((p) => ({
-    from: p,
-    base: p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p,
-    used: false,
-  }));
+  let done = 0, skipped = 0, failed = 0;
   const items = [];
-  for (const name of doneNames) {
-    const match = pool.find((x) => !x.used && x.base === name);
-    if (!match) continue;
-    match.used = true;
-    items.push({ from: match.from, to: joinDest(dest, name) });
+  for (const line of lines) {
+    const sp = line.indexOf(" ");
+    if (sp < 0) continue;
+    const verb = line.slice(0, sp), idx = Number(line.slice(sp + 1));
+    if (!Number.isInteger(idx) || idx < 0 || idx >= list.length) continue;
+    if (verb === "done") {
+      done++;
+      if (detailed) {
+        const from = list[idx];
+        const base = from.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || from;
+        items.push({ from, to: joinDest(dest, base) });
+      }
+    } else if (verb === "skip") skipped++;
+    else if (verb === "fail") failed++;
   }
-  return { done: doneNames.length, skipped, items };
+  if (!detailed) return failed ? { done, skipped, failed } : { done, skipped };
+  return { done, skipped, failed, items };
 };
 
 async function batchInto(verb, paths, dest, on, opts = {}) {
-  const list = (paths ?? []).filter(Boolean);
+  const list = (paths ?? []).filter(Boolean).map(stripTrailing);
   const detailed = Boolean(opts?.detailed);
-  if (!list.length || !dest) return detailed ? { done: 0, skipped: 0, items: [] } : { done: 0, skipped: 0 };
+  if (!list.length || !dest) return detailed ? { done: 0, skipped: 0, failed: 0, items: [] } : { done: 0, skipped: 0 };
   if (localWindows(on)) {
     const out = await powershell(verb === "copy" ? `param($d, [string[]]$paths)
-      foreach ($p in $paths) {
-        $name = [IO.Path]::GetFileName($p)
-        if (Test-Path -LiteralPath (Join-Path $d $name)) { Write-Output "skip $name"; continue }
-        Copy-Item -LiteralPath $p -Destination $d -Recurse
-        Write-Output "done $name"
+      for ($i = 0; $i -lt $paths.Length; $i++) {
+        $p = $paths[$i]
+        try {
+          $name = [IO.Path]::GetFileName($p)
+          if (-not $name) { Write-Output "fail $i"; continue }
+          if (Test-Path -LiteralPath (Join-Path $d $name)) { Write-Output "skip $i"; continue }
+          Copy-Item -LiteralPath $p -Destination $d -Recurse
+          Write-Output "done $i"
+        } catch { Write-Output "fail $i" }
       }` : `param($d, [string[]]$paths)
-      foreach ($p in $paths) {
-        $name = [IO.Path]::GetFileName($p); $to = Join-Path $d $name
-        if (Test-Path -LiteralPath $to) { Write-Output "skip $name"; continue }
-        if ([IO.Directory]::Exists($p)) { [IO.Directory]::Move($p, $to) } else { [IO.File]::Move($p, $to) }
-        Write-Output "done $name"
-      }`, [dest, ...list]);
+      for ($i = 0; $i -lt $paths.Length; $i++) {
+        $p = $paths[$i]
+        try {
+          $name = [IO.Path]::GetFileName($p)
+          if (-not $name) { Write-Output "fail $i"; continue }
+          $to = Join-Path $d $name
+          if (Test-Path -LiteralPath $to) { Write-Output "skip $i"; continue }
+          $nf = ($p -replace '/', '\\'); $nt = ($to -replace '/', '\\')
+          if ([IO.Directory]::Exists($p)) {
+            if ([IO.Path]::GetPathRoot($nf) -ine [IO.Path]::GetPathRoot($nt)) {
+              Copy-Item -LiteralPath $p -Destination $to -Recurse
+              Remove-Item -LiteralPath $p -Recurse -Force
+            } else { [IO.Directory]::Move($p, $to) }
+          } else {
+            if ([IO.Path]::GetPathRoot($nf) -ine [IO.Path]::GetPathRoot($nt)) {
+              Copy-Item -LiteralPath $p -Destination $to
+              Remove-Item -LiteralPath $p -Force
+            } else { [IO.File]::Move($p, $to) }
+          }
+          Write-Output "done $i"
+        } catch { Write-Output "fail $i" }
+      }`, [dest, ...list], { timeout: LONG_TIMEOUT });
     return parseBatch(out, list, dest, detailed);
   }
-  const r = await exec("sh", ["-c", verb === "copy" ? COPY_MANY : MOVE_MANY, "herdr-ade", dest, ...list], { on });
-  if (r.code !== 0 && r.code !== 2) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
-  return parseBatch(r.stdout, list, dest, detailed);
+  const r = await exec("sh", ["-c", verb === "copy" ? COPY_MANY : MOVE_MANY, "herdr-ade", dest, ...list], { on, timeout: LONG_TIMEOUT });
+  const parsed = parseBatch(r.stdout, list, dest, detailed);
+  const totalSeen = parsed.done + parsed.skipped + (parsed.failed ?? 0);
+  if (r.code !== 0 && r.code !== 2 && totalSeen === 0) {
+    throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
+  }
+  return parsed;
 }
 
 /** Copies every path into `dest`, skipping names that are already there. */
@@ -279,11 +334,11 @@ export async function removeMany(paths, on = null) {
           } else {
             [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
           }
-        }`, chunk);
+        }`, chunk, { timeout: LONG_TIMEOUT });
     }
     return list.length;
   }
-  ok(await exec("sh", ["-c", TRASH_MANY, "herdr-ade", ...list], { on }));
+  ok(await exec("sh", ["-c", TRASH_MANY, "herdr-ade", ...list], { on, timeout: LONG_TIMEOUT }));
   return list.length;
 }
 
@@ -294,11 +349,11 @@ export async function removeManyPermanently(paths, on = null) {
   if (localWindows(on)) {
     for (const chunk of chunkArgs(list, 50, 20_000)) {
       await powershell(`$paths = @($args)
-        foreach ($p in $paths) { Remove-Item -LiteralPath $p -Recurse -Force }`, chunk);
+        foreach ($p in $paths) { Remove-Item -LiteralPath $p -Recurse -Force }`, chunk, { timeout: LONG_TIMEOUT });
     }
     return list.length;
   }
-  ok(await exec("sh", ["-c", RM_MANY, "herdr-ade", ...list], { on }));
+  ok(await exec("sh", ["-c", RM_MANY, "herdr-ade", ...list], { on, timeout: LONG_TIMEOUT }));
   return list.length;
 }
 

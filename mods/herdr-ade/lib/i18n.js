@@ -205,6 +205,12 @@ export const MESSAGES = {
     transferFinishing: "Finishing…",
     stopAfterCurrent: "Stop after current file",
     pasteCancelled: "Stopped after {done} of {total}",
+    cannotUndoCreate: "Cannot undo creation",
+    cannotUndoNoop: "Nothing changed",
+    undoDirtyOpen: "Save or close unsaved edits before undoing",
+    undoMissing: "File no longer exists",
+    undoMissingMany: "{count} missing",
+    cutSourceRemoveFailed: "Copied, but could not remove source: {error}",
   },
   zh: {
     files: "文件",
@@ -405,6 +411,12 @@ export const MESSAGES = {
     transferFinishing: "正在完成…",
     stopAfterCurrent: "在当前文件完成后停止",
     pasteCancelled: "已在 {done}/{total} 项后停止",
+    cannotUndoCreate: "无法撤销新建操作",
+    cannotUndoNoop: "没有变更",
+    undoDirtyOpen: "撤销前请先保存或关闭未保存的文件",
+    undoMissing: "文件已不存在",
+    undoMissingMany: "缺失 {count} 项",
+    cutSourceRemoveFailed: "已复制，但无法移除源文件：{error}",
   },
 };
 

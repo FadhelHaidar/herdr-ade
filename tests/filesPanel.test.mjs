@@ -764,10 +764,11 @@ test("Ctrl+C/X/V chords, clipboard dedupe, pasteFolder targeting, and same-machi
   part.selected = new Set([`${root}/src`, `${root}/src/child.js`]);
   part.cursor = `${root}/src`;
   assert.equal(press("C", { control: true }), true);
-  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], {
+  assert.deepEqual({ ...sharedState["herdr-ade.fileClipboard"], nonce: undefined }, {
     items: [{ path: `${root}/src`, dir: true }],
     on: null,
     mode: "copy",
+    nonce: undefined,
   });
 
   // Pasting folder into itself is refused on same machine.
@@ -784,16 +785,16 @@ test("Ctrl+C/X/V chords, clipboard dedupe, pasteFolder targeting, and same-machi
   part.cursor = `${root}/src/child.js`;
   assert.equal(part.pasteFolder(), root, "collapsed selection falls back to root");
 
-  // Same-folder cut is a no-op and converts clipboard to copy.
+  // Same-folder cut is a no-op: toasts Nothing changed, keeps clipboard as cut, opens no preview tab.
   part.select(`${root}/a.txt`);
   press("X", { platform: true });
   assert.equal(sharedState["herdr-ade.fileClipboard"].mode, "cut");
   press("V", { platform: true });
   await flush();
-  assert.equal(sharedState["herdr-ade.fileClipboard"].mode, "copy");
+  assert.equal(sharedState["herdr-ade.fileClipboard"].mode, "cut");
   assert.deepEqual(sharedState["herdr-ade.fileClipboard"].items, [{ path: `${root}/a.txt`, dir: false }]);
-  assert.ok(toasts.some((m) => m.title === "Pasted 1"));
-  assert.ok(runs.some(([cmd, args]) => cmd === "tab.new" && args.props?.path === `${root}/a.txt`));
+  assert.ok(toasts.some((m) => m.title === "Nothing changed"));
+  assert.equal(runs.some(([cmd, args]) => cmd === "tab.new" && args.props?.path === `${root}/a.txt`), false);
 
   // Cut into a collapsed nested folder expands ancestors, selects pasted file, and opens it.
   runs.length = 0;
@@ -930,10 +931,11 @@ test("FileMenu rows, icons, popup heights, and Host.init clearing persisted file
   assert.equal(single.find(([, label]) => label === "Cut")[0], "scissors");
   assert.equal(single.find(([, label]) => label === "Paste")[0], "copy");
   single.find(([, label]) => label === "Copy")[2]();
-  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], {
+  assert.deepEqual({ ...sharedState["herdr-ade.fileClipboard"], nonce: undefined }, {
     items: [{ path: "/repo/a.txt", dir: false }],
     on: null,
     mode: "copy",
+    nonce: undefined,
   });
   single.find(([, label]) => label === "Paste")[2]();
   assert.equal(sharedState["herdr-ade.filesPaste"].folder, "/repo");
@@ -945,20 +947,22 @@ test("FileMenu rows, icons, popup heights, and Host.init clearing persisted file
   bulk.init(overlays.at(-1).props);
   assert.equal(bulk.items().length, 8);
   bulk.items().find(([, label]) => label === "Cut")[2]();
-  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], {
+  assert.deepEqual({ ...sharedState["herdr-ade.fileClipboard"], nonce: undefined }, {
     items: [{ path: "/repo/src", dir: true }, { path: "/repo/a.txt", dir: false }],
     on: null,
     mode: "cut",
+    nonce: undefined,
   });
 
   // Fallback to `selected` when `selectedItems` is absent.
   const bulkFallback = new FileMenu();
   bulkFallback.init({ path: "/repo/a.txt", dir: false, root: "/repo", on: null, selected: ["/repo/src", "/repo/src/x.js"] });
   bulkFallback.items().find(([, label]) => label === "Copy")[2]();
-  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], {
+  assert.deepEqual({ ...sharedState["herdr-ade.fileClipboard"], nonce: undefined }, {
     items: [{ path: "/repo/src", dir: false }],
     on: null,
     mode: "copy",
+    nonce: undefined,
   });
 });
 
@@ -1077,7 +1081,7 @@ test("Files undo/redo (Ctrl/Cmd+Z, Ctrl/Cmd+Y, Ctrl/Cmd+Shift+Z), trash-only cop
   await flush();
   assert.equal(existing.has(`${root}/b.txt`), true);
   assert.equal(existing.has(`${root}/sub/b.txt`), false);
-  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], { items: [{ path: `${root}/b.txt`, dir: false }], on: null, mode: "cut" });
+  assert.deepEqual({ ...sharedState["herdr-ade.fileClipboard"], nonce: undefined }, { items: [{ path: `${root}/b.txt`, dir: false }], on: null, mode: "cut", nonce: undefined });
   press("y", { control: true });
   await flush();
   assert.equal(existing.has(`${root}/sub/b.txt`), true);
@@ -1114,16 +1118,17 @@ test("Files undo/redo (Ctrl/Cmd+Z, Ctrl/Cmd+Y, Ctrl/Cmd+Shift+Z), trash-only cop
   assert.equal(toasts.at(-1).title, "Cannot undo cross-machine cut");
   assert.equal(part.undo.undoList.length, beforeBarrier - 1, "barrier consumes only itself");
 
-  // Stale herdr-ade.fileUndo (>5s old) is cleared and ignored.
-  const depth = part.undo.undoList.length;
-  sharedState["herdr-ade.fileUndo"] = { nonce: "old-u", at: Date.now() - 10_000, record: { kind: "barrier", op: "delete" } };
+  // Stale timestamp does not drop a pending herdr-ade.fileUndo posted while hidden/on SCM.
+  sharedState["herdr-ade.fileUndo"] = { nonce: "delayed-u", at: Date.now() - 10_000, record: { kind: "barrier", op: "create" } };
   part.render(cx);
   const undoTimer = timers.find((h) => h.ms === 0 && !h.cancelled);
   assert.ok(undoTimer);
   undoTimer.cancelled = true;
   undoTimer.fn(cx);
   assert.equal(sharedState["herdr-ade.fileUndo"], null);
-  assert.equal(part.undo.undoList.length, depth);
+  assert.deepEqual(part.undo.peekUndo(), { kind: "barrier", op: "create" });
+  press("z", { control: true });
+  assert.equal(toasts.at(-1).title, "Cannot undo creation");
 
   // Fresh delete barrier from FileDelete is recorded.
   sharedState["herdr-ade.fileUndo"] = { nonce: "new-u", at: Date.now(), record: { kind: "barrier", op: "delete" } };
@@ -1206,6 +1211,17 @@ test("transfer progress strip delays 250ms, renders outside tree order, hides st
   assert.equal(part.transfer, null);
   nodes = walk(nodeOf, part.render(cx));
   assert.equal(nodes.some((x) => x.node.id === "files-transfer"), false);
+
+  // Batch drag/drop hides Stop button (cancellable: false) and ignores overlapping calls.
+  part.startTransfer("move", 2, cx, { cancellable: false });
+  part.transfer.shown = true;
+  nodes = walk(nodeOf, part.render(cx));
+  assert.ok(nodes.some((x) => x.node.id === "files-transfer"));
+  assert.equal(nodes.some((x) => x.node.id === "files-transfer-stop"), false);
+  const other = { verb: "copy" };
+  part.finishTransfer(other, cx);
+  assert.ok(part.transfer, "finishTransfer only clears its own state token");
+  part.finishTransfer(part.transfer, cx);
   part.close();
 });
 
@@ -1231,7 +1247,7 @@ test("FileMenu bulk Move to deduplicates ancestors and posts fileUndo, and Host.
     notify: () => "toast",
     exec: async (cmd, args) => {
       execCalls.push([cmd, args]);
-      return { code: 0, stdout: "done dir\n", stderr: "" };
+      return { code: 0, stdout: "done 0\n", stderr: "" };
     },
   });
   const menu = new FM();
@@ -1308,7 +1324,7 @@ test("opening a file from Files keeps tree focus and allows Ctrl+C/V/Z while ref
   const onKeyDown = node.calls.find(([prop]) => prop === "on_key_down")[1][0];
   part.loading = true;
   onKeyDown({ key: "c", modifiers: { control: true } }, cx);
-  assert.deepEqual(sharedState["herdr-ade.fileClipboard"], { items: [{ path: `${root}/a.txt`, dir: false }], on: null, mode: "copy" });
+  assert.deepEqual({ ...sharedState["herdr-ade.fileClipboard"], nonce: undefined }, { items: [{ path: `${root}/a.txt`, dir: false }], on: null, mode: "copy", nonce: undefined });
   onKeyDown({ key: "v", modifiers: { control: true } }, cx);
   await flush();
   assert.equal(existing.has(`${root}/a copy.txt`), true);
@@ -1336,5 +1352,25 @@ test("opening a file from Files keeps tree focus and allows Ctrl+C/V/Z while ref
   onKeyDown({ key: "z", modifiers: { control: true } }, { ...cx, stop_propagation: () => { stopped = true; } });
   assert.equal(stopped, true, "busy Ctrl+Z is swallowed so it never leaks as SIGTSTP");
   part.pasting = false;
+
+  // Copy undo refuses dirty open file; fromCut undo preserves a newer clipboard; collapse prunes selection.
+  sharedState["herdr-ade.dirty"] = { [`:${root}/a.txt`]: true };
+  part.undo.record({ kind: "copy", srcOn: null, destOn: null, dest: root, items: [{ from: `${root}/b.txt`, to: `${root}/a.txt`, dir: false }] });
+  part.performUndo(cx);
+  await flush();
+  assert.ok(part.undo.peekUndo(), "dirty copy undo keeps entry on stack");
+  delete sharedState["herdr-ade.dirty"];
+
+  part.folders = new Set(["src"]);
+  part.entries.set("src", [{ name: "x.js", dir: false }]);
+  part.selected = new Set([`${root}/src/x.js`]);
+  part.toggle("src", cx);
+  assert.equal(part.selected.size, 0, "collapsing folder prunes hidden selection");
+
+  part.undo.record({ kind: "move", on: null, items: [{ from: `${root}/b.txt`, to: `${root}/a.txt`, dir: false }], fromCut: true, clipNonce: "old" });
+  sharedState["herdr-ade.fileClipboard"] = { items: [{ path: `${root}/other.txt`, dir: false }], on: null, mode: "copy", nonce: "newer" };
+  part.performUndo(cx);
+  await flush();
+  assert.equal(sharedState["herdr-ade.fileClipboard"].nonce, "newer", "fromCut undo does not clobber a newer clipboard");
   part.close();
 });

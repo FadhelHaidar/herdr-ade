@@ -508,6 +508,25 @@ test("EditorPart gates shortcuts strictly to focused copy and keeps focus in Fin
   timers.length = 0;
   passive.scheduleInitialFocus(cx, { force: true });
   assert.ok(timers.some((t) => t.ms === 30 && !t.cancelled), "forced toolbar Edit/Split switch still schedules focus");
+
+  // markSaved keeps dirty=true when edits arrived while saveText was in flight.
+  passive.dirty = true;
+  passive.state.set_value("newer edit");
+  const stillDirty = passive.markSaved("older text");
+  assert.equal(stillDirty, true);
+  assert.equal(passive.dirty, true);
+
+  // handleRequest ignores hidden editors.
+  passive.isShown = () => false;
+  shared["herdr-ade.editorRequest"] = { key: ":/repo/passive.js", action: "discard-close", tab: "t-hid", nonce: "req-hid" };
+  timers.length = 0;
+  passive.handleRequest(cx);
+  assert.equal(timers.length, 0, "hidden editor ignores editorRequest");
+
+  // wake() resets autoFocus so waking a hibernated tab focuses normally.
+  passive.hibernated = true;
+  passive.wake(cx);
+  assert.equal(passive.autoFocus, true);
   await passive.close();
 
   await a.close();

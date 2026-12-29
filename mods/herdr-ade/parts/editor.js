@@ -610,9 +610,12 @@ export class EditorPart {
   }
 
   markSaved(text) {
-    this.saved = text; this.dirty = false; this.banner = null;
-    setDirty(this.path, this.on, false);
-    this.recoveredHash = null; fs.unlink(this.recovery).catch(() => {});
+    const stillDirty = Boolean(this.state && this.state.value() !== text);
+    this.saved = text; this.dirty = stillDirty; this.banner = null;
+    setDirty(this.path, this.on, stillDirty);
+    this.recoveredHash = null;
+    if (!stillDirty) fs.unlink(this.recovery).catch(() => {});
+    return stillDirty;
   }
 
   save(cx, then) {
@@ -621,7 +624,12 @@ export class EditorPart {
     const text = this.state.value();
     this.saving = true; cx.notify();
     cx.spawn(async (cx) => {
-      try { await saveText(this.path, text, this.saved, this.on); this.markSaved(text); then?.(); }
+      try {
+        await saveText(this.path, text, this.saved, this.on);
+        const stillDirty = this.markSaved(text);
+        if (stillDirty) { this.queueRecovery(cx); this.queueAutoSave(cx); }
+        else then?.();
+      }
       catch (e) { this.banner = this.saveBanner(e); }
       finally { this.saving = false; cx.notify(); }
     });
@@ -694,6 +702,7 @@ export class EditorPart {
     this.wakeTask = null;
     if (this.closed || !this.hibernated) return;
     this.hibernated = false;
+    this.autoFocus = true;
     cx.spawn(async (cx) => {
       await this.load(cx);
       if (!this.closed && this.state && this.hibernatedCursor) {
@@ -932,11 +941,14 @@ export class EditorPart {
   // Close buttons on the tab strip ask the shown editor through shared state.
   // Defer action out of render() because save() calls cx.notify().
   handleRequest(cx) {
+    if (!this.isShown()) return;
     const req = shared("herdr-ade.editorRequest");
     if (!req || req.key !== this.key || req.nonce === this.request) return;
     if (req.pane && this.paneId !== req.pane) {
       if (this.paneId || [...activeEditors].some((ed) => ed.paneId === req.pane)) return;
     }
+    const own = this.ownTab();
+    if (req.tab && own && req.tab !== own) return;
     this.request = req.nonce;
     const action = req.action;
     const targetTab = req.tab ?? this.myTab();

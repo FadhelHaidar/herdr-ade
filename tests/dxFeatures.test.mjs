@@ -566,9 +566,9 @@ test("pathExists, copyName, freeName, distinctParents, transferPaths, and Window
   assert.equal(await readFile(join(dest, "app.js"), "utf8"), "existing");
   assert.equal(await readFile(join(dest, "app copy 3.js"), "utf8"), "v1");
 
-  // transferPaths cut into the same folder is a no-op returning the original path with no undo pair.
+  // transferPaths cut into the same folder is a no-op recorded in unchanged (not done/pairs).
   const sameCut = await ops.transferPaths([{ path: join(root, "app.js"), dir: false }], root, "cut", null);
-  assert.deepEqual(sameCut, { done: [{ path: join(root, "app.js"), dir: false }], failed: [], pairs: [], cancelled: false });
+  assert.deepEqual(sameCut, { done: [], failed: [], pairs: [], unchanged: [{ path: join(root, "app.js"), dir: false }], cancelled: false });
 
   // transferPaths progress & shouldStop stops before item 2.
   const progress = [];
@@ -601,7 +601,23 @@ test("pathExists, copyName, freeName, distinctParents, transferPaths, and Window
   assert.equal(detailedMove.skipped, 1);
   assert.deepEqual(detailedMove.items, []);
   const detailedMove2 = await ops.moveInto([join(root, "dir.v2")], dest, null, { detailed: true });
-  assert.deepEqual(detailedMove2, { done: 1, skipped: 0, items: [{ from: join(root, "dir.v2"), to: `${dest}/dir.v2` }] });
+  assert.deepEqual(detailedMove2, { done: 1, skipped: 0, failed: 0, items: [{ from: join(root, "dir.v2"), to: `${dest}/dir.v2` }] });
+
+  // batchInto index-based matching handles duplicate basenames, partial failures, and dangling symlinks.
+  const dupA = join(root, "dupA"), dupB = join(root, "dupB"), dupDest = join(root, "dupDest");
+  await mkdir(dupA); await mkdir(dupB); await mkdir(dupDest);
+  await writeFile(join(dupA, "same.txt"), "A");
+  await writeFile(join(dupB, "same.txt"), "B");
+  const dupRes = await ops.copyInto([join(dupA, "same.txt"), join(dupB, "same.txt"), join(root, "missing-src")], dupDest, null, { detailed: true });
+  assert.equal(dupRes.done, 1);
+  assert.equal(dupRes.skipped, 1);
+  assert.equal(dupRes.failed, 1);
+  assert.deepEqual(dupRes.items, [{ from: join(dupA, "same.txt"), to: `${dupDest}/same.txt` }]);
+  await symlink(join(root, "nowhere"), join(dupDest, "dangling-copy"));
+  await writeFile(join(root, "dangling-copy"), "real");
+  const symRes = await ops.copyInto([join(root, "dangling-copy")], dupDest, null, { detailed: true });
+  assert.equal(symRes.done, 0);
+  assert.equal(symRes.skipped, 1, "dangling symlink is never overwritten by batchInto");
 
   // transferPaths cut into another folder with collision auto-renames and moves.
   const moved = await ops.transferPaths([{ path: join(root, "app.js"), dir: false }], dest, "cut", null);

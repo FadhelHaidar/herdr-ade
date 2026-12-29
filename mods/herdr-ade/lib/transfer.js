@@ -111,9 +111,9 @@ export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRout
   const list = (items ?? []).filter((it) => it?.path);
   const srcOn = sourceOn ?? null, dstOn = destOn ?? null;
   const { onProgress, shouldStop } = opts ?? {};
-  if (!list.length) return { done: [], failed: [], pairs: [], cancelled: false, permanentFallback: false };
+  if (!list.length) return { done: [], failed: [], pairs: [], cancelled: false, permanentFallback: false, sourceError: null };
   const plan = resolvedRoute === undefined ? await route(srcOn, dstOn) : resolvedRoute;
-  if (!plan) return { ...(await transferPaths(list, dest, mode, dstOn, opts)), permanentFallback: false };
+  if (!plan) return { ...(await transferPaths(list, dest, mode, dstOn, opts)), permanentFallback: false, sourceError: null };
   if (plan.kind === "refused") {
     return {
       done: [],
@@ -121,12 +121,13 @@ export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRout
       pairs: [],
       cancelled: false,
       permanentFallback: false,
+      sourceError: null,
       refused: plan.code,
     };
   }
 
   const done = [], failed = [], pairs = [];
-  let cancelled = false, permanentFallback = false;
+  let cancelled = false, permanentFallback = false, sourceError = null;
   let relayDir = null;
   try {
     if (plan.kind === "relay") {
@@ -150,6 +151,11 @@ export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRout
           if (!destDirHost) throw new Error(`Cannot resolve WSL path: ${dest}`);
           const winSrc = toWinSlashes(srcHost);
           const winDestDir = toWinSlashes(destDirHost).replace(/\\+$/, "");
+          const cmpSrc = winSrc.replace(/\\+$/, "").toLowerCase();
+          const cmpDst = winDestDir.toLowerCase();
+          if (cmpDst === cmpSrc || cmpDst.startsWith(cmpSrc + "\\")) {
+            throw new Error("Cannot paste a folder into itself");
+          }
           const winTmp = `${winDestDir}\\${destTmp.split(/[\\/]/).pop()}`;
           touchedDest = true;
           await duplicatePath(winSrc, winTmp, null);
@@ -191,21 +197,25 @@ export async function transfer(items, dest, mode, sourceOn, destOn, resolvedRout
   }
 
   if (mode === "cut" && !cancelled && failed.length === 0 && done.length > 0) {
-    onProgress?.({ index: list.length, total: list.length, name: "", leg: null, phase: "finishing" });
-    const sources = list.map((it) => it.path);
-    try {
-      await removeMany(sources, srcOn);
-    } catch (e) {
-      if (/trash is unavailable/i.test(errText(e))) {
-        try {
-          await removeManyPermanently(sources, srcOn);
-          permanentFallback = true;
-        } catch (rmErr) { failed.push({ path: sources[0], error: errText(rmErr) }); }
-      } else {
-        failed.push({ path: sources[0], error: errText(e) });
+    if (shouldStop?.()) {
+      cancelled = true;
+    } else {
+      onProgress?.({ index: list.length, total: list.length, name: "", leg: null, phase: "finishing" });
+      const sources = list.map((it) => it.path);
+      try {
+        await removeMany(sources, srcOn);
+      } catch (e) {
+        if (/trash is unavailable/i.test(errText(e))) {
+          try {
+            await removeManyPermanently(sources, srcOn);
+            permanentFallback = true;
+          } catch (rmErr) { sourceError = errText(rmErr); }
+        } else {
+          sourceError = errText(e);
+        }
       }
     }
   }
 
-  return { done, failed, pairs, cancelled, permanentFallback };
+  return { done, failed, pairs, cancelled, permanentFallback, sourceError };
 }

@@ -86,6 +86,7 @@ test("Windows <-> WSL uses UNC duplicatePath + destination rename (never cross-v
   assert.deepEqual(res.pairs, [{ from: "C:\\src\\a'b.txt", to: "/home/me/dst/a'b.txt", dir: false }]);
   assert.equal(res.cancelled, false);
   assert.equal(res.permanentFallback, false);
+  assert.equal(res.sourceError, null);
   const copyCall = calls.exec.find(([cmd, args]) => cmd === "powershell.exe" && args.join(" ").includes("Copy-Item"));
   assert.ok(copyCall, "copies locally via PowerShell Copy-Item");
   assert.ok(copyCall[1].join(" ").includes("\\\\wsl.localhost\\Ubuntu-24.04\\home\\me\\dst\\.herdr-ade-"));
@@ -100,6 +101,7 @@ test("Windows <-> WSL uses UNC duplicatePath + destination rename (never cross-v
   assert.deepEqual(cutRes.failed, []);
   assert.equal(cutRes.cancelled, false);
   assert.equal(cutRes.permanentFallback, false);
+  assert.equal(cutRes.sourceError, null);
   const winRename = calls.exec.find(([cmd, args]) => cmd === "powershell.exe" && args.join(" ").includes("[IO.File]::Move"));
   assert.ok(winRename, "renames into place locally on Windows");
   const srcRemove = calls.exec.find(([cmd, args, opts]) => cmd === "sh" && opts?.on === "wsl" && args[1]?.includes("/usr/bin/trash"));
@@ -163,7 +165,7 @@ test("cut falls back to permanent delete only when trash is unavailable, keeping
   assert.equal(okRes.permanentFallback, true);
   assert.ok(t1.calls.exec.some(([cmd, args, opts]) => cmd === "sh" && opts?.on === "dgx-1" && args[1]?.includes("rm -rf")));
 
-  // 2. Trash permission denied -> does NOT call rm -rf and records failure.
+  // 2. Trash permission denied -> does NOT call rm -rf and reports sourceError separately from failed.
   const t2 = await makeTransfer("cut-perm", {
     execHandler: async (cmd, args, opts) => {
       if (cmd === "sh" && args[1]?.includes("[ -e ")) return { code: 1, stdout: "", stderr: "" };
@@ -175,8 +177,8 @@ test("cut falls back to permanent delete only when trash is unavailable, keeping
   });
   const errRes = await t2.transfer([{ path: "/src/f.txt", dir: false }], "C:\\dst", "cut", "dgx-1", null);
   assert.equal(errRes.done.length, 1);
-  assert.equal(errRes.failed.length, 1);
-  assert.match(errRes.failed[0].error, /Permission denied/);
+  assert.equal(errRes.failed.length, 0, "source deletion error stays separate from transfer failed");
+  assert.match(errRes.sourceError, /Permission denied/);
   assert.equal(t2.calls.exec.some(([cmd, args, opts]) => cmd === "sh" && opts?.on === "dgx-1" && args[1]?.includes("rm -rf")), false);
 });
 
@@ -250,4 +252,29 @@ test("relay reports leg progress, stops between legs without touching dest or cu
   assert.equal(calls.exec.some(([cmd, args, opts]) => cmd === "sh" && opts?.on === "dgx-2" && args[1]?.includes("rm -rf")), false, "dest was never touched");
   assert.equal(calls.exec.some(([cmd, args, opts]) => cmd === "sh" && opts?.on === "dgx-1" && args[1]?.includes("/usr/bin/trash")), false, "cut sources untouched on cancel");
   assert.ok(calls.exec.some(([cmd, args, opts]) => cmd === "sh" && !opts?.on && args[1]?.includes("rm -rf") && args[3]?.includes("ade-transfer-")), "relay dir still cleaned up");
+});
+
+test("stop during last item of cut skips source removal, and UNC blocks self-containment", async () => {
+  let stop = false;
+  const t1 = await makeTransfer("stop-last-cut", {
+    execHandler: async (cmd, args) => {
+      if (cmd === "scp") stop = true;
+      if (cmd === "sh" && args[1]?.includes("[ -e ")) return { code: 1, stdout: "", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+  const stopped = await t1.transfer([{ path: "/src/only.txt", dir: false }], "C:\\dst", "cut", "dgx-1", null, undefined, { shouldStop: () => stop });
+  assert.equal(stopped.cancelled, true);
+  assert.equal(stopped.done.length, 1);
+  assert.equal(t1.calls.exec.some(([cmd, args]) => cmd === "sh" && args[1]?.includes("/usr/bin/trash")), false, "source kept when Stop clicked during last item");
+
+  const t2 = await makeTransfer("unc-self", {
+    execHandler: async (cmd, args) => {
+      if (cmd === "wslpath") return { code: 0, stdout: `C:\\repo\\sub\n`, stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+  const selfRes = await t2.transfer([{ path: "C:\\repo", dir: true }], "/mnt/c/repo/sub", "copy", null, "wsl");
+  assert.equal(selfRes.done.length, 0);
+  assert.match(selfRes.failed[0].error, /itself/i);
 });

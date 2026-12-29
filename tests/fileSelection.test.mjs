@@ -42,7 +42,7 @@ test("a folder cannot be dropped into itself or its own subtree", () => {
 test("dragging a row onto a folder moves the selection there", async () => {
   const calls = [];
   globalThis.__adePanelHost = {
-    exec: (cmd, args) => { calls.push([cmd, args]); return { code: 0, stdout: "done a.txt\n" }; },
+    exec: (cmd, args) => { calls.push([cmd, args]); return { code: 0, stdout: "done 0\n" }; },
     notify: () => null,
   };
   const files = part();
@@ -148,7 +148,7 @@ test("only the collapsed untracked folders come out of the untracked listing", a
 test("a dropped file is copied into the folder of the row it landed on", async () => {
   const calls = [];
   globalThis.__adePanelHost = {
-    exec: async (...args) => { calls.push(args); return { code: 0, stdout: "done notes.md\n" }; },
+    exec: async (...args) => { calls.push(args); return { code: 0, stdout: "done 0\n" }; },
     notify: () => null,
   };
   const files = part();

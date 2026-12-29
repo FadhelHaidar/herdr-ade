@@ -111,13 +111,16 @@ export class Search {
   run(cx, token) {
     const { cwd, on } = here();
     if (!cwd) { this.busy = false; this.error = t("noFolder"); cx.notify(); return; }
+    const ctxKey = `${on ?? ""}\u0000${cwd}`;
+    this.contextKey = ctxKey;
     const query = this.query, caseSensitive = this.caseSensitive, literal = this.replaceOpen;
     cx.spawn(async (cx) => {
       try {
         const repo = await repoOf(cwd, on).catch(() => null);
         const root = repo?.top ?? cwd;
         const result = await search(root, on, query, { caseSensitive, literal });
-        if (token !== this.token) return;
+        const cur = here();
+        if (token !== this.token || `${cur.on ?? ""}\u0000${cur.cwd ?? ""}` !== ctxKey) return;
         this.root = root; this.on = on;
         this.groups = groupByFile(result.hits);
         this.hits = result.hits.length;
@@ -178,7 +181,7 @@ export class Search {
     if (!this.root) return;
     openFile(cx, {
       space: here().space?.id, path: `${this.root}/${hit.path}`, on: this.on, root: this.root,
-      line: hit.line, column: hit.column ?? null, autoFocus: false,
+      line: hit.line, column: hit.column ?? null,
     });
   }
 
@@ -252,6 +255,15 @@ export class Search {
 
   render(cx) {
     if (!this.isVisible()) return div();
+    const loc = here(), nextKey = `${loc.on ?? ""}\u0000${loc.cwd ?? ""}`;
+    if (this.contextKey !== undefined && nextKey !== this.contextKey) {
+      this.contextKey = nextKey;
+      this.root = null; this.on = null; this.groups = []; this.hits = 0; this.tool = null;
+      this.limited = false; this.error = null; this.replaceNote = null; this.confirmReplaceAll = false;
+      this.flatGroups = null;
+    } else if (this.contextKey === undefined) {
+      this.contextKey = nextKey;
+    }
     if (this.clearedWhileHidden && !this.wakeTask) {
       this.clearedWhileHidden = false;
       if (this.query.trim()) {

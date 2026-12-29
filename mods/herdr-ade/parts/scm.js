@@ -579,7 +579,7 @@ export class Scm {
 
   openPath(entry, cx) {
     if (!this.root) return;
-    openFile(cx, { space: here().space?.id, path: `${this.root}/${entry.path}`, on: this.on, root: this.root, autoFocus: false });
+    openFile(cx, { space: here().space?.id, path: `${this.root}/${entry.path}`, on: this.on, root: this.root });
   }
 
   openDiff(entry) {
